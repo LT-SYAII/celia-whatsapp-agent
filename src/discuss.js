@@ -147,7 +147,7 @@ export class Discussion {
     times.push(Date.now())
     this.replyTimes.set(chatJid, times)
     log(`[llm] ${chatJid}: balasan ${reply.length} karakter`)
-    return reply.slice(0, 800)
+    return reply.slice(0, 4000)
   }
 
   /**
@@ -203,7 +203,7 @@ export class Discussion {
       ambient ? `\n${ambient}` : '',
       mediaNote ? `\nCatatan media: ${mediaNote}` : '',
       '',
-      `Balas sebagai Celia untuk pesan terakhir dari ${senderName}. Keluarkan hanya teks balasannya, tanpa nama pengirim.`,
+      `Balas sebagai Celia untuk pesan terakhir dari ${senderName}. Keluarkan hanya teks balasannya, tanpa nama pengirim. Untuk obrolan biasa cukup singkat; kalau perlu penjelasan, jawab lengkap sampai selesai.`,
       isReplyToBot
         ? 'Ini balasan untuk pesanmu sendiri: jawab langsung, lanjutkan obrolan, jangan menyapa ulang atau mengulang pertanyaannya.'
         : '',

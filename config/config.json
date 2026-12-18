@@ -62,7 +62,7 @@
   "llm": {
     "baseUrl": "https://api.openai.com/v1",
     "model": "",
-    "maxTokens": 300,
+    "maxTokens": 800,
     "temperature": 0.8,
     "timeoutMs": 60000,
     "maxRetries": 2,

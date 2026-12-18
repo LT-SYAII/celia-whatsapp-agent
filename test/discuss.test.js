@@ -41,8 +41,21 @@ test('balasan ke pesan Celia selalu ditanggapi walau cooldown aktif', () => {
   assert.equal(discussion.shouldReply({ chatJid: 'g@g.us', isGroup: true, text: 'halo' }), false)
 })
 
-test('generateReply mengantrekan permintaan per chat secara berurutan', async () => {
+test('balasan panjang tidak dipotong di 800 karakter', async () => {
   const discussion = makeDiscussion()
+  const long = 'penjelasan panjang. '.repeat(80).trimEnd() // ~1599 karakter
+  discussion.llm.chat = async () => long
+  discussion.record('1203@g.us', {
+    name: 'Andi',
+    text: 'jelaskan panjang',
+    senderJid: '6281111111111@s.whatsapp.net'
+  })
+
+  const reply = await discussion.generateReply({ chatJid: '1203@g.us', senderName: 'Andi' })
+  assert.equal(reply.length, long.length)
+})
+
+test('generateReply mengantrekan permintaan per chat secara berurutan', async () => {  const discussion = makeDiscussion()
   const order = []
   discussion.llm.chat = async () => {
     order.push('mulai')

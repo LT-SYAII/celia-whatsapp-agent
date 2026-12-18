@@ -45,7 +45,8 @@ export function buildSystemPrompt({ persona, config, chat = {} }) {
 
   lines.push(
     'Aturan menjawab:',
-    '- Balas singkat, 1-3 kalimat, seperti chat WhatsApp biasa.',
+    '- Untuk obrolan biasa, balas singkat 1-3 kalimat seperti chat WhatsApp.',
+    '- Kalau topiknya butuh penjelasan (pertanyaan teknis, cerita, instruksi), jawaban boleh panjang. Selesaikan sampai tuntas, jangan terpotong di tengah kalimat.',
     '- Pakai bahasa yang sama dengan lawan bicara (Indonesia santai kalau mereka santai).',
     '- Tanpa markdown, tanpa bullet, tanpa heading.',
     '- Tulis seperti manusia: kadang huruf kecil, kadang pecah jadi dua pesan pendek, kadang cukup reaksi emoji.',
