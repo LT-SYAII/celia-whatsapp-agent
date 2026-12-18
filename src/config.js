@@ -1,0 +1,128 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+const DEFAULTS = {
+  botName: 'Celia',
+  ownerNumbers: [],
+  mode: 'dry-run', // dry-run | approve | auto
+  pairingPhone: '',
+  persona: {
+    enabled: true,
+    identity: 'mimic', // mimic | assistant
+    ownerName: '',
+    replyChance: 0.35,
+    autoChatGroups: [],
+    maxContextMessages: 40,
+    replyDelayMs: [1200, 3500],
+    groupCooldownSec: 20,
+    readReceipts: true,
+    multiBubble: true,
+    maxBubbles: 2,
+    stickerOnEveryReply: false,
+    ownerOnlyDMs: false,
+    autonomy: {
+      enabled: true,
+      minIntervalSec: 120,
+      maxRepliesPerHour: 6,
+      prefilter: true,
+      keywords: []
+    }
+  },
+  moderation: {
+    enabled: true,
+    warnAt: 2,
+    kickAt: 5,
+    strikeExpiryDays: 7,
+    maxActionsPerHour: 5,
+    warnCooldownMin: 10,
+    llmJudge: 'flagged', // off | flagged | all
+    rules: {
+      links: 1,
+      badWords: 1,
+      flood: 2,
+      maxMessagesPerMinute: 10
+    },
+    allowedLinkDomains: [],
+    badWords: [
+      'anjing',
+      'bangsat',
+      'bajingan',
+      'goblok',
+      'idiot',
+      'kontol',
+      'memek',
+      'tolol'
+    ],
+    whitelist: [],
+    exemptAdmins: true
+  },
+  groups: {
+    allowList: []
+  },
+  telegram: {
+    token: '',
+    stickerSets: ['AnimeXOXO', 'marinkitagawas2', 'momoayasepack', 'cute_girls'],
+    maxPerSet: 40
+  },
+  llm: {
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: '',
+    model: '',
+    maxTokens: 300,
+    temperature: 0.8,
+    timeoutMs: 60000,
+    maxRetries: 2,
+    retryDelayMs: 1500,
+    maxConcurrent: 2,
+    maxToolSteps: 4,
+    vision: true,
+    maxMediaBytes: 8388608,
+    transcribeBaseUrl: '',
+    transcribeApiKey: '',
+    transcribeModel: ''
+  }
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function deepMerge(base, override) {
+  if (!isPlainObject(base) || !isPlainObject(override)) return override === undefined ? base : override
+  const out = { ...base }
+  for (const [key, value] of Object.entries(override)) {
+    out[key] = isPlainObject(value) && isPlainObject(base[key]) ? deepMerge(base[key], value) : value
+  }
+  return out
+}
+
+export function loadConfig(file = path.join(ROOT_DIR, 'config', 'config.json')) {
+  let userConfig = {}
+  if (fs.existsSync(file)) {
+    userConfig = JSON.parse(fs.readFileSync(file, 'utf8'))
+  }
+  const config = deepMerge(DEFAULTS, userConfig)
+
+  // Environment mengalahkan file config untuk nilai rahasia / deployment.
+  if (process.env.OWNER_NUMBERS) {
+    config.ownerNumbers = process.env.OWNER_NUMBERS.split(',').map((s) => s.trim()).filter(Boolean)
+  }
+  if (process.env.PAIRING_PHONE) {
+    config.pairingPhone = process.env.PAIRING_PHONE
+  }
+  config.llm.baseUrl = process.env.LLM_BASE_URL || config.llm.baseUrl
+  config.llm.apiKey = process.env.LLM_API_KEY || config.llm.apiKey
+  config.llm.model = process.env.LLM_MODEL || config.llm.model
+  if (process.env.LLM_TIMEOUT_MS) config.llm.timeoutMs = Number(process.env.LLM_TIMEOUT_MS) || config.llm.timeoutMs
+  config.llm.transcribeBaseUrl = process.env.TRANSCRIBE_BASE_URL || config.llm.transcribeBaseUrl
+  config.llm.transcribeApiKey = process.env.TRANSCRIBE_API_KEY || config.llm.transcribeApiKey
+  config.llm.transcribeModel = process.env.TRANSCRIBE_MODEL || config.llm.transcribeModel
+  config.telegram.token = process.env.TELEGRAM_BOT_TOKEN || config.telegram.token
+
+  return config
+}
+
+export { DEFAULTS }

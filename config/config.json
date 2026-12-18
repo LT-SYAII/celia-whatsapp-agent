@@ -1,0 +1,75 @@
+{
+  "botName": "Celia",
+  "ownerNumbers": [],
+  "mode": "auto",
+  "persona": {
+    "enabled": true,
+    "identity": "mimic",
+    "ownerName": "",
+    "replyChance": 0.35,
+    "autoChatGroups": [],
+    "maxContextMessages": 40,
+    "replyDelayMs": [1200, 3500],
+    "groupCooldownSec": 20,
+    "readReceipts": true,
+    "multiBubble": true,
+    "maxBubbles": 2,
+    "stickerOnEveryReply": true,
+    "ownerOnlyDMs": false,
+    "autonomy": {
+      "enabled": true,
+      "minIntervalSec": 120,
+      "maxRepliesPerHour": 6,
+      "prefilter": true,
+      "keywords": []
+    }
+  },
+  "moderation": {
+    "enabled": true,
+    "warnAt": 2,
+    "kickAt": 5,
+    "strikeExpiryDays": 7,
+    "maxActionsPerHour": 5,
+    "warnCooldownMin": 10,
+    "llmJudge": "flagged",
+    "rules": {
+      "links": 1,
+      "badWords": 1,
+      "flood": 2,
+      "maxMessagesPerMinute": 10
+    },
+    "allowedLinkDomains": [],
+    "badWords": [
+      "anjing",
+      "bangsat",
+      "bajingan",
+      "goblok",
+      "idiot",
+      "kontol",
+      "memek",
+      "tolol"
+    ],
+    "whitelist": [],
+    "exemptAdmins": true
+  },
+  "groups": {
+    "allowList": []
+  },
+  "telegram": {
+    "stickerSets": ["AnimeXOXO", "marinkitagawas2", "momoayasepack", "cute_girls"],
+    "maxPerSet": 40
+  },
+  "llm": {
+    "baseUrl": "https://api.openai.com/v1",
+    "model": "",
+    "maxTokens": 300,
+    "temperature": 0.8,
+    "timeoutMs": 60000,
+    "maxRetries": 2,
+    "retryDelayMs": 1500,
+    "maxConcurrent": 2,
+    "maxToolSteps": 4,
+    "vision": true,
+    "maxMediaBytes": 8388608
+  }
+}

@@ -1,0 +1,168 @@
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+export function digitsOnly(value = '') {
+  return String(value).replace(/\D/g, '')
+}
+
+/** Normalisasi nomor ke format internasional tanpa '+', default kode Indonesia. */
+export function normalizePhone(input = '') {
+  let d = digitsOnly(input)
+  if (!d) return ''
+  if (d.startsWith('0')) d = `62${d.slice(1)}`
+  return d
+}
+
+export function phoneToJid(phone) {
+  const p = normalizePhone(phone)
+  return p ? `${p}@s.whatsapp.net` : ''
+}
+
+export function jidToPhone(jid = '') {
+  return digitsOnly(String(jid).split('@')[0].split(':')[0])
+}
+
+/**
+ * Normalisasi JID WhatsApp: buang suffix device (`:12`), server default
+ * `c.us` -> `s.whatsapp.net`.
+ * @returns {string | null}
+ */
+export function normalizeJid(value) {
+  if (typeof value !== 'string' || !value.includes('@')) return null
+  const [rawLocal, rawServer] = value.trim().split('@')
+  const local = rawLocal.split(':')[0]
+  let server = String(rawServer || '').toLowerCase()
+  if (!local || !server) return null
+  if (server === 'c.us') server = 's.whatsapp.net'
+  return `${local}@${server}`
+}
+
+/**
+ * Semua varian JID pengirim dari sebuah event (PN dan LID bila tersedia).
+ * @returns {string[]}
+ */
+export function collectSenderJids(event) {
+  const key = event?.key || {}
+  const candidates = key.isGroup
+    ? [key.participant, key.participantAlt]
+    : [key.remoteJid, key.remoteJidAlt]
+  candidates.push(key.participant, key.participantAlt)
+
+  const seen = new Set()
+  const result = []
+  for (const candidate of candidates) {
+    const jid = normalizeJid(candidate)
+    if (!jid || seen.has(jid)) continue
+    seen.add(jid)
+    result.push(jid)
+  }
+  return result
+}
+
+export function sameUser(a, b) {
+  if (!a || !b) return false
+  return jidToPhone(a) === normalizePhone(b)
+}
+
+export function rand(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min
+}
+
+export function pick(list) {
+  return list[Math.floor(Math.random() * list.length)]
+}
+
+export function nowSec() {
+  return Math.floor(Date.now() / 1000)
+}
+
+/** Buka pembungkus pesan Baileys (ephemeral, view once, dsb). */
+export function unwrapMessage(message) {
+  let m = message
+  for (let i = 0; i < 5 && m; i += 1) {
+    const next =
+      m.ephemeralMessage?.message ||
+      m.viewOnceMessage?.message ||
+      m.viewOnceMessageV2?.message ||
+      m.viewOnceMessageV2Extension?.message ||
+      m.documentWithCaptionMessage?.message
+    if (!next) break
+    m = next
+  }
+  return m
+}
+
+export function extractText(message) {
+  const m = unwrapMessage(message)
+  if (!m) return ''
+  return (
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    m.documentMessage?.caption ||
+    ''
+  )
+}
+
+export function extractContextInfo(message) {
+  const m = unwrapMessage(message)
+  if (!m) return undefined
+  return (
+    m.extendedTextMessage?.contextInfo ||
+    m.imageMessage?.contextInfo ||
+    m.videoMessage?.contextInfo ||
+    m.documentMessage?.contextInfo ||
+    m.audioMessage?.contextInfo ||
+    m.stickerMessage?.contextInfo
+  )
+}
+
+/** Parse JSON yang mungkin dibungkus markdown atau teks lain dari LLM. */
+export function parseJsonLoose(text) {
+  if (!text) return null
+  const cleaned = String(text).replace(/```(?:json)?/gi, '').trim()
+  try {
+    return JSON.parse(cleaned)
+  } catch {
+    // coba ambil objek pertama
+  }
+  const start = cleaned.indexOf('{')
+  const end = cleaned.lastIndexOf('}')
+  if (start >= 0 && end > start) {
+    try {
+      return JSON.parse(cleaned.slice(start, end + 1))
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+export function mentionTag(jid) {
+  return `@${jidToPhone(jid)}`
+}
+
+/**
+ * Pecah balasan panjang menjadi beberapa bubble pendek ala manusia.
+ * @returns {string[]}
+ */
+export function splitBubbles(text, maxBubbles = 2, softLimit = 160) {
+  const clean = String(text ?? '').trim()
+  if (!clean) return []
+  const max = Math.max(1, Number(maxBubbles) || 1)
+  if (max === 1 || clean.length <= softLimit) return [clean]
+
+  const sentences = clean.match(/[^.!?\n]+[.!?]*\s*/g) || [clean]
+  const bubbles = []
+  let current = ''
+  for (const sentence of sentences) {
+    if (current && (current + sentence).length > softLimit && bubbles.length < max - 1) {
+      bubbles.push(current.trim())
+      current = sentence
+    } else {
+      current += sentence
+    }
+  }
+  if (current.trim()) bubbles.push(current.trim())
+  return bubbles.slice(0, max)
+}

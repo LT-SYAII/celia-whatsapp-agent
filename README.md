@@ -1,0 +1,502 @@
+# Celia - AI WhatsApp Agent
+
+Celia adalah agen AI yang hidup di akun WhatsApp Anda. Dia bisa ikut ngobrol dengan gaya bahasa yang meniru pemilik akun, mengirim stiker anime, memahami gambar dan voice note, mengingat percakapan, dan menjalankan tugas admin grup seperti menegur sampai mengeluarkan member yang melanggar.
+
+Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
+
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 69 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+
+---
+
+## Daftar Isi
+
+- [Fitur](#fitur)
+- [Peringatan penting](#peringatan-penting)
+- [Arsitektur](#arsitektur)
+- [Struktur proyek](#struktur-proyek)
+- [Persyaratan](#persyaratan)
+- [Instalasi cepat](#instalasi-cepat)
+- [Konfigurasi](#konfigurasi)
+- [Pairing dan sesi](#pairing-dan-sesi)
+- [Persona](#persona)
+- [Memori dan konteks](#memori-dan-konteks)
+- [Media: gambar, voice note, dokumen](#media-gambar-voice-note-dokumen)
+- [Stiker anime](#stiker-anime)
+- [Agent dan katalog tool](#agent-dan-katalog-tool)
+- [Moderasi grup](#moderasi-grup)
+- [Otonomi dan event realtime](#otonomi-dan-event-realtime)
+- [Klien LLM dan ketahanannya](#klien-llm-dan-ketahanannya)
+- [Database](#database)
+- [Keamanan dan privasi](#keamanan-dan-privasi)
+- [Testing](#testing)
+- [Troubleshooting](#troubleshooting)
+- [Batasan yang diketahui](#batasan-yang-diketahui)
+- [Ide pengembangan](#ide-pengembangan)
+
+---
+
+## Fitur
+
+| Kategori | Kemampuan |
+|---|---|
+| **Persona** | Meniru gaya menulis pemilik akun; punya karakter sendiri (feminin, penasaran, empatik, suka kaomoji dan stiker anime) |
+| **Diskusi** | Membalas DM, merespons mention, membalas orang yang meng-quote pesannya, ikut obrolan grup secara otonom dengan keputusan `[SKIP]` |
+| **Moderasi** | Sistem strike: deteksi link, kata kasar, flood, + penilaian konteks LLM; peringatan lalu kick |
+| **Admin grup** | Kick, promote/demote, tambah member, setujui/tolak permintaan gabung, ubah subjek/deskripsi, kunci grup, atur pesan hilang, kelola undangan |
+| **Agent tools** | 49 tool di atas socket zapo: pesan, reaksi, poll, stiker, profil, privasi, blokir, pengaturan chat, grup, dan lainnya |
+| **Media** | Vision gambar, transkripsi voice note (opsional), deteksi video/dokumen |
+| **Memori** | Riwayat percakapan per chat disimpan di SQLite dan dimuat lagi setelah restart |
+| **Ekspresi** | Emoji, kaomoji, multi-bubble reply, stiker anime otomatis (bisa diatur) |
+| **Realtime** | Mengetahui siapa sedang mengetik/merekam, jumlah online, anggota join/keluar/promote |
+| **Operasional** | Reconnect otomatis, retry LLM, batas konkurensi, log proses, audit log aksi admin |
+
+---
+
+## Peringatan penting
+
+- Ini otomasi **tidak resmi** dan tidak berafiliasi dengan WhatsApp/Meta. Pemakaian bot pada akun pribadi melanggar ToS WhatsApp dan **berisiko diban**.
+- Gunakan **nomor khusus** untuk bot, jangan nomor utama.
+- Kick/promote dan perubahan grup hanya berfungsi bila akun bot **admin** di grup tersebut.
+- Celia bisa meniru gaya menulis Anda; percakapan dan reputasi grup tetap tanggung jawab Anda. Pertimbangkan memberi tahu member bahwa akun memakai asisten otomatis.
+- Aksi `auto` (kick, ubah grup) dijalankan tanpa konfirmasi. Mulai dari `dry-run`, lihat log beberapa hari, baru naikkan.
+
+---
+
+## Arsitektur
+
+```
+                 ┌──────────────────────────────┐
+                 │        zapo-js WaClient       │
+                 │  socket WhatsApp Web + store  │
+                 └──────────────┬───────────────┘
+                                │ event: message, chatstate,
+                                │ presence, group, call, ...
+                                ▼
+                 ┌──────────────────────────────┐
+                 │          src/index.js         │
+                 │  router pesan & event realtime │
+                 └───┬───────────┬───────────┬───┘
+                     │           │           │
+                     ▼           ▼           ▼
+             ┌───────────┐ ┌───────────┐ ┌──────────────┐
+             │ moderator │ │ discussion│ │ realtime hub │
+             │ strike →  │ │ memori →  │ │ chatstate,   │
+             │ warn →    │ │ agent loop│ │ presence,    │
+             │ kick      │ │ → tools   │ │ group events │
+             └─────┬─────┘ └─────┬─────┘ └──────────────┘
+                   │             │
+                   ▼             ▼
+             ┌───────────┐ ┌──────────────┐
+             │ SQLite    │ │  LLM provider │
+             │ celia.db  │ │  (OpenAI-like)│
+             └───────────┘ └──────────────┘
+```
+
+Alur satu pesan masuk:
+
+```
+1. event 'message' dari zapo
+2. filter status/newsletter, allowList grup
+3. resolusi pengirim (PN/LID → nomor telepon via metadata grup)
+4. catat ke konteks + memori SQLite
+5. moderasi (grup): aturan → strike → LLM judge → warn/kick sesuai mode
+6. putuskan ikut obrolan: mention / quote ke Celia / autoChatGroups / otonomi
+7. susun prompt: karakter + persona + transkrip + konteks realtime + media
+8. agent loop: LLM boleh memanggil tool (admin, reaksi, stiker, poll, ...)
+9. kirim balasan (multi-bubble) + stiker opsional
+```
+
+---
+
+## Struktur proyek
+
+```
+openwa/
+├── config/config.json      pengaturan utama (tanpa rahasia)
+├── persona/
+│   ├── character.md        kepribadian Celia
+│   ├── persona.md          profil gaya menulis pemilik akun
+│   └── examples.json       contoh pesan asli pemilik akun
+├── scripts/
+│   ├── learn-persona.js    analisis ekspor chat WhatsApp
+│   └── sync-stickers.js    unduh stiker Telegram → WebP
+├── src/
+│   ├── index.js            entrypoint, router pesan & event
+│   ├── whatsapp.js         koneksi zapo-js, pairing, event socket
+│   ├── wa.js               wrapper socket: kirim, media, admin, metadata
+│   ├── discuss.js          konteks, memori, keputusan balas, prompt
+│   ├── agent.js            loop tool calling
+│   ├── tools.js            katalog 49 tool
+│   ├── moderator.js        strike, warn, kick, approval, rate limit
+│   ├── moderation.js       aturan murni, flood tracker, penilai LLM
+│   ├── realtime.js         hub chatstate/presence/group event
+│   ├── stickers.js         Telegram → WebP WhatsApp + pemilihan emosi
+│   ├── media.js            deteksi media, data URL gambar, transkripsi
+│   ├── persona.js          muat persona & susun system prompt
+│   ├── llm.js              klien LLM: retry, konkurensi, tool calling
+│   ├── db.js               SQLite: strike, audit, pending, kv, memori
+│   ├── config.js           default config + override env
+│   └── log.js              logger terminal
+├── test/                   69 unit test (node:test)
+├── .env.example
+├── package.json
+└── README.md
+```
+
+---
+
+## Persyaratan
+
+- **Node.js 22+** (dikembangkan di Node 26; zapo-js minimal Node 20.9)
+- npm
+- Koneksi internet
+- **ffmpeg** (untuk konversi stiker) - cek dengan `ffmpeg -version`
+- Nomor WhatsApp untuk bot (disarankan nomor khusus)
+- (Opsional) API key LLM yang kompatibel OpenAI
+- (Opsional) Bot token Telegram untuk stiker
+- (Opsional) API transkripsi audio
+
+---
+
+## Instalasi cepat
+
+```bash
+git clone <url-repo> openwa
+cd openwa
+npm install
+cp .env.example .env
+# isi .env
+npm start
+```
+
+Saat pertama kali jalan, masukkan kode pairing yang muncul di terminal:
+
+```
+WhatsApp > Perangkat tertaut > Tautkan dengan nomor telepon > masukkan kode
+```
+
+Untuk moderasi, jadikan akun bot admin di grup target.
+
+---
+
+## Konfigurasi
+
+### Environment (`.env`)
+
+| Variabel | Wajib | Contoh | Keterangan |
+|---|---|---|---|
+| `LLM_BASE_URL` | untuk AI | `https://api.openai.com/v1` | Endpoint kompatibel OpenAI |
+| `LLM_API_KEY` | untuk AI | `sk-...` | Rahasia, jangan di-commit |
+| `LLM_MODEL` | untuk AI | `gpt-4o-mini` | Nama model di provider |
+| `LLM_TIMEOUT_MS` | tidak | `60000` | Timeout request LLM |
+| `OWNER_NUMBERS` | disarankan | `6281234567890,62898...` | Nomor owner, pisahkan koma |
+| `PAIRING_PHONE` | tidak | `6281234567890` | Nomor bot untuk pairing code; kosong = QR |
+| `TRANSCRIBE_BASE_URL` | tidak | `https://api.openai.com/v1` | Endpoint transkripsi |
+| `TRANSCRIBE_API_KEY` | tidak | `sk-...` | API key transkripsi |
+| `TRANSCRIBE_MODEL` | tidak | `whisper-1` | Model transkripsi |
+| `TELEGRAM_BOT_TOKEN` | tidak | `123:ABC` | Sumber stiker anime |
+
+Tanpa LLM, Celia tetap terhubung: moderasi berbasis aturan berjalan, tetapi balasan persona dan penilaian konteks nonaktif. Tanpa token Telegram, stiker nonaktif.
+
+### `config/config.json`
+
+Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasia.
+
+| Key | Default | Keterangan |
+|---|---|---|
+| `botName` | `Celia` | Nama yang dipakai untuk mengundangnya di chat |
+| `ownerNumbers` | `[]` | Nomor owner; hanya mereka yang mendapat tool owner |
+| `mode` | `auto` | `dry-run` / `approve` / `auto` (lihat [Moderasi](#moderasi-grup)) |
+| `pairingPhone` | `""` | Bisa diisi dari env `PAIRING_PHONE` |
+| `persona.enabled` | `true` | Balasan persona |
+| `persona.identity` | `mimic` | `mimic` (meniru Anda) atau `assistant` (jujur AI) |
+| `persona.ownerName` | `""` | Nama pemilik akun untuk prompt |
+| `persona.replyChance` | `0.35` | Peluang ikut di `autoChatGroups` |
+| `persona.autoChatGroups` | `[]` | JID grup yang selalu dipertimbangkan |
+| `persona.maxContextMessages` | `40` | Jumlah pesan konteks per chat |
+| `persona.replyDelayMs` | `[1200, 3500]` | Jeda mengetik acak |
+| `persona.groupCooldownSec` | `20` | Cooldown balasan per grup |
+| `persona.readReceipts` | `true` | Tandai pesan dibaca sebelum balas |
+| `persona.multiBubble` | `true` | Pecah balasan panjang jadi beberapa bubble |
+| `persona.maxBubbles` | `2` | Maksimal bubble per balasan |
+| `persona.stickerOnEveryReply` | `true` | Kirim stiker setiap balasan (untuk menguji) |
+| `persona.ownerOnlyDMs` | `false` | Batasi DM hanya owner |
+| `persona.autonomy.enabled` | `true` | Ikut obrolan grup secara otonom |
+| `persona.autonomy.minIntervalSec` | `120` | Jeda minimal antar pertimbangan per grup |
+| `persona.autonomy.maxRepliesPerHour` | `6` | Batas balasan otonom per jam per grup |
+| `persona.autonomy.prefilter` | `true` | Saring pesan murah sebelum LLM |
+| `persona.autonomy.keywords` | `[]` | Kata kunci tambahan pemicu |
+| `moderation.enabled` | `true` | Moderasi grup |
+| `moderation.warnAt` | `2` | Poin untuk teguran |
+| `moderation.kickAt` | `5` | Poin untuk kick |
+| `moderation.strikeExpiryDays` | `7` | Umur strike |
+| `moderation.maxActionsPerHour` | `5` | Batas kick per jam |
+| `moderation.warnCooldownMin` | `10` | Jeda antar teguran |
+| `moderation.llmJudge` | `flagged` | `off` / `flagged` / `all` |
+| `moderation.rules.links` | `1` | Poin untuk link |
+| `moderation.rules.badWords` | `1` | Poin untuk kata kasar |
+| `moderation.rules.flood` | `2` | Poin tambahan saat flood |
+| `moderation.rules.maxMessagesPerMinute` | `10` | Ambang flood |
+| `moderation.allowedLinkDomains` | `[]` | Domain link yang tidak dihitung pelanggaran |
+| `moderation.badWords` | daftar | Kata kasar yang dipantau |
+| `moderation.whitelist` | `[]` | Nomor yang tidak pernah ditindak |
+| `moderation.exemptAdmins` | `true` | Admin grup tidak ditindak |
+| `groups.allowList` | `[]` | JID grup yang diawasi; kosong = semua |
+| `telegram.stickerSets` | 4 set anime | Nama set stiker Telegram |
+| `telegram.maxPerSet` | `40` | Batas stiker per set |
+| `llm.maxTokens` | `300` | Token maksimal balasan |
+| `llm.temperature` | `0.8` | Kreativitas balasan |
+| `llm.timeoutMs` | `60000` | Timeout request |
+| `llm.maxRetries` | `2` | Retry kegagalan sementara |
+| `llm.retryDelayMs` | `1500` | Backoff dasar |
+| `llm.maxConcurrent` | `2` | Request LLM bersamaan |
+| `llm.maxToolSteps` | `4` | Langkah tool maksimal per balasan |
+| `llm.vision` | `true` | Kirim gambar ke model |
+| `llm.maxMediaBytes` | `8388608` | Batas unduh media |
+
+---
+
+## Pairing dan sesi
+
+Dua cara:
+
+1. **Pairing code** (default bila `PAIRING_PHONE` diisi): kode 8 digit muncul di terminal, masukkan di WhatsApp > Perangkat tertaut > Tautkan dengan nomor telepon.
+2. **QR**: kosongkan `PAIRING_PHONE`, scan QR dari terminal.
+
+Sesi disimpan di `data/zapo.sqlite` (SQLite; auth + signal keys). Jangan bagikan file itu. Jika logout/unlink, hapus `data/zapo.sqlite` lalu jalankan ulang untuk pairing baru.
+
+---
+
+## Persona
+
+Tiga lapis:
+
+1. **`persona/character.md`** - kepribadian Celia: feminin, penasaran, empatik, suka kaomoji dan stiker anime.
+2. **`persona/persona.md`** - gaya menulis pemilik akun yang ditiru.
+3. **`persona/examples.json`** - contoh pesan asli untuk few-shot.
+
+Belajar persona dari ekspor chat:
+
+```bash
+npm run learn -- --file chat-export.txt --name "Nama Anda"
+```
+
+Ekspor chat: WhatsApp > buka chat > titik tiga > Lainnya > Ekspor chat > Tanpa media. Skrip menghasilkan `persona/examples.json` dan `persona/learned-profile.md` (statistik panjang pesan, emoji, kata sering dipakai). Format yang didukung: iOS `[12/31/25, 10:00 PM] Nama: ...` dan Android `12/31/25, 22.00 - Nama: ...`.
+
+`persona.identity`:
+- `mimic` - Celia menulis seolah-olah Anda (jangan mengaku AI).
+- `assistant` - Celia jujur menyebut diri asisten AI.
+
+---
+
+## Memori dan konteks
+
+- Setiap pesan yang diproses disimpan ke tabel `chat_memory` (maksimal 200 baris per chat).
+- Saat bot restart, riwayat per chat dimuat kembali otomatis (maksimal `maxContextMessages`).
+- Konteks yang dikirim ke LLM: transkrip terbaru + konteks realtime + catatan media.
+- Memori bisa dihapus manual dengan SQL: `DELETE FROM chat_memory WHERE chat_jid = '...'`.
+
+---
+
+## Media: gambar, voice note, dokumen
+
+- **Gambar** diunduh lewat socket dan dikirim ke model vision sebagai data URL. Jika provider tidak mendukung gambar, Celia otomatis mencoba ulang tanpa gambar.
+- **Voice note** diunduh lalu ditranskripsi bila `TRANSCRIBE_*` diisi; jika belum, Celia hanya mencatat bahwa voice note diterima.
+- **Video/dokumen** dikenali, tetapi isinya belum dianalisis.
+
+---
+
+## Stiker anime
+
+Sumber stiker: Telegram Bot API.
+
+```bash
+npm run stickers
+```
+
+Prosesnya:
+1. `getStickerSet` untuk setiap set di `telegram.stickerSets`.
+2. Lewati stiker `.tgs` (Lottie, tidak bisa dikonversi).
+3. Unduh file lewat `getFile`.
+4. Konversi dengan ffmpeg ke **WebP 512×512, <100KB** (kualitas diturunkan otomatis bila terlalu besar).
+5. Simpan ke `data/stickers/` + `index.json` berisi emoji tiap stiker.
+
+Saat percakapan, tool `kirim_stiker(emosi)` memilih stiker yang emojinya cocok dengan emosi (senang, sedih, marah, kaget, lucu, sayang, bingung, malu, kesal, semangat), lalu mengirim lewat `client.message.send(jid, { type: 'sticker', media, mimetype: 'image/webp' })`.
+
+> Pengiriman stiker via socket zapo sudah diimplementasikan sesuai tipe `WaSendStickerMessage`, tetapi pengujian live di WhatsApp tergantung akun Anda. `persona.stickerOnEveryReply: true` memudahkan pengujian: setiap balasan juga mengirim stiker dan hasilnya terlihat di log `[stiker]` atau error.
+
+---
+
+## Agent dan katalog tool
+
+Celia memakai **tool calling**: model memutuskan tool mana yang dipanggil, kode mengeksekusi lewat socket zapo, hasilnya dikembalikan ke model, lalu model menyusun jawaban final. Maksimal `llm.maxToolSteps` langkah per balasan.
+
+Ketersediaan tool tergantung konteks:
+
+- **Semua chat (16)**: `reaksi_emoji`, `kirim_pesan_singkat`, `buat_poll`, `kirim_stiker`, `tandai_dibaca`, `sematkan_pesan`, `edit_pesan_terakhir`, `hapus_pesan_terakhir`, `atur_mengetik`, `info_akun`, `lihat_profil`, `lihat_status_teks`, `info_bisnis`, `lihat_mode_hilang`, `daftar_grup`, `info_undangan_grup`
+- **Grup (17)**: `info_grup`, `daftar_anggota`, `cek_strike`, `jadikan_admin`, `cabut_admin`, `keluarkan_member`, `tambah_member`, `link_undangan_grup`, `cabut_link_undangan`, `permintaan_gabung`, `setujui_gabung`, `tolak_gabung`, `ubah_subjek_grup`, `ubah_deskripsi_grup`, `kunci_grup`, `batasi_info_grup`, `atur_pesan_hilang_grup`
+- **Owner (16)**: `ubah_nama_bot`, `ubah_status_teks`, `lihat_username`, `cek_username`, `pasang_username`, `hapus_username`, `atur_mode_hilang`, `lihat_privasi`, `atur_privasi`, `lihat_daftar_blokir`, `blokir_kontak`, `buka_blokir_kontak`, `atur_chat`, `buat_grup`, `gabung_grup`, `tinggalkan_grup`
+
+Total 49 tool untuk owner di grup; 32 untuk member grup; 31 untuk owner di DM; 16 untuk member di DM.
+
+### Guardrail tool
+
+- `kick`, `promote`, `demote` melewati mode moderasi dan batas kick/jam.
+- Perubahan pengaturan grup hanya dieksekusi saat `mode: auto` dan bot admin.
+- Tool owner hanya tersedia untuk nomor owner.
+- Target owner, admin grup, whitelist, dan akun bot sendiri selalu ditolak.
+- `tinggalkan_grup` wajib konfirmasi persis `TINGGALKAN`.
+- Semua aksi admin tercatat di `audit_log`.
+
+---
+
+## Moderasi grup
+
+Setiap pelanggaran menambah poin strike (kedaluwarsa setelah `strikeExpiryDays`):
+
+| Sumber | Poin default |
+|---|---|
+| Kirim link (di luar `allowedLinkDomains`) | 1 |
+| Kata kasar | 1 |
+| Flood (>10 pesan/menit) | 2 |
+| Penilaian LLM | 1-3 sesuai severity |
+
+- Total ≥ `warnAt` → teguran di grup (hanya jika bot admin).
+- Total ≥ `kickAt` → kick sesuai mode.
+- Setelah melewati ambang, strike tidak lagi menumpuk tanpa aksi (mencegah 58/5 seperti kejadian flood panjang).
+
+### Mode aksi
+
+| Mode | Perilaku |
+|---|---|
+| `dry-run` | Tidak ada aksi nyata; rencana aksi dicatat + DM owner (di-throttle) |
+| `approve` | Kick disimpan sebagai pending action; tanpa antarmuka perintah, ini hanya antrean manual |
+| `auto` | Kick langsung dijalankan (tetap ada rate limit) |
+
+Disarankan: `dry-run` → amati log → `auto` dengan `groups.allowList` dan `whitelist` yang ketat.
+
+### Guardrail moderasi
+
+- Admin grup, owner, dan `whitelist` tidak pernah ditindak.
+- Bot tidak bisa menindak dirinya sendiri.
+- Maksimal `maxActionsPerHour` kick per jam.
+- Strike dihapus setelah kick berhasil.
+- Semua aksi tercatat di `audit_log`.
+
+---
+
+## Otonomi dan event realtime
+
+**Kapan Celia ikut ngobrol:**
+
+1. Ada yang menyebut namanya atau mention JID-nya.
+2. Ada yang membalas/meng-quote pesannya - diprioritaskan bahkan saat cooldown.
+3. Grup ada di `autoChatGroups` (peluang `replyChance`).
+4. Otonomi: pesan terasa menarik (panjang ≥8 karakter, bukan basa-basi, ada `?`, keyword, atau cukup panjang), lalu LLM memutuskan dan boleh menolak dengan `[SKIP]`.
+
+Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `maxRepliesPerHour` balasan.
+
+**Event realtime** (`src/realtime.js`): `chatstate` (sedang mengetik/merekam), `presence` (jumlah online), `group` (join/keluar/promote/subjek), `call`. Informasi ini disisipkan ke prompt sehingga Celia tahu suasana chat saat itu.
+
+---
+
+## Klien LLM dan ketahanannya
+
+`src/llm.js` mendukung API chat completions gaya OpenAI:
+
+- **Tool calling**: mengirim `tools`, membaca `tool_calls`, mengembalikan assistant message apa adanya ke loop agent.
+- **Multimodal**: konten teks + `image_url` data URL.
+- **Retry**: kegagalan jaringan, timeout, HTTP 408/429/5xx diulang dengan backoff.
+- **Timeout**: default 60 detik (`llm.timeoutMs`).
+- **Batas konkurensi**: default 2 request bersamaan; sisanya antre.
+- **Adaptasi provider**: jika provider menolak `temperature` (sebagian model reasoning hanya menerima 1), request diulang tanpa parameter itu dan diingat untuk seterusnya.
+- **Single-flight per chat**: satu permintaan per chat agar tidak dobel balasan.
+
+---
+
+## Database
+
+`data/celia.db` (SQLite, dibuat otomatis):
+
+| Tabel | Isi |
+|---|---|
+| `strikes` | Poin pelanggaran per member per grup + alasan + kedaluwarsa |
+| `audit_log` | Semua aksi admin, warn, request, kick, approve/reject |
+| `pending_actions` | Aksi yang menunggu persetujuan (mode `approve`) |
+| `kv` | State kecil (timestamp warn, throttle notifikasi, dsb.) |
+| `chat_memory` | Riwayat percakapan per chat (maks 200 baris/chat) |
+
+`data/zapo.sqlite` menyimpan sesi WhatsApp (auth, signal keys, app state). Jangan pernah membagikan kedua file ini.
+
+---
+
+## Keamanan dan privasi
+
+- `.env`, `data/`, dan `node_modules/` sudah di `.gitignore`. Jangan commit token/API key.
+- Sesi WhatsApp = akses penuh ke akun. Perlakukan `data/zapo.sqlite` seperti password.
+- Pesan dikirim ke provider LLM saat persona/moderator LLM aktif. Matikan dengan `persona.enabled: false` dan `moderation.llmJudge: "off"` jika tidak ingin pesan keluar.
+- Stiker diunduh dari Telegram memakai token bot; file disimpan lokal.
+- Tool owner (privasi, blokir, ubah profil, keluar grup) hanya bisa dipanggil dari pesan nomor owner.
+- Tetap waspada prompt injection dari pesan orang lain di grup; guardrail tool membatasi aksi berbahaya, tetapi review log secara berkala.
+
+---
+
+## Testing
+
+```bash
+npm test
+```
+
+69 unit test (`node --test`) mencakup:
+- aturan moderasi, strike, flood tracker, keputusan warn/kick
+- parser ekspor chat dan statistik persona
+- pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
+- loop agent + tool calling, batas bubble, guardrail tool grup
+- wrapper WA (kirim, quote, mention, stiker, poll, reaksi)
+- klien LLM: retry jaringan, retry 5xx, tidak retry 400, timeout, penolakan temperature, pembatas konkurensi
+- picker emosi stiker dan hub realtime
+- pemuatan persona/karakter dan penyusunan system prompt
+
+Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim pesan, kick, stiker) - butuh akun dan grup nyata.
+
+---
+
+## Troubleshooting
+
+| Gejala | Penyebab umum | Solusi |
+|---|---|---|
+| `fetch failed` / timeout LLM | Jaringan putus, provider lambat | Sudah ada retry; cek log cause, naikkan `llm.timeoutMs`, pastikan endpoint bisa diakses |
+| Bot tidak membalas di grup | Tidak di-mention, cooldown, otonomi dibatasi, atau `[SKIP]` | Mention nama/JID-nya, balas pesannya, cek log `[putuskan]` dan `[llm]` |
+| Bot tidak membalas DM | `ownerOnlyDMs` aktif dan pengirim bukan owner | Ubah `persona.ownerOnlyDMs` |
+| Tidak ada teguran padahal melanggar | Bot bukan admin | Jadikan admin; metadata cache 60 detik |
+| Kick tidak jalan | Mode bukan `auto`, atau bot bukan admin, atau target admin/whitelist | Cek log `[moderasi]`/`[dry-run]`, ubah `mode`, cek `!` guardrail |
+| Pairing code gagal | Rate limit / kode kedaluwarsa | Tunggu beberapa menit, jalankan ulang |
+| Stiker tidak terkirim | Token Telegram kosong, index kosong, atau provider media menolak | Cek log `[stiker]`, jalankan `npm run stickers`, pastikan ffmpeg ada |
+| Voice note tidak dibaca | `TRANSCRIBE_*` kosong | Isi endpoint transkripsi |
+| Sesi logout | Unlink dari HP | Hapus `data/zapo.sqlite`, pairing ulang |
+| Grup diabaikan | `groups.allowList` tidak memuat grup itu | Tambahkan JID grup atau kosongkan allowList |
+
+Debug cepat: jalankan dengan log lengkap di terminal, semua tahap pesan tercetak (`[masuk]`, `[putuskan]`, `[llm]`, `[tool]`, `[kirim]`, `[stiker]`).
+
+---
+
+## Batasan yang diketahui
+
+- Protokol WhatsApp Web bisa berubah kapan saja; library bisa ketinggalan dan sesi perlu pairing ulang.
+- Aksi admin butuh bot sebagai admin; beberapa grup memakai skema ID LID yang bisa mempersulit deteksi bila metadata tidak tersedia.
+- Video dan dokumen belum dianalisis isinya.
+- Transkripsi voice note butuh endpoint eksternal.
+- Konteks otonomi disimpan di memori (bukan database) dan reset saat restart; memori chat tetap persisten.
+- Belum ada dashboard web; semuanya lewat terminal dan WhatsApp.
+
+---
+
+## Ide pengembangan
+
+- Dashboard web ringkas untuk status, strike, dan audit log.
+- Peringatan bertingkat: mute grup sementara sebelum kick.
+- Antrean banding member yang dikeluarkan.
+- Ringkasan harian ke owner (pesan, strike, kick, biaya token).
+- Dukungan multi-nomor/multi-sesi.
+- Analisis dokumen PDF dan video.
+- E2E test dengan `@zapo-js/fake-server`.
