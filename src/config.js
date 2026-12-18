@@ -17,7 +17,7 @@ const DEFAULTS = {
     autoChatGroups: [],
     maxContextMessages: 40,
     replyDelayMs: [1200, 3500],
-    groupCooldownSec: 20,
+    groupCooldownSec: 8,
     readReceipts: true,
     multiBubble: true,
     maxBubbles: 2,
@@ -25,8 +25,8 @@ const DEFAULTS = {
     ownerOnlyDMs: false,
     autonomy: {
       enabled: true,
-      minIntervalSec: 120,
-      maxRepliesPerHour: 6,
+      minIntervalSec: 45,
+      maxRepliesPerHour: 12,
       prefilter: true,
       keywords: []
     }

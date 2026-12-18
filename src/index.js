@@ -198,7 +198,7 @@ async function handleMessage(msg) {
       stickerLibrary
     })
 
-    const allowSkip = isGroup && !mentioned && !repliedToBot
+    const allowSkip = isGroup && !mentioned && !repliedToBot && !text.includes('?')
 
     const reply = await discussion.generateReply({
       chatJid,

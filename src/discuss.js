@@ -208,7 +208,7 @@ export class Discussion {
         ? 'Ini balasan untuk pesanmu sendiri: jawab langsung, lanjutkan obrolan, jangan menyapa ulang atau mengulang pertanyaannya.'
         : '',
       allowSkip
-        ? 'Jika pesan ini tidak relevan, tidak menarik, atau tidak perlu kamu tanggapi, jawab persis: [SKIP]'
+        ? 'Kalau pesan ini JELAS tidak relevan untukmu (spam, basa-basi kosong, bukan untukmu), jawab persis: [SKIP]. Selain itu, ikutlah nimbrung.'
         : ''
     ]
       .filter(Boolean)
