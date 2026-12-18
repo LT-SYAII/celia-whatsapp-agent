@@ -35,7 +35,8 @@ export class Discussion {
     this.lastReplyAt = new Map()
     this.lastAttemptAt = new Map()
     this.replyTimes = new Map()
-    this.inFlight = new Set()
+    this.chains = new Map()
+    this.pending = new Map()
   }
 
   /** Muat riwayat dari SQLite sekali per chat (bertahan setelah restart). */
@@ -96,7 +97,7 @@ export class Discussion {
     return (this.replyTimes.get(chatJid) || []).filter((at) => now - at < 60 * 60 * 1000)
   }
 
-  shouldReply({ chatJid, isGroup, text = '', mentioned = false, quotedParticipant = null, fromMe = false, senderJid = null }) {
+  shouldReply({ chatJid, isGroup, text = '', mentioned = false, quotedParticipant = null, repliedToBot = false, fromMe = false, senderJid = null }) {
     if (fromMe) return false
     if (!this.config.persona.enabled || !this.llm.enabled) return false
 
@@ -115,7 +116,7 @@ export class Discussion {
 
     // Prioritas tertinggi: ada yang membalas pesan Celia → selalu tanggapi,
     // walau cooldown grup sedang aktif.
-    if (quotedParticipant && this.wa.isBot(quotedParticipant)) return true
+    if (repliedToBot || (quotedParticipant && this.wa.isBot(quotedParticipant))) return true
     if (mentioned) return true
 
     if (now - (this.lastReplyAt.get(chatJid) || 0) < cfg.groupCooldownSec * 1000) return false
@@ -149,17 +150,32 @@ export class Discussion {
     return reply.slice(0, 800)
   }
 
-  async generateReply({ chatJid, ...rest }) {
-    if (this.inFlight.has(chatJid)) {
-      log(`[llm] ${chatJid}: permintaan sebelumnya masih berjalan, dilewati`)
+  /**
+   * Antrekan generasi per chat agar balasan berurutan dan tidak ada yang
+   * dibuang saat satu permintaan masih berjalan. Maksimal 2 antrean.
+   */
+  async generateReply(args) {
+    const { chatJid } = args
+    const pending = this.pending.get(chatJid) || 0
+    if (pending >= 2) {
+      log(`[llm] ${chatJid}: antrean penuh, permintaan dilewati`)
       return null
     }
-    this.inFlight.add(chatJid)
-    try {
-      return await this.#generateReplyInner({ chatJid, ...rest })
-    } finally {
-      this.inFlight.delete(chatJid)
-    }
+    this.pending.set(chatJid, pending + 1)
+
+    const previous = this.chains.get(chatJid) || Promise.resolve()
+    const run = previous.then(() => this.#generateReplyInner(args))
+    this.chains.set(chatJid, run.catch(() => {}))
+
+    return run.finally(() => {
+      const left = (this.pending.get(chatJid) || 1) - 1
+      if (left <= 0) {
+        this.pending.delete(chatJid)
+        this.chains.delete(chatJid)
+      } else {
+        this.pending.set(chatJid, left)
+      }
+    })
   }
 
   async #generateReplyInner({
@@ -170,7 +186,8 @@ export class Discussion {
     imageDataUrl = null,
     mediaNote = '',
     ambient = '',
-    allowSkip = false
+    allowSkip = false,
+    isReplyToBot = false
   }) {
     this.#hydrate(chatJid)
     const entries = this.contexts.get(chatJid) || []
@@ -187,6 +204,9 @@ export class Discussion {
       mediaNote ? `\nCatatan media: ${mediaNote}` : '',
       '',
       `Balas sebagai Celia untuk pesan terakhir dari ${senderName}. Keluarkan hanya teks balasannya, tanpa nama pengirim.`,
+      isReplyToBot
+        ? 'Ini balasan untuk pesanmu sendiri: jawab langsung, lanjutkan obrolan, jangan menyapa ulang atau mengulang pertanyaannya.'
+        : '',
       allowSkip
         ? 'Jika pesan ini tidak relevan, tidak menarik, atau tidak perlu kamu tanggapi, jawab persis: [SKIP]'
         : ''

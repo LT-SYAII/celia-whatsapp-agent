@@ -127,6 +127,12 @@ async function handleMessage(msg) {
     mentionedJid.some((jid) => wa.isBot(jid)) ||
     text.toLowerCase().includes(config.botName.toLowerCase())
 
+  // Pesan ini membalas pesan Celia? Cek JID pengirim quote, atau id pesan
+  // yang memang pernah dikirim sesi ini.
+  const repliedToBot =
+    Boolean(quotedParticipant && wa.isBot(quotedParticipant)) ||
+    Boolean(ctxInfo?.stanzaId && discussion.isBotSent(ctxInfo.stanzaId))
+
   if (
     discussion.shouldReply({
       chatJid,
@@ -134,6 +140,7 @@ async function handleMessage(msg) {
       text,
       mentioned,
       quotedParticipant,
+      repliedToBot,
       fromMe,
       senderJid
     })
@@ -187,7 +194,7 @@ async function handleMessage(msg) {
       stickerLibrary
     })
 
-    const allowSkip = isGroup && !mentioned && !(quotedParticipant && wa.isBot(quotedParticipant))
+    const allowSkip = isGroup && !mentioned && !repliedToBot
 
     const reply = await discussion.generateReply({
       chatJid,
@@ -197,7 +204,8 @@ async function handleMessage(msg) {
       imageDataUrl,
       mediaNote,
       ambient: realtime.ambient(chatJid),
-      allowSkip
+      allowSkip,
+      isReplyToBot: repliedToBot
     })
     if (!reply) return
 

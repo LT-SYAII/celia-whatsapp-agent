@@ -12,6 +12,7 @@ function makeDiscussion() {
       groupCooldownSec: 999,
       autoChatGroups: [],
       replyChance: 0,
+      maxContextMessages: 20,
       autonomy: { enabled: false }
     }
   }
@@ -32,8 +33,35 @@ test('balasan ke pesan Celia selalu ditanggapi walau cooldown aktif', () => {
     }),
     true
   )
+  assert.equal(
+    discussion.shouldReply({ chatJid: 'g@g.us', isGroup: true, text: 'halo', repliedToBot: true }),
+    true
+  )
   // pesan biasa saat cooldown tetap diam
   assert.equal(discussion.shouldReply({ chatJid: 'g@g.us', isGroup: true, text: 'halo' }), false)
+})
+
+test('generateReply mengantrekan permintaan per chat secara berurutan', async () => {
+  const discussion = makeDiscussion()
+  const order = []
+  discussion.llm.chat = async () => {
+    order.push('mulai')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    order.push('selesai')
+    return 'ok'
+  }
+  discussion.record('1203@g.us', {
+    name: 'Andi',
+    text: 'halo semua',
+    senderJid: '6281111111111@s.whatsapp.net'
+  })
+
+  const first = discussion.generateReply({ chatJid: '1203@g.us', senderName: 'Andi' })
+  const second = discussion.generateReply({ chatJid: '1203@g.us', senderName: 'Andi' })
+  const results = await Promise.all([first, second])
+
+  assert.deepEqual(results, ['ok', 'ok'])
+  assert.deepEqual(order, ['mulai', 'selesai', 'mulai', 'selesai'])
 })
 
 test('mention juga diprioritaskan saat cooldown', () => {
@@ -81,10 +109,15 @@ test('generateReply menyisipkan hint gaya chat ke prompt', async () => {
     senderJid: '6282222222222@s.whatsapp.net'
   })
 
-  const reply = await discussion.generateReply({ chatJid: '1203@g.us', senderName: 'Andi' })
+  const reply = await discussion.generateReply({
+    chatJid: '1203@g.us',
+    senderName: 'Andi',
+    isReplyToBot: true
+  })
   assert.equal(reply, 'iya nih')
   assert.match(captured[1].content, /Gaya chat/)
   assert.match(captured[1].content, /Nada: santai/)
+  assert.match(captured[1].content, /balasan untuk pesanmu sendiri/)
 })
 
 
