@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { getContextInfo } from 'zapo-js'
 import { ROOT_DIR, loadConfig } from './config.js'
 import { Store } from './db.js'
 import { LLM } from './llm.js'
@@ -11,7 +12,7 @@ import { detectMedia, toImageDataUrl, transcribeAudio } from './media.js'
 import { buildAgentTools } from './tools.js'
 import { RealtimeHub } from './realtime.js'
 import { StickerLibrary } from './stickers.js'
-import { extractContextInfo, extractText, jidToPhone, normalizeJid, splitBubbles } from './util.js'
+import { detectReplyToBot, extractText, jidToPhone, normalizeJid, splitBubbles } from './util.js'
 import { error, log, warn } from './log.js'
 
 const config = loadConfig()
@@ -88,7 +89,7 @@ async function handleMessage(msg) {
   if (!senderJid) return
   const senderIsAdmin = isGroup && isGroupAdmin(metadata, senderJid)
 
-  const ctxInfo = extractContextInfo(msg.message)
+  const ctxInfo = getContextInfo(msg.message)
   const mentionedJid = (ctxInfo?.mentionedJid || []).map(normalizeJid).filter(Boolean)
   const quotedParticipant = normalizeJid(ctxInfo?.participant)
   const senderName = msg.pushName || jidToPhone(senderJid)
@@ -127,11 +128,14 @@ async function handleMessage(msg) {
     mentionedJid.some((jid) => wa.isBot(jid)) ||
     text.toLowerCase().includes(config.botName.toLowerCase())
 
-  // Pesan ini membalas pesan Celia? Cek JID pengirim quote, atau id pesan
-  // yang memang pernah dikirim sesi ini.
-  const repliedToBot =
-    Boolean(quotedParticipant && wa.isBot(quotedParticipant)) ||
-    Boolean(ctxInfo?.stanzaId && discussion.isBotSent(ctxInfo.stanzaId))
+  // Pesan ini membalas pesan Celia? Khusus grup; cek JID pengirim quote
+  // atau id pesan yang pernah dikirim sesi ini.
+  const repliedToBot = detectReplyToBot({
+    isGroup,
+    contextInfo: ctxInfo,
+    isBot: (jid) => wa.isBot(jid),
+    isBotSent: (id) => discussion.isBotSent(id)
+  })
 
   if (
     discussion.shouldReply({

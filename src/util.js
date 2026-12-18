@@ -104,17 +104,17 @@ export function extractText(message) {
   )
 }
 
-export function extractContextInfo(message) {
-  const m = unwrapMessage(message)
-  if (!m) return undefined
-  return (
-    m.extendedTextMessage?.contextInfo ||
-    m.imageMessage?.contextInfo ||
-    m.videoMessage?.contextInfo ||
-    m.documentMessage?.contextInfo ||
-    m.audioMessage?.contextInfo ||
-    m.stickerMessage?.contextInfo
-  )
+/**
+ * Apakah pesan ini membalas pesan milik bot? Khusus grup: di DM tidak perlu
+ * deteksi karena semua pesan memang dibalas.
+ * @param {{ isGroup: boolean, contextInfo?: object, isBot: (jid: string) => boolean, isBotSent: (id: string) => boolean }} input
+ */
+export function detectReplyToBot({ isGroup, contextInfo, isBot, isBotSent }) {
+  if (!isGroup || !contextInfo) return false
+  const participant = normalizeJid(contextInfo.participant)
+  if (participant && isBot(participant)) return true
+  if (contextInfo.stanzaId && isBotSent(contextInfo.stanzaId)) return true
+  return false
 }
 
 /** Parse JSON yang mungkin dibungkus markdown atau teks lain dari LLM. */

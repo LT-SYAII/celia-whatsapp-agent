@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   collectSenderJids,
-  extractContextInfo,
+  detectReplyToBot,
   extractText,
   jidToPhone,
   normalizeJid,
@@ -67,15 +67,23 @@ test('extractText membuka pesan ephemeral dan caption media', () => {
   assert.equal(extractText({ stickerMessage: {} }), '')
 })
 
-test('extractContextInfo mengambil mention dari pesan teks', () => {
-  const ctx = extractContextInfo({
-    extendedTextMessage: {
-      text: 'hai @6281',
-      contextInfo: { mentionedJid: ['6281@s.whatsapp.net'], participant: '6282@s.whatsapp.net' }
-    }
-  })
-  assert.deepEqual(ctx.mentionedJid, ['6281@s.whatsapp.net'])
-  assert.equal(ctx.participant, '6282@s.whatsapp.net')
+test('detectReplyToBot hanya berlaku di grup dan mengenali participant/id', () => {
+  const contextInfo = { participant: '999@lid', stanzaId: 'MSG-1' }
+  const isBot = (jid) => jid === '999@lid'
+  const isBotSent = (id) => id === 'MSG-1'
+
+  assert.equal(detectReplyToBot({ isGroup: true, contextInfo, isBot, isBotSent }), true)
+  assert.equal(
+    detectReplyToBot({ isGroup: true, contextInfo: { stanzaId: 'MSG-1' }, isBot, isBotSent }),
+    true
+  )
+  assert.equal(
+    detectReplyToBot({ isGroup: true, contextInfo: { participant: '888@lid' }, isBot, isBotSent }),
+    false
+  )
+  // DM tidak memakai deteksi ini
+  assert.equal(detectReplyToBot({ isGroup: false, contextInfo, isBot, isBotSent }), false)
+  assert.equal(detectReplyToBot({ isGroup: true, contextInfo: null, isBot, isBotSent }), false)
 })
 
 test('parseJsonLoose menerima JSON bersih, ber-fence, dan bercampur teks', () => {
