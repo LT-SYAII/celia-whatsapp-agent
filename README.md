@@ -275,6 +275,8 @@ Tiga lapis:
 2. **`persona/persona.md`** - gaya menulis pemilik akun yang ditiru.
 3. **`persona/examples.json`** - contoh pesan asli untuk few-shot.
 
+**Adaptasi gaya per chat**: setiap kali membalas, Celia menganalisis register percakapan itu sendiri (panjang pesan khas, rasio huruf kecil, slang yang dipakai, kepadatan emoji, formalitas) lalu menyuntikkannya ke prompt. Di grup yang penuh "jir/wkwk" dia ikut santai; di chat formal dia mengurangi slang, emoji, kaomoji, dan stiker. Lihat `src/style.js`.
+
 Belajar persona dari ekspor chat:
 
 ```bash

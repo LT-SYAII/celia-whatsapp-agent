@@ -45,6 +45,48 @@ test('mention juga diprioritaskan saat cooldown', () => {
   )
 })
 
+test('generateReply menyisipkan hint gaya chat ke prompt', async () => {
+  const config = {
+    botName: 'Celia',
+    ownerNumbers: [],
+    llm: { maxToolSteps: 2, maxTokens: 100, temperature: 0.5 },
+    persona: {
+      enabled: true,
+      ownerOnlyDMs: false,
+      groupCooldownSec: 0,
+      autoChatGroups: [],
+      replyChance: 0,
+      autonomy: { enabled: false },
+      maxContextMessages: 20
+    }
+  }
+  const wa = { isBot: () => false, sameUser: () => false }
+  let captured = null
+  const llm = {
+    enabled: true,
+    chat: async (options) => {
+      captured = options.messages
+      return 'iya nih'
+    }
+  }
+  const discussion = new Discussion({ config, llm, persona: {}, wa })
+  discussion.record('1203@g.us', {
+    name: 'Andi',
+    text: 'wkwk gue bingung jir',
+    senderJid: '6281111111111@s.whatsapp.net'
+  })
+  discussion.record('1203@g.us', {
+    name: 'Budi',
+    text: 'gas aja santuy',
+    senderJid: '6282222222222@s.whatsapp.net'
+  })
+
+  const reply = await discussion.generateReply({ chatJid: '1203@g.us', senderName: 'Andi' })
+  assert.equal(reply, 'iya nih')
+  assert.match(captured[1].content, /Gaya chat/)
+  assert.match(captured[1].content, /Nada: santai/)
+})
+
 
 test('isInterestingMessage menyaring pesan pendek dan basa-basi', () => {
   assert.equal(isInterestingMessage('halo'), false)

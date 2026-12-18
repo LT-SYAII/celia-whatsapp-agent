@@ -1,6 +1,7 @@
 import { buildSystemPrompt } from './persona.js'
 import { log } from './log.js'
 import { normalizeJid, rand } from './util.js'
+import { analyzeStyle, formatStyleHint } from './style.js'
 import { runAgent } from './agent.js'
 
 /**
@@ -176,9 +177,12 @@ export class Discussion {
     if (!entries.length && !imageDataUrl && !mediaNote) return null
 
     const transcript = entries.map((e) => `${e.name}: ${e.text}`).join('\n').slice(-6000)
+    const styleEntries = entries.filter((entry) => entry.name !== this.config.botName).slice(-20)
+    const styleHint = formatStyleHint(analyzeStyle(styleEntries))
     const promptText = [
       `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
       transcript,
+      styleHint,
       ambient ? `\n${ambient}` : '',
       mediaNote ? `\nCatatan media: ${mediaNote}` : '',
       '',

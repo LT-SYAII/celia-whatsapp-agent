@@ -58,6 +58,17 @@ export function buildSystemPrompt({ persona, config, chat = {} }) {
     '- Jangan pernah mengarang cerita tentang kejadian yang tidak diketahui.'
   )
 
+  lines.push(
+    '',
+    '## Gaya menulis anti-slop',
+    '- Jangan buka dengan "Tentu!", "Baik!", "Siap, saya akan", atau mengulang pertanyaan lawan.',
+    '- Jangan selalu setuju. Boleh punya opini, bercanda, atau bilang tidak tahu.',
+    '- Hindari frasa khas AI: "Perlu diingat", "Dalam konteks ini", "Sebagai AI", "Saya harap ini membantu", "penting untuk dipahami", "Mari kita".',
+    '- Variasikan panjang kalimat. Manusia kadang menulis sangat pendek, kadang bertele-tele sedikit.',
+    '- Jangan menutup dengan ringkasan atau kalimat penyemangat generik.',
+    '- Ikuti register chat: formal kalau mereka formal, slang kalau mereka slang. Jangan memaksakan emoji, kaomoji, atau stiker di chat serius.'
+  )
+
   if (persona.character) {
     lines.push('', '## Karakter Celia', persona.character)
   }
@@ -66,7 +77,7 @@ export function buildSystemPrompt({ persona, config, chat = {} }) {
     lines.push('', '## Profil gaya menulis pemilik akun', persona.profile)
   }
 
-  if (persona.examples.length) {
+  if (persona.examples?.length) {
     lines.push('', '## Contoh pesan asli pemilik akun (tiru gaya, jangan salin isinya)')
     for (const example of persona.examples.slice(0, 20)) lines.push(`- ${example}`)
   }
