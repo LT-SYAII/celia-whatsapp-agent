@@ -3,6 +3,7 @@ import { log } from './log.js'
 import { jidToPhone, normalizeJid, rand } from './util.js'
 import { analyzeStyle, formatStyleHint, pickStyleExamples, profileFromRow, sampleFeatures } from './style.js'
 import { runAgent } from './agent.js'
+import { WorkingMemory } from './memory/working.js'
 
 function parseList(value) {
   try {
@@ -32,15 +33,21 @@ export function isInterestingMessage(text, keywords = []) {
  * balasan persona, dengan tool calling bila tool tersedia.
  */
 export class Discussion {
-  constructor({ config, llm, persona, wa, store = null, mood = null }) {
+  constructor({ config, llm, persona, wa, store = null, mood = null, workingMemory = null }) {
     this.config = config
     this.llm = llm
     this.persona = persona
     this.wa = wa
     this.store = store
     this.mood = mood
-    this.contexts = new Map()
-    this.loaded = new Set()
+    this.workingMemory =
+      workingMemory ||
+      new WorkingMemory({
+        store,
+        maxMessages: config.persona?.maxContextMessages,
+        maxChars: config.persona?.maxContextChars,
+        botName: config.botName
+      })
     this.botSentIds = new Set()
     this.lastReplyAt = new Map()
     this.lastAttemptAt = new Map()
@@ -56,41 +63,23 @@ export class Discussion {
     this.seenReactions = new Set()
   }
 
-  /** Muat riwayat dari SQLite sekali per chat (bertahan setelah restart). */
-  #hydrate(chatJid) {
-    if (this.loaded.has(chatJid)) return
-    this.loaded.add(chatJid)
-    if (!this.store) return
-    const rows = this.store.recentMemory(chatJid, this.config.persona.maxContextMessages)
-    if (!rows.length) return
-    this.contexts.set(
-      chatJid,
-      rows.map((row) => ({
-        name: row.name || (row.role === 'assistant' ? this.config.botName : 'pengguna'),
-        text: row.content,
-        at: row.created_at * 1000
-      }))
-    )
+  // Facade lama agar pemanggil yang membaca map konteks tetap kompatibel.
+  get contexts() {
+    return this.workingMemory.contexts
+  }
+
+  get loaded() {
+    return this.workingMemory.loaded
   }
 
   record(chatJid, entry) {
-    this.#hydrate(chatJid)
-    const arr = this.contexts.get(chatJid) || []
-    arr.push({ ...entry, at: Date.now() })
-    const max = this.config.persona.maxContextMessages
-    while (arr.length > max) arr.shift()
-    this.contexts.set(chatJid, arr)
+    const senderJid = entry?.senderJid ?? entry?.sender_jid ?? null
+    const role = entry?.role || (this.wa.isBot(senderJid) ? 'assistant' : 'user')
+    this.workingMemory.append(chatJid, { ...entry, senderJid, role })
 
-    if (this.store && entry.text) {
-      this.store.appendMemory({
-        chatJid,
-        role: this.wa.isBot(entry.senderJid) ? 'assistant' : 'user',
-        name: entry.name || null,
-        content: entry.text,
-        keep: 200
-      })
+    if (this.store && entry?.text) {
       // Belajar gaya dari setiap pesan member (bukan pesan bot).
-      if (!this.wa.isBot(entry.senderJid)) {
+      if (!this.wa.isBot(senderJid)) {
         this.store.recordStyleSample?.({
           chatJid,
           features: sampleFeatures(entry.text),
@@ -104,19 +93,20 @@ export class Discussion {
           this.#maybeSummarize(chatJid)
         }
 
-        const memberKey = `${chatJid}:${entry.senderJid}`
-        const memberCount = (this.memberCounts.get(memberKey) || 0) + 1
-        this.memberCounts.set(memberKey, memberCount)
-        if (cfg.profilesEnabled && memberCount % (cfg.profileEvery || 40) === 0) {
-          this.#maybeProfile(chatJid, entry.senderJid, entry.name)
+        if (senderJid) {
+          const memberKey = `${chatJid}:${senderJid}`
+          const memberCount = (this.memberCounts.get(memberKey) || 0) + 1
+          this.memberCounts.set(memberKey, memberCount)
+          if (cfg.profilesEnabled && memberCount % (cfg.profileEvery || 40) === 0) {
+            this.#maybeProfile(chatJid, senderJid, entry.name)
+          }
         }
       }
     }
   }
 
   recent(chatJid, n = 10) {
-    this.#hydrate(chatJid)
-    return (this.contexts.get(chatJid) || []).slice(-n)
+    return this.workingMemory.recent(chatJid, n)
   }
 
   markBotSent(id) {
@@ -322,8 +312,7 @@ export class Discussion {
     senderJid = null,
     situation = ''
   }) {
-    this.#hydrate(chatJid)
-    const entries = this.contexts.get(chatJid) || []
+    const entries = this.workingMemory.entries(chatJid)
     if (!entries.length && !imageDataUrl && !mediaNote) return null
 
     const transcript = entries.map((e) => `${e.name}: ${e.text}`).join('\n').slice(-6000)
@@ -522,7 +511,8 @@ export class Discussion {
     const key = `${chatJid}:${memberJid}`
     if (this.profiling.has(key)) return
 
-    const samples = (this.contexts.get(chatJid) || [])
+    const samples = this.workingMemory
+      .entries(chatJid)
       .filter((entry) => entry.senderJid === memberJid && entry.name !== this.config.botName)
       .slice(-20)
     if (samples.length < 5) return
@@ -568,8 +558,7 @@ export class Discussion {
 
   /** Lupakan konteks di memori (dipakai setelah data chat dihapus). */
   resetContext(chatJid) {
-    this.contexts.delete(chatJid)
-    this.loaded.delete(chatJid)
+    this.workingMemory.reset(chatJid)
     this.recentSent.delete(chatJid)
     this.replyTimes.delete(chatJid)
     this.lastReplyAt.delete(chatJid)

@@ -2,137 +2,20 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { nowSec } from './util.js'
-
-const SCHEMA = `
-PRAGMA journal_mode = WAL;
-
-CREATE TABLE IF NOT EXISTS strikes (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  group_jid TEXT NOT NULL,
-  member_jid TEXT NOT NULL,
-  points INTEGER NOT NULL,
-  reason TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_strikes_member ON strikes(group_jid, member_jid);
-
-CREATE TABLE IF NOT EXISTS audit_log (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  group_jid TEXT,
-  actor TEXT,
-  action TEXT NOT NULL,
-  target TEXT,
-  detail TEXT,
-  created_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS pending_actions (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  group_jid TEXT NOT NULL,
-  member_jid TEXT NOT NULL,
-  action TEXT NOT NULL,
-  reason TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending',
-  created_at INTEGER NOT NULL,
-  resolved_at INTEGER
-);
-
-CREATE TABLE IF NOT EXISTS kv (
-  k TEXT PRIMARY KEY,
-  v TEXT
-);
-
-CREATE TABLE IF NOT EXISTS chat_memory (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  chat_jid TEXT NOT NULL,
-  role TEXT NOT NULL,
-  name TEXT,
-  content TEXT NOT NULL,
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_memory_chat ON chat_memory(chat_jid, id);
-
-CREATE TABLE IF NOT EXISTS chat_style (
-  chat_jid TEXT PRIMARY KEY,
-  samples INTEGER NOT NULL DEFAULT 0,
-  total_chars INTEGER NOT NULL DEFAULT 0,
-  lowercase_samples INTEGER NOT NULL DEFAULT 0,
-  emoji_samples INTEGER NOT NULL DEFAULT 0,
-  question_samples INTEGER NOT NULL DEFAULT 0,
-  slang_json TEXT NOT NULL DEFAULT '{}',
-  lengths_json TEXT NOT NULL DEFAULT '[]',
-  examples_json TEXT NOT NULL DEFAULT '[]',
-  notes TEXT,
-  notes_samples INTEGER NOT NULL DEFAULT 0,
-  notes_at INTEGER,
-  updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS chat_summary (
-  chat_jid TEXT PRIMARY KEY,
-  summary TEXT NOT NULL,
-  last_memory_id INTEGER NOT NULL DEFAULT 0,
-  updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS member_profile (
-  chat_jid TEXT NOT NULL,
-  member_jid TEXT NOT NULL,
-  name TEXT,
-  facts TEXT NOT NULL,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY (chat_jid, member_jid)
-);
-
-CREATE TABLE IF NOT EXISTS group_settings (
-  chat_jid TEXT PRIMARY KEY,
-  settings TEXT NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS llm_usage (
-  day TEXT NOT NULL,
-  chat_jid TEXT NOT NULL,
-  prompt_tokens INTEGER NOT NULL DEFAULT 0,
-  completion_tokens INTEGER NOT NULL DEFAULT 0,
-  calls INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (day, chat_jid)
-);
-
-CREATE TABLE IF NOT EXISTS reminders (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  chat_jid TEXT NOT NULL,
-  sender_jid TEXT,
-  note TEXT NOT NULL,
-  remind_at INTEGER NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending',
-  created_at INTEGER NOT NULL,
-  sent_at INTEGER
-);
-CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(status, remind_at);
-
-CREATE TABLE IF NOT EXISTS chat_feedback (
-  chat_jid TEXT PRIMARY KEY,
-  positive INTEGER NOT NULL DEFAULT 0,
-  negative INTEGER NOT NULL DEFAULT 0,
-  last_emoji TEXT,
-  updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS chat_mood (
-  chat_jid TEXT PRIMARY KEY,
-  score INTEGER NOT NULL DEFAULT 55,
-  last_reason TEXT,
-  updated_at INTEGER NOT NULL DEFAULT 0
-);
-`
+import { runMigrations } from './migrations.js'
 
 export class Store {
   constructor(file) {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     this.db = new DatabaseSync(file)
-    this.db.exec(SCHEMA)
+    try {
+      this.db.exec('PRAGMA foreign_keys = ON;')
+      this.db.exec('PRAGMA journal_mode = WAL;')
+      runMigrations(this.db)
+    } catch (error) {
+      this.db.close()
+      throw error
+    }
   }
 
   close() {
@@ -259,30 +142,137 @@ export class Store {
 
   // ---------- memori percakapan ----------
 
-  appendMemory({ chatJid, role, name = null, content, keep = 200, at = nowSec() }) {
-    // Hindari duplikat berurutan (mis. pesan yang sama masuk dua kali).
-    const last = this.db
-      .prepare('SELECT role, content FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT 1')
-      .get(chatJid)
-    if (last && last.role === role && last.content === content) return false
+  #episodeIdsForMemories(memoryIds) {
+    if (!memoryIds.length) return []
+    const ids = new Set()
+    for (let i = 0; i < memoryIds.length; i += 500) {
+      const chunk = memoryIds.slice(i, i + 500)
+      const placeholders = chunk.map(() => '?').join(', ')
+      const rows = this.db
+        .prepare(`SELECT DISTINCT episode_id FROM episodic_sources WHERE memory_id IN (${placeholders})`)
+        .all(...chunk)
+      for (const row of rows) ids.add(Number(row.episode_id))
+    }
+    return [...ids]
+  }
 
-    this.db
-      .prepare(
-        'INSERT INTO chat_memory (chat_jid, role, name, content, created_at) VALUES (?, ?, ?, ?, ?)'
-      )
-      .run(chatJid, role, name, content, at)
-    // Batasi riwayat per chat agar database tidak tumbuh tanpa batas.
-    this.db
-      .prepare(
-        'DELETE FROM chat_memory WHERE chat_jid = ? AND id NOT IN (SELECT id FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT ?)'
-      )
-      .run(chatJid, chatJid, keep)
+  #deleteEpisodeSourcesForMemories(memoryIds) {
+    if (!memoryIds.length) return
+    for (let i = 0; i < memoryIds.length; i += 500) {
+      const chunk = memoryIds.slice(i, i + 500)
+      const placeholders = chunk.map(() => '?').join(', ')
+      this.db
+        .prepare(`DELETE FROM episodic_sources WHERE memory_id IN (${placeholders})`)
+        .run(...chunk)
+    }
+  }
+
+  /**
+   * Samakan source_memory_ids dengan tabel sumber; hapus episode yatim.
+   * Harus dipanggil di dalam transaksi yang sudah berjalan.
+   */
+  #syncEpisodes(episodeIds = null) {
+    const ids = episodeIds
+      ? [...new Set(episodeIds.map(Number).filter(Number.isInteger))]
+      : this.db
+          .prepare('SELECT id FROM episodic_memory')
+          .all()
+          .map((row) => Number(row.id))
+    let removed = 0
+    for (const id of ids) {
+      const episode = this.db
+        .prepare('SELECT id, source_memory_ids FROM episodic_memory WHERE id = ?')
+        .get(id)
+      if (!episode) continue
+      const remaining = this.db
+        .prepare('SELECT memory_id FROM episodic_sources WHERE episode_id = ? ORDER BY memory_id ASC')
+        .all(id)
+        .map((row) => Number(row.memory_id))
+      if (!remaining.length) {
+        this.db.prepare('DELETE FROM episodic_memory WHERE id = ?').run(id)
+        removed += 1
+        continue
+      }
+      let current = []
+      try {
+        const parsed = JSON.parse(episode.source_memory_ids || '[]')
+        if (Array.isArray(parsed)) current = parsed.map(Number).filter(Number.isFinite)
+      } catch {
+        current = []
+      }
+      if (JSON.stringify(current) !== JSON.stringify(remaining)) {
+        this.db
+          .prepare('UPDATE episodic_memory SET source_memory_ids = ? WHERE id = ?')
+          .run(JSON.stringify(remaining), id)
+      }
+    }
+    return removed
+  }
+
+  appendMemory({
+    chatJid,
+    role,
+    name = null,
+    content,
+    senderJid = null,
+    sender_jid = undefined,
+    keep = 200,
+    at = nowSec()
+  }) {
+    const sender = sender_jid !== undefined ? sender_jid : senderJid
+    const normalizedSender = sender == null || sender === '' ? null : String(sender)
+    const last = this.db
+      .prepare('SELECT role, content, sender_jid FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT 1')
+      .get(chatJid)
+    // Hindari duplikat berurutan (mis. pesan yang sama masuk dua kali),
+    // tetapi pesan sama dari pengirim berbeda tetap disimpan.
+    if (
+      last &&
+      last.role === role &&
+      last.content === content &&
+      (last.sender_jid ?? null) === normalizedSender
+    ) {
+      return false
+    }
+
+    const maxKeep = Math.max(1, Number(keep) || 200)
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      this.db
+        .prepare(
+          'INSERT INTO chat_memory (chat_jid, role, name, content, sender_jid, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+        )
+        .run(chatJid, role, name, content, normalizedSender, at)
+
+      // Batasi riwayat per chat agar database tidak tumbuh tanpa batas.
+      const outdated = this.db
+        .prepare('SELECT id FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT -1 OFFSET ?')
+        .all(chatJid, maxKeep)
+        .map((row) => Number(row.id))
+      if (outdated.length) {
+        const episodeIds = this.#episodeIdsForMemories(outdated)
+        this.#deleteEpisodeSourcesForMemories(outdated)
+        const placeholders = outdated.map(() => '?').join(', ')
+        this.db.prepare(`DELETE FROM chat_memory WHERE id IN (${placeholders})`).run(...outdated)
+        this.#syncEpisodes(episodeIds)
+      }
+      this.db.exec('COMMIT')
+    } catch (error) {
+      try {
+        this.db.exec('ROLLBACK')
+      } catch {
+        // Abaikan rollback ganda; error asli tetap dilempar.
+      }
+      throw error
+    }
     return true
   }
 
   recentMemory(chatJid, limit = 40) {
     const rows = this.db
-      .prepare('SELECT id, role, name, content, created_at FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT ?')
+      .prepare(
+        'SELECT id, role, name, content, sender_jid, created_at FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT ?'
+      )
       .all(chatJid, limit)
     return rows.reverse()
   }
@@ -290,9 +280,22 @@ export class Store {
   memoryAfter(chatJid, afterId = 0, limit = 60) {
     return this.db
       .prepare(
-        'SELECT id, role, name, content, created_at FROM chat_memory WHERE chat_jid = ? AND id > ? ORDER BY id ASC LIMIT ?'
+        'SELECT id, role, name, content, sender_jid, created_at FROM chat_memory WHERE chat_jid = ? AND id > ? ORDER BY id ASC LIMIT ?'
       )
       .all(chatJid, afterId, limit)
+  }
+
+  getMemoriesByIds(ids = []) {
+    const clean = [
+      ...new Set(ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))
+    ]
+    if (!clean.length) return []
+    const placeholders = clean.map(() => '?').join(', ')
+    return this.db
+      .prepare(
+        `SELECT id, chat_jid, role, name, content, sender_jid, created_at FROM chat_memory WHERE id IN (${placeholders}) ORDER BY id ASC`
+      )
+      .all(...clean)
   }
 
   latestMemoryId(chatJid) {
@@ -301,12 +304,238 @@ export class Store {
   }
 
   clearMemory(chatJid) {
-    return Number(this.db.prepare('DELETE FROM chat_memory WHERE chat_jid = ?').run(chatJid).changes)
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const memoryIds = this.db
+        .prepare('SELECT id FROM chat_memory WHERE chat_jid = ?')
+        .all(chatJid)
+        .map((row) => Number(row.id))
+      const episodeIds = new Set([
+        ...this.#episodeIdsForMemories(memoryIds),
+        ...this.db
+          .prepare('SELECT id FROM episodic_memory WHERE chat_jid = ?')
+          .all(chatJid)
+          .map((row) => Number(row.id))
+      ])
+      // Episode milik chat ini selalu ikut terhapus; sumber episode chat lain
+      // yang menunjuk pesan chat ini dibersihkan juga.
+      this.db.prepare('DELETE FROM episodic_memory WHERE chat_jid = ?').run(chatJid)
+      this.#deleteEpisodeSourcesForMemories(memoryIds)
+      const changes = Number(
+        this.db.prepare('DELETE FROM chat_memory WHERE chat_jid = ?').run(chatJid).changes
+      )
+      this.#syncEpisodes([...episodeIds])
+      this.db.exec('COMMIT')
+      return changes
+    } catch (error) {
+      try {
+        this.db.exec('ROLLBACK')
+      } catch {
+        // Abaikan rollback ganda; error asli tetap dilempar.
+      }
+      throw error
+    }
   }
 
   memoryCount(chatJid) {
     const row = this.db.prepare('SELECT COUNT(*) AS n FROM chat_memory WHERE chat_jid = ?').get(chatJid)
     return Number(row?.n || 0)
+  }
+
+  // ---------- episodic memory ----------
+
+  #hydrateEpisode(row) {
+    if (!row) return undefined
+    const episodeId = Number(row.id)
+    const participants = this.db
+      .prepare('SELECT participant FROM episodic_participants WHERE episode_id = ? ORDER BY participant ASC')
+      .all(episodeId)
+      .map((entry) => entry.participant)
+    const sourceMemoryIds = this.db
+      .prepare('SELECT memory_id FROM episodic_sources WHERE episode_id = ? ORDER BY memory_id ASC')
+      .all(episodeId)
+      .map((entry) => Number(entry.memory_id))
+    return {
+      id: episodeId,
+      chat_jid: row.chat_jid,
+      event_type: row.event_type,
+      topic: row.topic ?? null,
+      description: row.description,
+      participants,
+      importance: Number(row.importance),
+      confidence: Number(row.confidence),
+      occurred_at: Number(row.occurred_at),
+      created_at: Number(row.created_at),
+      source_memory_ids: sourceMemoryIds
+    }
+  }
+
+  #rollback() {
+    try {
+      this.db.exec('ROLLBACK')
+    } catch {
+      // Transaksi mungkin sudah tidak aktif; error asli tetap dilempar.
+    }
+  }
+
+  getEpisode(id) {
+    return this.#hydrateEpisode(
+      this.db.prepare('SELECT * FROM episodic_memory WHERE id = ?').get(id)
+    )
+  }
+
+  findEpisodeByDedupeKey(dedupeKey) {
+    return this.#hydrateEpisode(
+      this.db.prepare('SELECT * FROM episodic_memory WHERE dedupe_key = ?').get(dedupeKey)
+    )
+  }
+
+  insertEpisode({
+    chatJid,
+    eventType,
+    topic = null,
+    description,
+    participants = [],
+    importance = 0.5,
+    confidence = 0.5,
+    occurredAt,
+    createdAt,
+    sourceMemoryIds = [],
+    dedupeKey
+  }) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = this.db
+        .prepare(
+          `INSERT INTO episodic_memory
+            (chat_jid, event_type, topic, description, participants, importance, confidence, occurred_at, created_at, source_memory_ids, dedupe_key)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          chatJid,
+          eventType,
+          topic,
+          description,
+          JSON.stringify(participants),
+          importance,
+          confidence,
+          occurredAt,
+          createdAt,
+          JSON.stringify(sourceMemoryIds),
+          dedupeKey
+        )
+      const id = Number(result.lastInsertRowid)
+      const addParticipant = this.db.prepare(
+        'INSERT INTO episodic_participants (episode_id, participant) VALUES (?, ?)'
+      )
+      for (const participant of participants) addParticipant.run(id, participant)
+      const addSource = this.db.prepare(
+        'INSERT INTO episodic_sources (episode_id, memory_id) VALUES (?, ?)'
+      )
+      for (const memoryId of sourceMemoryIds) addSource.run(id, memoryId)
+      this.db.exec('COMMIT')
+      return this.getEpisode(id)
+    } catch (error) {
+      this.#rollback()
+      throw error
+    }
+  }
+
+  addEpisodeSources(episodeId, memoryIds = []) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const exists = this.db.prepare('SELECT id FROM episodic_memory WHERE id = ?').get(episodeId)
+      if (!exists) {
+        this.db.exec('COMMIT')
+        return undefined
+      }
+      const addSource = this.db.prepare(
+        'INSERT OR IGNORE INTO episodic_sources (episode_id, memory_id) VALUES (?, ?)'
+      )
+      for (const memoryId of memoryIds) addSource.run(episodeId, memoryId)
+      const remaining = this.db
+        .prepare('SELECT memory_id FROM episodic_sources WHERE episode_id = ? ORDER BY memory_id ASC')
+        .all(episodeId)
+        .map((row) => Number(row.memory_id))
+      this.db
+        .prepare('UPDATE episodic_memory SET source_memory_ids = ? WHERE id = ?')
+        .run(JSON.stringify(remaining), episodeId)
+      this.db.exec('COMMIT')
+      return this.getEpisode(episodeId)
+    } catch (error) {
+      this.#rollback()
+      throw error
+    }
+  }
+
+  listEpisodes({
+    chatJid,
+    participants = [],
+    eventType = null,
+    eventTypes = null,
+    from = null,
+    to = null,
+    limit = 500,
+    offset = 0
+  } = {}) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listEpisodes')
+    const where = ['e.chat_jid = ?']
+    const params = [chatJid]
+    const types = [
+      ...new Set(
+        [
+          ...(Array.isArray(eventTypes) ? eventTypes : []),
+          ...(eventType ? [eventType] : [])
+        ].filter(Boolean)
+      )
+    ]
+    if (types.length) {
+      where.push(`e.event_type IN (${types.map(() => '?').join(', ')})`)
+      params.push(...types)
+    }
+    const filteredParticipants = [
+      ...new Set((Array.isArray(participants) ? participants : []).filter(Boolean))
+    ]
+    if (filteredParticipants.length) {
+      where.push(
+        `EXISTS (SELECT 1 FROM episodic_participants p WHERE p.episode_id = e.id AND p.participant IN (${filteredParticipants.map(() => '?').join(', ')}))`
+      )
+      params.push(...filteredParticipants)
+    }
+    if (from != null) {
+      where.push('e.occurred_at >= ?')
+      params.push(from)
+    }
+    if (to != null) {
+      where.push('e.occurred_at <= ?')
+      params.push(to)
+    }
+    const max = Math.max(1, Math.min(1000, Number(limit) || 500))
+    const skip = Math.max(0, Number(offset) || 0)
+    const rows = this.db
+      .prepare(
+        `SELECT e.* FROM episodic_memory e WHERE ${where.join(' AND ')}
+         ORDER BY e.occurred_at DESC, e.id DESC LIMIT ? OFFSET ?`
+      )
+      .all(...params, max, skip)
+    return rows.map((row) => this.#hydrateEpisode(row))
+  }
+
+  countEpisodes(chatJid) {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS n FROM episodic_memory WHERE chat_jid = ?')
+      .get(chatJid)
+    return Number(row?.n || 0)
+  }
+
+  deleteEpisode(id) {
+    return Number(this.db.prepare('DELETE FROM episodic_memory WHERE id = ?').run(id).changes)
+  }
+
+  deleteEpisodesForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM episodic_memory WHERE chat_jid = ?').run(chatJid).changes
+    )
   }
 
   // ---------- pembelajaran gaya chat ----------
@@ -563,7 +792,30 @@ export class Store {
   // ---------- pemeliharaan memori ----------
 
   pruneOldMemory(cutoffSec) {
-    return Number(this.db.prepare('DELETE FROM chat_memory WHERE created_at < ?').run(cutoffSec).changes)
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const episodeIds = this.db
+        .prepare(
+          `SELECT DISTINCT es.episode_id AS id
+           FROM episodic_sources es
+           JOIN chat_memory cm ON cm.id = es.memory_id
+           WHERE cm.created_at < ?`
+        )
+        .all(cutoffSec)
+        .map((row) => Number(row.id))
+      this.db
+        .prepare('DELETE FROM episodic_sources WHERE memory_id IN (SELECT id FROM chat_memory WHERE created_at < ?)')
+        .run(cutoffSec)
+      const removed = Number(
+        this.db.prepare('DELETE FROM chat_memory WHERE created_at < ?').run(cutoffSec).changes
+      )
+      this.#syncEpisodes(episodeIds)
+      this.db.exec('COMMIT')
+      return removed
+    } catch (error) {
+      this.#rollback()
+      throw error
+    }
   }
 
   pruneStaleSummaries(cutoffSec) {
@@ -584,14 +836,41 @@ export class Store {
 
   clearChatData(chatJid) {
     const db = this.db
-    return {
-      memory: Number(db.prepare('DELETE FROM chat_memory WHERE chat_jid = ?').run(chatJid).changes),
-      summary: Number(db.prepare('DELETE FROM chat_summary WHERE chat_jid = ?').run(chatJid).changes),
-      profiles: Number(db.prepare('DELETE FROM member_profile WHERE chat_jid = ?').run(chatJid).changes),
-      style: Number(db.prepare('DELETE FROM chat_style WHERE chat_jid = ?').run(chatJid).changes),
-      feedback: Number(db.prepare('DELETE FROM chat_feedback WHERE chat_jid = ?').run(chatJid).changes),
-      reminders: Number(db.prepare('DELETE FROM reminders WHERE chat_jid = ?').run(chatJid).changes),
-      mood: Number(db.prepare('DELETE FROM chat_mood WHERE chat_jid = ?').run(chatJid).changes)
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const memoryIds = db
+        .prepare('SELECT id FROM chat_memory WHERE chat_jid = ?')
+        .all(chatJid)
+        .map((row) => Number(row.id))
+      const chatEpisodeIds = db
+        .prepare('SELECT id FROM episodic_memory WHERE chat_jid = ?')
+        .all(chatJid)
+        .map((row) => Number(row.id))
+      const referencedEpisodeIds = this.#episodeIdsForMemories(memoryIds)
+      const affectedEpisodeIds = [...new Set([...chatEpisodeIds, ...referencedEpisodeIds])]
+
+      db.prepare('DELETE FROM episodic_memory WHERE chat_jid = ?').run(chatJid)
+      this.#deleteEpisodeSourcesForMemories(memoryIds)
+      const memory = Number(
+        db.prepare('DELETE FROM chat_memory WHERE chat_jid = ?').run(chatJid).changes
+      )
+      const removedOrphans = this.#syncEpisodes(affectedEpisodeIds)
+
+      const result = {
+        memory,
+        episodes: chatEpisodeIds.length + removedOrphans,
+        summary: Number(db.prepare('DELETE FROM chat_summary WHERE chat_jid = ?').run(chatJid).changes),
+        profiles: Number(db.prepare('DELETE FROM member_profile WHERE chat_jid = ?').run(chatJid).changes),
+        style: Number(db.prepare('DELETE FROM chat_style WHERE chat_jid = ?').run(chatJid).changes),
+        feedback: Number(db.prepare('DELETE FROM chat_feedback WHERE chat_jid = ?').run(chatJid).changes),
+        reminders: Number(db.prepare('DELETE FROM reminders WHERE chat_jid = ?').run(chatJid).changes),
+        mood: Number(db.prepare('DELETE FROM chat_mood WHERE chat_jid = ?').run(chatJid).changes)
+      }
+      db.exec('COMMIT')
+      return result
+    } catch (error) {
+      this.#rollback()
+      throw error
     }
   }
 }

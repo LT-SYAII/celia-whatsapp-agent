@@ -1,0 +1,199 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { Store } from '../src/db.js'
+import { MIGRATIONS, SCHEMA_VERSION, getSchemaVersion, runMigrations } from '../src/migrations.js'
+
+function tempFile() {
+  fs.mkdirSync('/tmp/opencode', { recursive: true })
+  const dir = fs.mkdtempSync(path.join('/tmp/opencode', 'celia-migration-'))
+  return path.join(dir, 'test.db')
+}
+
+function tableNames(db) {
+  return new Set(
+    db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => row.name)
+  )
+}
+
+test('migrasi database baru membuat skema versi terbaru', () => {
+  const file = tempFile()
+  const db = new DatabaseSync(file)
+  try {
+    const version = runMigrations(db)
+    assert.equal(version, SCHEMA_VERSION)
+    assert.equal(getSchemaVersion(db), SCHEMA_VERSION)
+    const tables = tableNames(db)
+    for (const table of [
+      'chat_memory',
+      'chat_style',
+      'member_profile',
+      'chat_mood',
+      'episodic_memory',
+      'episodic_participants',
+      'episodic_sources'
+    ]) {
+      assert.ok(tables.has(table), `tabel ${table} harus ada`)
+    }
+    const memoryColumns = db
+      .prepare('PRAGMA table_info(chat_memory)')
+      .all()
+      .map((column) => column.name)
+    assert.ok(memoryColumns.includes('sender_jid'))
+    const indexes = new Set(
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+        .all()
+        .map((row) => row.name)
+    )
+    assert.ok(indexes.has('idx_memory_chat_sender'))
+    assert.ok(indexes.has('idx_episodic_chat_time'))
+    assert.ok(indexes.has('idx_episodic_chat_type_time'))
+  } finally {
+    db.close()
+  }
+})
+
+test('migrasi database lama mempertahankan data dan sender_jid tetap NULL', () => {
+  const file = tempFile()
+  const oldDb = new DatabaseSync(file)
+  try {
+    oldDb.exec(`
+      CREATE TABLE chat_memory (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_jid TEXT NOT NULL,
+        role TEXT NOT NULL,
+        name TEXT,
+        content TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      INSERT INTO chat_memory (chat_jid, role, name, content, created_at)
+      VALUES ('g@g.us', 'user', 'Andi', 'pesan lama', 1234);
+    `)
+    assert.equal(getSchemaVersion(oldDb), 0)
+  } finally {
+    oldDb.close()
+  }
+
+  const store = new Store(file)
+  try {
+    assert.equal(getSchemaVersion(store.db), SCHEMA_VERSION)
+    const oldRows = store.recentMemory('g@g.us', 10)
+    assert.equal(oldRows.length, 1)
+    assert.equal(oldRows[0].content, 'pesan lama')
+    assert.equal(oldRows[0].sender_jid, null)
+    assert.equal(store.getKV('tidak-ada'), null)
+
+    store.appendMemory({
+      chatJid: 'g@g.us',
+      role: 'user',
+      name: 'Budi',
+      content: 'pesan baru',
+      senderJid: '628222@s.whatsapp.net'
+    })
+    const rows = store.recentMemory('g@g.us', 10)
+    assert.deepEqual(
+      rows.map((row) => [row.content, row.sender_jid]),
+      [
+        ['pesan lama', null],
+        ['pesan baru', '628222@s.whatsapp.net']
+      ]
+    )
+  } finally {
+    store.close()
+  }
+
+  // Membuka ulang database tidak menjalankan ulang migration yang sudah ada.
+  const reopened = new Store(file)
+  try {
+    assert.equal(getSchemaVersion(reopened.db), SCHEMA_VERSION)
+    assert.equal(reopened.recentMemory('g@g.us', 10).length, 2)
+  } finally {
+    reopened.close()
+  }
+})
+
+test('migration aman dijalankan berulang kali', () => {
+  const file = tempFile()
+  const db = new DatabaseSync(file)
+  try {
+    assert.equal(runMigrations(db), SCHEMA_VERSION)
+    assert.equal(runMigrations(db), SCHEMA_VERSION)
+    assert.equal(runMigrations(db, { migrations: MIGRATIONS }), SCHEMA_VERSION)
+    assert.equal(getSchemaVersion(db), SCHEMA_VERSION)
+    const columns = db
+      .prepare('PRAGMA table_info(chat_memory)')
+      .all()
+      .filter((column) => column.name === 'sender_jid')
+    assert.equal(columns.length, 1)
+  } finally {
+    db.close()
+  }
+})
+
+test('migration gagal di-rollback dan user_version tidak naik', () => {
+  const db = new DatabaseSync(':memory:')
+  try {
+    const migrations = [
+      {
+        version: 1,
+        name: 'aman',
+        up(database) {
+          database.exec('CREATE TABLE satu (id INTEGER PRIMARY KEY, nilai TEXT)')
+          database.exec("INSERT INTO satu (id, nilai) VALUES (7, 'tetap')")
+        }
+      },
+      {
+        version: 2,
+        name: 'gagal',
+        up(database) {
+          database.exec('CREATE TABLE dua (id INTEGER)')
+          database.exec("UPDATE satu SET nilai = 'berubah' WHERE id = 7")
+          throw new Error('boom')
+        }
+      }
+    ]
+    assert.throws(() => runMigrations(db, { migrations }), /v2 gagal.*boom/)
+    assert.equal(getSchemaVersion(db), 1)
+    const tables = tableNames(db)
+    assert.ok(tables.has('satu'))
+    assert.ok(!tables.has('dua'))
+    assert.deepEqual(
+      db.prepare('SELECT id, nilai FROM satu').all().map((row) => [row.id, row.nilai]),
+      [[7, 'tetap']]
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test('migration pertama yang gagal tidak meninggalkan perubahan', () => {
+  const db = new DatabaseSync(':memory:')
+  try {
+    assert.throws(
+      () =>
+        runMigrations(db, {
+          migrations: [
+            {
+              version: 1,
+              name: 'gagal',
+              up(database) {
+                database.exec('CREATE TABLE sisa (id INTEGER)')
+                throw new Error('gagal awal')
+              }
+            }
+          ]
+        }),
+      /v1 gagal.*gagal awal/
+    )
+    assert.equal(getSchemaVersion(db), 0)
+    assert.equal(tableNames(db).has('sisa'), false)
+  } finally {
+    db.close()
+  }
+})
