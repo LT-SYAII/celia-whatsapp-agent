@@ -30,8 +30,38 @@ test('memori chat tersimpan, dibatasi, dan bisa dibaca ulang', () => {
   }
 })
 
-test('strike aktif, kedaluwarsa, dan dihapus', () => {
+test('pembelajaran gaya chat teragregasi di chat_style', () => {
   const store = tempDb()
+  try {
+    const chat = '1203@g.us'
+    store.recordStyleSample({
+      chatJid: chat,
+      features: { length: 10, lowercase: true, emoji: false, question: false, slang: ['wkwk'] },
+      example: 'wkwk gila'
+    })
+    store.recordStyleSample({
+      chatJid: chat,
+      features: { length: 20, lowercase: true, emoji: true, question: true, slang: ['jir'] },
+      example: 'jir apa?'
+    })
+
+    const row = store.getStyleRow(chat)
+    assert.equal(row.samples, 2)
+    assert.equal(row.total_chars, 30)
+    assert.equal(row.question_samples, 1)
+    assert.equal(JSON.parse(row.slang_json).wkwk, 1)
+    assert.deepEqual(JSON.parse(row.examples_json), ['wkwk gila', 'jir apa?'])
+
+    store.setStyleNotes(chat, 'suka joke pendek', row.samples)
+    const updated = store.getStyleRow(chat)
+    assert.equal(updated.notes, 'suka joke pendek')
+    assert.equal(updated.notes_samples, 2)
+  } finally {
+    store.close()
+  }
+})
+
+test('strike aktif, kedaluwarsa, dan dihapus', () => {  const store = tempDb()
   try {
     const group = '1203@g.us'
     const member = '628111@s.whatsapp.net'

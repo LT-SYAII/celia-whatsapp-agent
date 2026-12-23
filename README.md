@@ -230,6 +230,8 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.autonomy.maxRepliesPerHour` | `6` | Batas balasan otonom per jam per grup |
 | `persona.autonomy.prefilter` | `true` | Saring pesan murah sebelum LLM |
 | `persona.autonomy.keywords` | `[]` | Kata kunci tambahan pemicu |
+| `persona.selfLearn.enabled` | `true` | Belajar gaya grup dari event pesan |
+| `persona.selfLearn.reflectEvery` | `60` | Jumlah pesan sebelum LLM merenungkan gaya grup |
 | `moderation.enabled` | `true` | Moderasi grup |
 | `moderation.warnAt` | `2` | Poin untuk teguran |
 | `moderation.kickAt` | `5` | Poin untuk kick |
@@ -280,6 +282,8 @@ Tiga lapis:
 3. **`persona/examples.json`** - contoh pesan asli untuk few-shot.
 
 **Adaptasi gaya per chat**: setiap kali membalas, Celia menganalisis register percakapan itu sendiri (panjang pesan khas, rasio huruf kecil, slang yang dipakai, kepadatan emoji, formalitas) lalu menyuntikkannya ke prompt. Di grup yang penuh "jir/wkwk" dia ikut santai; di chat formal dia mengurangi slang, emoji, kaomoji, dan stiker. Lihat `src/style.js`.
+
+**Belajar sendiri dari event pesan**: setiap pesan member memperbarui agregat gaya di tabel `chat_style` (panjang, slang, emoji, pertanyaan, contoh pesan). Setiap `persona.selfLearn.reflectEvery` pesan (default 60), LLM merenungkan statistik itu dan menulis catatan gaya grup yang disimpan permanen dan dipakai pada balasan berikutnya. Jadi Celia makin mengenal kebiasaan tiap grup seiring waktu, bukan hanya dari 20 pesan terakhir.
 
 Belajar persona dari ekspor chat:
 
@@ -431,6 +435,7 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 | `pending_actions` | Aksi yang menunggu persetujuan (mode `approve`) |
 | `kv` | State kecil (timestamp warn, throttle notifikasi, dsb.) |
 | `chat_memory` | Riwayat percakapan per chat (maks 200 baris/chat) |
+| `chat_style` | Profil gaya per chat: panjang, slang, emoji, contoh pesan, catatan hasil refleksi LLM |
 
 `data/zapo.sqlite` menyimpan sesi WhatsApp (auth, signal keys, app state). Jangan pernah membagikan kedua file ini.
 

@@ -45,6 +45,62 @@ const CASUAL_MARKERS = ['wkwk', 'jir', 'anjir', 'bgt', 'gue', 'gw', 'lo', 'lu', 
 
 const EMOJI_RE = /\p{Extended_Pictographic}/gu
 
+function median(values) {
+  if (!values.length) return 0
+  const sorted = [...values].sort((a, b) => a - b)
+  return sorted[Math.floor(sorted.length / 2)]
+}
+
+/** Fitur satu pesan untuk pembelajaran gaya inkremental. */
+export function sampleFeatures(text = '') {
+  const clean = String(text ?? '').trim()
+  const lower = clean.toLowerCase()
+  const slang = SLANG_LEXICON.filter((word) =>
+    new RegExp(`(?<![a-z])${word}(?![a-z])`).test(lower)
+  )
+  return {
+    length: clean.length,
+    lowercase: Boolean(clean) && !/^[A-Z]/.test(clean),
+    emoji: /\p{Extended_Pictographic}/u.test(clean),
+    question: clean.includes('?'),
+    slang
+  }
+}
+
+/** Bangun profil gaya dari baris agregat `chat_style` di database. */
+export function profileFromRow(row) {
+  if (!row || !row.samples) return null
+  let lengths = []
+  let slangMap = {}
+  try {
+    lengths = JSON.parse(row.lengths_json || '[]')
+  } catch {
+    lengths = []
+  }
+  try {
+    slangMap = JSON.parse(row.slang_json || '{}')
+  } catch {
+    slangMap = {}
+  }
+  const slang = Object.entries(slangMap)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([word]) => word)
+  const lowercaseRatio = row.lowercase_samples / row.samples
+  const tone = slang.length >= 2 ? 'santai' : lowercaseRatio < 0.3 && slang.length === 0 ? 'formal' : 'netral'
+
+  return {
+    sampleSize: row.samples,
+    avgLength: Math.round(row.total_chars / row.samples),
+    medianLength: median(lengths),
+    lowercaseRatio,
+    emojiRate: row.emoji_samples / row.samples,
+    questionRate: row.question_samples / row.samples,
+    slang,
+    tone
+  }
+}
+
 function countMatches(text, markers) {
   const lower = text.toLowerCase()
   let hits = 0
@@ -137,7 +193,7 @@ export function pickStyleExamples(entries = [], limit = 5) {
 }
 
 /** Ubah hasil analisis menjadi instruksi singkat untuk prompt LLM. */
-export function formatStyleHint(profile, examples = []) {
+export function formatStyleHint(profile, examples = [], notes = '') {
   if (!profile || profile.sampleSize < 2) {
     return '[Gaya chat] Belum banyak sampel. Ikuti nada lawan bicara, tetap santai dan singkat.'
   }
@@ -172,6 +228,10 @@ export function formatStyleHint(profile, examples = []) {
         .map((example) => `"${example}"`)
         .join('  ')}`
     )
+  }
+
+  if (notes) {
+    lines.push(`- Catatan yang sudah kamu pelajari tentang grup ini: ${String(notes).replace(/\s+/g, ' ').slice(0, 400)}`)
   }
 
   if (profile.emojiRate < 0.15) {

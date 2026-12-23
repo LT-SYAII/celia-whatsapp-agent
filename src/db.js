@@ -52,6 +52,22 @@ CREATE TABLE IF NOT EXISTS chat_memory (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_memory_chat ON chat_memory(chat_jid, id);
+
+CREATE TABLE IF NOT EXISTS chat_style (
+  chat_jid TEXT PRIMARY KEY,
+  samples INTEGER NOT NULL DEFAULT 0,
+  total_chars INTEGER NOT NULL DEFAULT 0,
+  lowercase_samples INTEGER NOT NULL DEFAULT 0,
+  emoji_samples INTEGER NOT NULL DEFAULT 0,
+  question_samples INTEGER NOT NULL DEFAULT 0,
+  slang_json TEXT NOT NULL DEFAULT '{}',
+  lengths_json TEXT NOT NULL DEFAULT '[]',
+  examples_json TEXT NOT NULL DEFAULT '[]',
+  notes TEXT,
+  notes_samples INTEGER NOT NULL DEFAULT 0,
+  notes_at INTEGER,
+  updated_at INTEGER NOT NULL
+);
 `
 
 export class Store {
@@ -213,5 +229,86 @@ export class Store {
   memoryCount(chatJid) {
     const row = this.db.prepare('SELECT COUNT(*) AS n FROM chat_memory WHERE chat_jid = ?').get(chatJid)
     return Number(row?.n || 0)
+  }
+
+  // ---------- pembelajaran gaya chat ----------
+
+  getStyleRow(chatJid) {
+    return this.db.prepare('SELECT * FROM chat_style WHERE chat_jid = ?').get(chatJid)
+  }
+
+  /**
+   * Perbarui agregat gaya satu chat dari satu pesan masuk.
+   * @param {{ chatJid: string, features: {length:number, lowercase:boolean, emoji:boolean, question:boolean, slang:string[]}, example?: string, at?: number }} input
+   */
+  recordStyleSample({ chatJid, features, example = null, at = nowSec() }) {
+    const row = this.getStyleRow(chatJid)
+    const parse = (value, fallback) => {
+      try {
+        return JSON.parse(value)
+      } catch {
+        return fallback
+      }
+    }
+
+    const slang = { ...parse(row?.slang_json, {}) }
+    for (const word of features.slang || []) slang[word] = (slang[word] || 0) + 1
+
+    const lengths = parse(row?.lengths_json, [])
+    lengths.push(features.length)
+    while (lengths.length > 200) lengths.shift()
+
+    const examples = parse(row?.examples_json, [])
+    const clean = String(example ?? '').replace(/\s+/g, ' ').trim()
+    if (clean && clean.length <= 120 && !examples.includes(clean)) {
+      examples.push(clean)
+      while (examples.length > 8) examples.shift()
+    }
+
+    const next = {
+      samples: (row?.samples || 0) + 1,
+      total_chars: (row?.total_chars || 0) + features.length,
+      lowercase_samples: (row?.lowercase_samples || 0) + (features.lowercase ? 1 : 0),
+      emoji_samples: (row?.emoji_samples || 0) + (features.emoji ? 1 : 0),
+      question_samples: (row?.question_samples || 0) + (features.question ? 1 : 0),
+      slang_json: JSON.stringify(slang),
+      lengths_json: JSON.stringify(lengths),
+      examples_json: JSON.stringify(examples),
+      updated_at: at
+    }
+
+    this.db
+      .prepare(
+        `INSERT INTO chat_style (chat_jid, samples, total_chars, lowercase_samples, emoji_samples, question_samples, slang_json, lengths_json, examples_json, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(chat_jid) DO UPDATE SET
+           samples = excluded.samples,
+           total_chars = excluded.total_chars,
+           lowercase_samples = excluded.lowercase_samples,
+           emoji_samples = excluded.emoji_samples,
+           question_samples = excluded.question_samples,
+           slang_json = excluded.slang_json,
+           lengths_json = excluded.lengths_json,
+           examples_json = excluded.examples_json,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        chatJid,
+        next.samples,
+        next.total_chars,
+        next.lowercase_samples,
+        next.emoji_samples,
+        next.question_samples,
+        next.slang_json,
+        next.lengths_json,
+        next.examples_json,
+        next.updated_at
+      )
+  }
+
+  setStyleNotes(chatJid, notes, samples = null, at = nowSec()) {
+    this.db
+      .prepare('UPDATE chat_style SET notes = ?, notes_samples = ?, notes_at = ? WHERE chat_jid = ?')
+      .run(notes, samples ?? 0, at, chatJid)
   }
 }

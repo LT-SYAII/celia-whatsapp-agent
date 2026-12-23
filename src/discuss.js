@@ -1,8 +1,17 @@
 import { buildSystemPrompt } from './persona.js'
 import { log } from './log.js'
 import { normalizeJid, rand } from './util.js'
-import { analyzeStyle, formatStyleHint, pickStyleExamples } from './style.js'
+import { analyzeStyle, formatStyleHint, pickStyleExamples, profileFromRow, sampleFeatures } from './style.js'
 import { runAgent } from './agent.js'
+
+function parseList(value) {
+  try {
+    const parsed = JSON.parse(value)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
 
 /**
  * Prefilter murah sebelum Celia memutuskan ikut obrolan secara otonom.
@@ -37,6 +46,7 @@ export class Discussion {
     this.replyTimes = new Map()
     this.chains = new Map()
     this.pending = new Map()
+    this.reflecting = new Set()
   }
 
   /** Muat riwayat dari SQLite sekali per chat (bertahan setelah restart). */
@@ -72,6 +82,14 @@ export class Discussion {
         content: entry.text,
         keep: 200
       })
+      // Belajar gaya dari setiap pesan member (bukan pesan bot).
+      if (!this.wa.isBot(entry.senderJid)) {
+        this.store.recordStyleSample?.({
+          chatJid,
+          features: sampleFeatures(entry.text),
+          example: entry.text
+        })
+      }
     }
   }
 
@@ -196,10 +214,14 @@ export class Discussion {
 
     const transcript = entries.map((e) => `${e.name}: ${e.text}`).join('\n').slice(-6000)
     const styleEntries = entries.filter((entry) => entry.name !== this.config.botName).slice(-20)
-    const styleHint = formatStyleHint(
-      analyzeStyle(styleEntries),
-      pickStyleExamples(styleEntries.slice(-25), 5)
-    )
+    const styleRow = this.store?.getStyleRow?.(chatJid) ?? null
+    const learned = profileFromRow(styleRow)
+    const profile = learned && learned.sampleSize >= 2 ? learned : analyzeStyle(styleEntries)
+    const examples = styleRow
+      ? parseList(styleRow.examples_json)
+      : pickStyleExamples(styleEntries.slice(-25), 5)
+    const styleHint = formatStyleHint(profile, examples.slice(-5), styleRow?.notes || '')
+    this.#maybeReflect(chatJid)
     const promptText = [
       `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
       transcript,
@@ -274,6 +296,42 @@ export class Discussion {
       log('LLM gagal membuat balasan:', e.message)
       return null
     }
+  }
+
+  #maybeReflect(chatJid) {
+    const cfg = this.config.persona.selfLearn
+    if (!cfg?.enabled || !this.llm.enabled || !this.store) return
+    if (this.reflecting.has(chatJid)) return
+
+    const row = this.store.getStyleRow(chatJid)
+    if (!row || row.samples - (row.notes_samples || 0) < cfg.reflectEvery) return
+
+    this.reflecting.add(chatJid)
+    const profile = profileFromRow(row)
+    const examples = parseList(row.examples_json)
+
+    this.llm
+      .chat({
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Kamu mengamati gaya sebuah grup WhatsApp. Tulis maksimal 3 poin pendek dipisah " | " tentang cara membalas yang natural di grup ini: panjang pesan, slang, humor, topik yang disukai. Bahasa Indonesia, tanpa markdown.'
+          },
+          {
+            role: 'user',
+            content: `Statistik: ${JSON.stringify(profile)}\nContoh pesan member: ${examples.join(' || ')}`
+          }
+        ],
+        maxTokens: 200,
+        temperature: 0.3
+      })
+      .then((notes) => {
+        if (notes) this.store.setStyleNotes(chatJid, notes.trim().slice(0, 500), row.samples)
+        log(`[belajar] catatan gaya grup ${chatJid} diperbarui`)
+      })
+      .catch((e) => log('Gagal belajar gaya chat:', e.message))
+      .finally(() => this.reflecting.delete(chatJid))
   }
 
   humanDelay(reply) {

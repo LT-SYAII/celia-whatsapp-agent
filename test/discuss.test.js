@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Discussion, isInterestingMessage } from '../src/discuss.js'
 
-function makeDiscussion() {
+function makeDiscussion({ store = null } = {}) {
   const config = {
     botName: 'Celia',
     ownerNumbers: [],
@@ -18,7 +18,7 @@ function makeDiscussion() {
   }
   const wa = { isBot: (jid) => String(jid).startsWith('999'), sameUser: () => false }
   const llm = { enabled: true }
-  return new Discussion({ config, llm, persona: {}, wa })
+  return new Discussion({ config, llm, persona: {}, wa, store })
 }
 
 test('balasan ke pesan Celia selalu ditanggapi walau cooldown aktif', () => {
@@ -39,6 +39,25 @@ test('balasan ke pesan Celia selalu ditanggapi walau cooldown aktif', () => {
   )
   // pesan biasa saat cooldown tetap diam
   assert.equal(discussion.shouldReply({ chatJid: 'g@g.us', isGroup: true, text: 'halo' }), false)
+})
+
+test('record menyimpan sampel gaya dari pesan member', () => {
+  const samples = []
+  const store = {
+    recentMemory: () => [],
+    appendMemory: () => {},
+    recordStyleSample: (input) => samples.push(input)
+  }
+  const discussion = makeDiscussion({ store })
+  discussion.record('1203@g.us', {
+    name: 'Andi',
+    text: 'wkwk gila jir',
+    senderJid: '6281111111111@s.whatsapp.net'
+  })
+
+  assert.equal(samples.length, 1)
+  assert.equal(samples[0].chatJid, '1203@g.us')
+  assert.ok(samples[0].features.slang.includes('wkwk'))
 })
 
 test('balasan panjang tidak dipotong di 800 karakter', async () => {

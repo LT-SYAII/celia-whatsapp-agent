@@ -29,6 +29,10 @@ const DEFAULTS = {
       maxRepliesPerHour: 12,
       prefilter: true,
       keywords: []
+    },
+    selfLearn: {
+      enabled: true,
+      reflectEvery: 60
     }
   },
   moderation: {
