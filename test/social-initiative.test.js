@@ -11,6 +11,7 @@ import { GoalTracker } from '../src/cognitive/goals.js'
 import { SocialInitiativeEngine } from '../src/social/initiative.js'
 import { AutonomousMind } from '../src/cognitive/autonomous-mind.js'
 import { Discussion } from '../src/discuss.js'
+import { GroupTopicManager } from '../src/group/topics.js'
 
 const ANDI = '628111@s.whatsapp.net'
 const NOON = Math.floor(Date.parse('2026-06-01T05:00:00Z') / 1000) // 12:00 WIB
@@ -459,6 +460,42 @@ test('batas inisiatif bertahan setelah restart (log dan lease di SQLite)', async
     })
     assert.equal((await secondMind.tick()).initiatives, 0)
     assert.equal(sent, 1)
+  } finally {
+    store.close()
+  }
+})
+
+test('topik grup yang sudah completed tidak dipakai sebagai alasan inisiatif', () => {
+  const store = tempStore()
+  try {
+    const config = makeConfig()
+    seedConversation(store)
+    const topics = new GroupTopicManager({ store, config, now: () => NOON - 7000 })
+    topics.processMessage({
+      chatJid: 'g@g.us',
+      memberJid: ANDI,
+      memberName: 'Andi',
+      text: 'film apa yang bagus?',
+      memoryId: null,
+      at: NOON - 7200
+    })
+    topics.processMessage({
+      chatJid: 'g@g.us',
+      memberJid: ANDI,
+      memberName: 'Andi',
+      text: 'oke sip udah paham makasih',
+      memoryId: null,
+      at: NOON - 7100
+    })
+    assert.equal(
+      topics.getTopic({ chatJid: 'g@g.us', topicKey: 'film' }).status,
+      'completed'
+    )
+    const { initiative } = makeModules(store, config)
+    initiative.topics = topics
+    const result = initiative.evaluate({ chatJid: 'g@g.us', at: NOON })
+    assert.equal(result.shouldInitiate, false)
+    assert.equal(result.reason, 'tidak_ada_alasan_kontekstual')
   } finally {
     store.close()
   }

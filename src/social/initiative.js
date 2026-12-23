@@ -38,12 +38,13 @@ function inQuietHours(hour, start, end) {
 }
 
 export class SocialInitiativeEngine {
-  constructor({ store, config = null, goals = null, social = null, now = () => nowSec() } = {}) {
+  constructor({ store, config = null, goals = null, social = null, topics = null, now = () => nowSec() } = {}) {
     if (!store) throw new Error('SocialInitiativeEngine membutuhkan Store')
     this.store = store
     this.config = config
     this.goals = goals
     this.social = social
+    this.topics = topics
     this.now = now
     this.settings = {
       ...DEFAULT_INITIATIVE_SETTINGS,
@@ -214,7 +215,13 @@ export class SocialInitiativeEngine {
       memberJid: target.memberJid
     })
     const topic = state?.last_topic || null
-    if (topic && !this.#blockedByBoundary({ chatJid, memberJid: target.memberJid, topic })) {
+    const topicRow =
+      topic && this.topics?.getTopic
+        ? this.topics.getTopic({ chatJid, topicKey: topic })
+        : null
+    const topicClosed =
+      topicRow && ['completed', 'superseded'].includes(topicRow.status)
+    if (topic && !topicClosed && !this.#blockedByBoundary({ chatJid, memberJid: target.memberJid, topic })) {
       return {
         ...targetBase,
         shouldInitiate: true,
