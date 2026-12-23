@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildAgentTools } from '../src/tools.js'
 
-function setup({ isGroup = true, senderJid = '6282222222222@s.whatsapp.net' } = {}) {
+function setup({ isGroup = true, senderJid = '6282222222222@s.whatsapp.net', state = null } = {}) {
   const calls = []
   const socketCalls = []
   const kv = new Map()
@@ -91,7 +91,8 @@ function setup({ isGroup = true, senderJid = '6282222222222@s.whatsapp.net' } = 
       enabled: true,
       ensureSynced: async () => ({ all: [] }),
       pick: () => ({ file: '/tmp/stiker.webp' })
-    }
+    },
+    state
   })
   const byName = (name) => tools.find((t) => t.schema.function.name === name)
   return { tools, byName, calls, socketCalls }
@@ -160,6 +161,43 @@ test('kirim_stiker mengirim file stiker yang dipilih', async () => {
   const call = socketCalls.find((entry) => entry[0] === 'sticker')
   assert.equal(call[1], '1203@g.us')
   assert.equal(call[2], '/tmp/stiker.webp')
+})
+
+test('kirim_stiker dengan state menunda stiker sampai teks dikirim', async () => {
+  const state = {}
+  const { byName, socketCalls } = setup({ state })
+  const result = await byName('kirim_stiker').handler({ emosi: 'gemas' })
+  assert.match(result, /setelah teks/i)
+  assert.equal(socketCalls.some((entry) => entry[0] === 'sticker'), false)
+  assert.equal(state.stickerRequested, true)
+  assert.equal(state.stickerEmotion, 'gemas')
+})
+
+test('member biasa tidak bisa daftar_anggota dan hanya bisa cek strike sendiri', async () => {
+  const { byName } = setup({ senderJid: '6282222222222@s.whatsapp.net' })
+  assert.match(
+    await byName('daftar_anggota').handler({}),
+    /hanya owner atau admin grup/
+  )
+  // cek strike sendiri boleh
+  assert.doesNotMatch(
+    await byName('cek_strike').handler({ nomor: '6282222222222' }),
+    /hanya bisa melihat strike sendiri/
+  )
+  // cek strike orang lain ditolak
+  assert.match(
+    await byName('cek_strike').handler({ nomor: '6283333333333' }),
+    /hanya bisa melihat strike sendiri/
+  )
+})
+
+test('info_akun khusus owner', async () => {
+  const member = setup({ senderJid: '6282222222222@s.whatsapp.net' })
+  assert.match(await member.byName('info_akun').handler({}), /khusus owner/i)
+
+  const owner = setup({ senderJid: '6281111111111@s.whatsapp.net' })
+  const result = await owner.byName('info_akun').handler({})
+  assert.match(result, /meJid:/)
 })
 
 test('tool admin grup ditolak untuk member biasa (default-deny backend)', () => {

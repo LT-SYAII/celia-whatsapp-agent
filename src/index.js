@@ -13,6 +13,12 @@ import { buildAgentTools } from './tools.js'
 import { RealtimeHub } from './realtime.js'
 import { StickerLibrary, shouldSendSticker } from './stickers.js'
 import { resolveTimezone } from './timezone.js'
+import { GroupSettings } from './group-settings.js'
+import { BudgetGuard } from './budget.js'
+import { ReminderService } from './reminders.js'
+import { parseOwnerCommand, runOwnerCommand } from './owner-control.js'
+import { analyzeSituation, formatSituation } from './situation.js'
+import { canUseGroupAdminTools, resolveRequesterRole } from './authz.js'
 import {
   detectReplyToBot,
   extractText,
@@ -20,7 +26,9 @@ import {
   knownMentionJids,
   looksLikeCorrection,
   normalizeJid,
+  phoneToJid,
   resolveMentionJids,
+  sameUser,
   sleep,
   splitBubbles,
   unwrapMessage
@@ -31,9 +39,14 @@ const config = loadConfig()
 const explicitTimezone = config.timezone
 config.timezone = resolveTimezone({ explicit: config.timezone, phone: config.pairingPhone })
 const store = new Store(path.join(ROOT_DIR, 'data', 'celia.db'))
-const llm = new LLM(config.llm)
-const persona = loadPersona(path.join(ROOT_DIR, 'persona'))
-const allowedGroups = new Set(config.groups.allowList.map(normalizeJid).filter(Boolean))
+
+// Mode global yang diubah owner lewat chat (bertahan setelah restart).
+const savedGlobalMode = store.getKV('mode_global')
+if (savedGlobalMode && ['dry-run', 'approve', 'auto'].includes(savedGlobalMode)) {
+  config.mode = savedGlobalMode
+}
+
+const groupSettings = new GroupSettings({ store, config })
 const realtime = new RealtimeHub()
 const stickerLibrary = new StickerLibrary({
   token: config.telegram.token,
@@ -46,9 +59,52 @@ let connection = null
 let wa = null
 let moderator = null
 let discussion = null
+let reminderService = null
 let stopping = false
 let reconnectTimer = null
 let reconnectAttempts = 0
+
+const isOwnerJid = (jid) =>
+  Boolean(jid) && config.ownerNumbers.some((number) => sameUser(jid, number))
+
+async function notifyOwnersThrottled(key, text, cooldownSec = 600) {
+  if (!wa) return
+  const kvKey = `alert:${key}`
+  const last = Number(store.getKV(kvKey) || 0)
+  if (Math.floor(Date.now() / 1000) - last < cooldownSec) return
+  store.setKV(kvKey, String(Math.floor(Date.now() / 1000)))
+
+  const targets = config.ownerNumbers.map(phoneToJid).filter(Boolean)
+  if (!targets.length) {
+    log(`[owner] ${text}`)
+    return
+  }
+  for (const jid of targets) {
+    await wa.send(jid, { text }).catch((e) => warn(`Gagal mengirim alert ke ${jid}:`, e.message))
+  }
+}
+
+const budget = new BudgetGuard({
+  store,
+  config,
+  timezone: config.timezone,
+  onAlert: (key, text) => {
+    void notifyOwnersThrottled(key, text)
+  }
+})
+
+const llm = new LLM(config.llm)
+llm.onUsage = (usage) => {
+  budget.record({
+    chatJid: usage.chatJid || 'global',
+    promptTokens: usage.promptTokens || 0,
+    completionTokens: usage.completionTokens || 0,
+    purpose: usage.purpose || 'reply'
+  })
+}
+
+const persona = loadPersona(path.join(ROOT_DIR, 'persona'))
+const allowedGroups = new Set(config.groups.allowList.map(normalizeJid).filter(Boolean))
 
 function isGroupAdmin(metadata, senderJid) {
   const target = normalizeJid(senderJid)
@@ -107,7 +163,7 @@ function scheduleBatch(key, payload) {
     existing.metadata = payload.metadata || existing.metadata
     if (payload.media) {
       existing.media = payload.media
-      existing.mediaEvent = payload.event
+      existing.mediaEvent = payload.mediaEvent || payload.event
     }
     clearTimeout(existing.timer)
     const wait =
@@ -126,6 +182,66 @@ function scheduleBatch(key, payload) {
   replyBatches.set(key, batch)
 }
 
+// ---------- pengingat proaktif untuk pertanyaan yang sepi ----------
+
+const followUps = new Map()
+const followUpTimes = new Map()
+
+function clearFollowUp(chatJid) {
+  const existing = followUps.get(chatJid)
+  if (existing) {
+    clearTimeout(existing)
+    followUps.delete(chatJid)
+  }
+}
+
+function recentFollowUps(chatJid, now = Date.now()) {
+  return (followUpTimes.get(chatJid) || []).filter((at) => now - at < 60 * 60 * 1000)
+}
+
+function scheduleFollowUp({ chatJid, payload, settings }) {
+  clearFollowUp(chatJid)
+  if (!config.persona.followUpEnabled) return
+  if (!settings?.autonomy?.enabled) return
+  if (!payload.text || !payload.text.includes('?')) return
+
+  const times = recentFollowUps(chatJid)
+  if (times.length >= config.persona.followUpMaxPerHour) return
+
+  const timer = setTimeout(async () => {
+    followUps.delete(chatJid)
+    if (stopping || !discussion || !wa) return
+    if (store.getKV('paused') === '1') return
+    if (discussion.isBusy(chatJid)) return
+
+    // Masih pesan yang sama (tidak ada aktivitas baru) sebelum menindaklanjuti.
+    const lastEntry = discussion.recent(chatJid, 1)[0]
+    if (!lastEntry || lastEntry.id !== payload.event?.key?.id) return
+    if (wa.isBot(lastEntry.senderJid)) return
+
+    const currentSettings = groupSettings.get(chatJid)
+    if (!currentSettings?.autonomy?.enabled) return
+
+    const budgetCheck = budget.check({ chatJid, priority: false, purpose: 'reply' })
+    if (!budgetCheck.allowed) return
+
+    const now = Date.now()
+    const nextTimes = recentFollowUps(chatJid, now)
+    nextTimes.push(now)
+    followUpTimes.set(chatJid, nextTimes)
+
+    log(`[tindak lanjut] pertanyaan sepi di ${chatJid}, mencoba menjawab`)
+    scheduleBatch(`${chatJid}:${payload.senderJid}`, {
+      ...payload,
+      mentioned: false,
+      repliedToBot: false,
+      isFollowUp: true
+    })
+  }, Math.max(10000, (config.persona.followUpDelaySec || 180) * 1000))
+
+  followUps.set(chatJid, timer)
+}
+
 // ---------- kirim balasan ----------
 
 async function respond(batch) {
@@ -140,9 +256,11 @@ async function respond(batch) {
     event,
     mentioned,
     repliedToBot,
-    quotedText
+    quotedText,
+    isFollowUp = false
   } = batch
   const isGroup = Boolean(event?.key?.isGroup)
+  const settings = groupSettings.get(chatJid)
 
   let imageDataUrl = null
   let mediaNote = ''
@@ -181,9 +299,9 @@ async function respond(batch) {
     mediaNote = `[${media.kind} diterima, belum bisa diproses]`
   }
 
-  // Tampilkan "mengetik" selama Celia menyusun balasan, seperti manusia.
   await wa.startTyping(chatJid)
 
+  const toolState = {}
   const tools = buildAgentTools({
     wa,
     moderator,
@@ -194,10 +312,24 @@ async function respond(batch) {
     isGroup,
     metadata,
     event,
-    stickerLibrary
+    stickerLibrary,
+    groupSettings,
+    state: toolState
   })
 
-  const allowSkip = isGroup && !mentioned && !repliedToBot && !text.includes('?')
+  const allowSkip = isGroup && !mentioned && !repliedToBot && !text.includes('?') && !quotedText
+
+  const situation = formatSituation(
+    analyzeSituation({
+      recent: discussion.recent(chatJid, 20),
+      ambient: realtime.ambient(chatJid),
+      timezone: config.timezone,
+      botName: config.botName,
+      hasQuoted: Boolean(quotedText),
+      hasMedia: Boolean(media),
+      isReplyToBot: repliedToBot
+    })
+  )
 
   const reply = await discussion.generateReply({
     chatJid,
@@ -210,7 +342,8 @@ async function respond(batch) {
     ambient: realtime.ambient(chatJid),
     allowSkip,
     isReplyToBot: repliedToBot,
-    quotedText
+    quotedText,
+    situation
   })
 
   if (!reply) {
@@ -234,23 +367,26 @@ async function respond(batch) {
     })
   }
 
-  // Kirim stiker: selalu (mode uji) atau saat lawan bicara mengirim stiker,
-  // supaya percakapan tidak berhenti.
-  if (
+  // Stiker selalu dikirim SETELAH teks, tidak pernah sendiri.
+  let sticker = null
+  if (toolState.stickerRequested) {
+    sticker = stickerLibrary.pick(toolState.stickerEmotion || '')
+  } else if (
     shouldSendSticker({
-      stickerOnEveryReply: config.persona.stickerOnEveryReply,
-      stickerReplyToSticker: config.persona.stickerReplyToSticker,
+      stickerOnEveryReply: settings.stickerOnEveryReply,
+      stickerReplyToSticker: settings.stickerReplyToSticker,
       mediaKind: media?.kind
     }) &&
-    stickerLibrary.enabled
+    discussion.feedbackMood(chatJid) !== 'kurangi'
   ) {
-    const sticker = stickerLibrary.pick('')
-    if (sticker) {
-      try {
-        await wa.sticker(chatJid, sticker.file)
-      } catch (e) {
-        error(`Gagal mengirim stiker (${sticker.file}):`, e.message)
-      }
+    sticker = stickerLibrary.pick('')
+  }
+
+  if (sticker) {
+    try {
+      await wa.sticker(chatJid, sticker.file)
+    } catch (e) {
+      error(`Gagal mengirim stiker (${sticker.file}):`, e.message)
     }
   }
 
@@ -259,9 +395,13 @@ async function respond(batch) {
     text: reply,
     senderJid: wa.botJid
   })
+
+  if (isFollowUp) log(`[tindak lanjut] terkirim di ${chatJid}`)
 }
 
 // ---------- router pesan masuk ----------
+
+const seenReactions = new Set()
 
 async function handleMessage(msg) {
   if (!msg?.message || !msg.key?.remoteJid || !wa || !discussion) return
@@ -277,16 +417,21 @@ async function handleMessage(msg) {
   }
 
   const fromMe = Boolean(msg.key.fromMe)
+  const botSent = fromMe && discussion.isBotSent(msg.key.id)
+  const ownerSelfMessage = fromMe && !botSent
   const unwrapped = unwrapMessage(msg.message)
 
   // Reaksi ke pesan Celia → umpan balik untuk penyesuaian gaya.
   const reaction = unwrapped?.reactionMessage
-  if (reaction && !fromMe) {
+  if (reaction && !botSent) {
     const targetId = reaction.key?.id
-    if (targetId && discussion.isBotSent(targetId)) {
-      const emoji = String(reaction.text || '')
+    const emoji = String(reaction.text || '')
+    const dedupeKey = `${chatJid}:${targetId}:${emoji}`
+    if (targetId && emoji && discussion.isBotSent(targetId) && !seenReactions.has(dedupeKey)) {
+      seenReactions.add(dedupeKey)
+      if (seenReactions.size > 500) seenReactions.delete(seenReactions.values().next().value)
       const negative = ['👎', '😡', '🤮', '💩', '😤', '🙄'].some((e) => emoji.includes(e))
-      discussion.noteReaction({ chatJid, positive: Boolean(emoji) && !negative })
+      discussion.noteReaction({ chatJid, positive: !negative, emoji, messageId: targetId })
     }
     return
   }
@@ -299,6 +444,7 @@ async function handleMessage(msg) {
   const senderJid = resolveSenderJid(msg, metadata)
   if (!senderJid) return
   const senderIsAdmin = isGroup && isGroupAdmin(metadata, senderJid)
+  const ownerMessage = ownerSelfMessage || isOwnerJid(senderJid)
 
   const ctxInfo = getContextInfo(msg.message)
   const mentionedJid = (ctxInfo?.mentionedJid || []).map(normalizeJid).filter(Boolean)
@@ -306,6 +452,10 @@ async function handleMessage(msg) {
   const quotedText = ctxInfo?.quotedMessage
     ? extractText(ctxInfo.quotedMessage).trim().slice(0, 300)
     : ''
+  const quotedMedia =
+    !media && ctxInfo?.quotedMessage ? detectMedia(ctxInfo.quotedMessage) : null
+  const effectiveMedia = media || quotedMedia
+  const mediaEvent = media ? msg : ctxInfo?.quotedMessage
   const senderName = msg.pushName || jidToPhone(senderJid)
 
   log(
@@ -315,16 +465,66 @@ async function handleMessage(msg) {
   )
 
   // Simpan konteks. Pesan yang dikirim bot sendiri sudah dicatat saat dikirim.
-  if (!(fromMe && discussion.isBotSent(msg.key.id))) {
+  if (!botSent) {
     discussion.record(chatJid, {
       id: msg.key.id,
-      name: fromMe ? config.persona.ownerName || 'Pemilik akun' : senderName,
-      text: text || `[${media.kind}]`,
-      senderJid
+      name: ownerSelfMessage ? config.persona.ownerName || 'Pemilik akun' : senderName,
+      text: text || `[${media?.kind}]`,
+      senderJid: ownerSelfMessage ? wa.botJid : senderJid
     })
   }
 
+  // Pesan bot sendiri bukan input untuk diproses.
+  if (botSent) return
+
+  if (!fromMe && isGroup) clearFollowUp(chatJid)
+
+  // Kontrol owner lewat bahasa natural (diverifikasi dari pengirim, bukan LLM).
+  if (ownerMessage && text) {
+    const parsed = parseOwnerCommand(text)
+    if (parsed) {
+      const replyText = await runOwnerCommand({
+        parsed,
+        chatJid,
+        isGroup,
+        config,
+        store,
+        moderator,
+        discussion,
+        groupSettings,
+        budget
+      })
+      await wa.send(chatJid, { text: replyText, quote: msg }).catch((e) => warn('Gagal kirim balasan owner:', e.message))
+      discussion.record(chatJid, { name: config.botName, text: replyText, senderJid: wa.botJid })
+      return
+    }
+  }
+
+  // Pesan dari perangkat owner sendiri yang bukan perintah: jangan dimoderasi/dibalas.
   if (fromMe) return
+
+  // Paused: tetap catat konteks, berhenti di sini.
+  if (store.getKV('paused') === '1') {
+    log(`[pause] pesan di ${chatJid} diabaikan`)
+    return
+  }
+
+  // Pengingat ("ingetin aku jam 7 ..."): DM semua orang, grup hanya owner/admin.
+  if (text && reminderService) {
+    const settings = groupSettings.get(chatJid)
+    const role = isGroup
+      ? resolveRequesterRole({ metadata, senderJid, ownerNumbers: config.ownerNumbers })
+      : 'owner'
+    const allowedReminder = !isGroup || canUseGroupAdminTools(role, settings.groupAdminTools)
+    if (allowedReminder) {
+      const reminderReply = await reminderService.maybeCreate({ chatJid, senderJid, text })
+      if (reminderReply) {
+        await wa.send(chatJid, { text: reminderReply, quote: msg }).catch((e) => warn('Gagal kirim konfirmasi pengingat:', e.message))
+        discussion.record(chatJid, { name: config.botName, text: reminderReply, senderJid: wa.botJid })
+        return
+      }
+    }
+  }
 
   // Moderasi berjalan per pesan, tidak di-debounce.
   if (isGroup) {
@@ -356,6 +556,7 @@ async function handleMessage(msg) {
     isBotSent: (id) => discussion.isBotSent(id)
   })
 
+  const settings = isGroup ? groupSettings.get(chatJid) : null
   const key = `${chatJid}:${senderJid}`
   const activeBatch = replyBatches.has(key)
   const eligible = discussion.shouldReply({
@@ -367,24 +568,41 @@ async function handleMessage(msg) {
     repliedToBot,
     fromMe,
     senderJid,
-    hasMedia: Boolean(media)
+    hasMedia: Boolean(effectiveMedia),
+    settings
   })
 
-  if (!eligible && !activeBatch) return
-
-  log(`[putuskan] ikut obrolan di ${chatJid}${activeBatch ? ' (gabung batch)' : ''}`)
-  scheduleBatch(key, {
+  const priority = !isGroup || mentioned || repliedToBot
+  const payload = {
     chatJid,
     senderJid,
     senderName,
     metadata,
     text,
-    media,
+    media: effectiveMedia,
+    mediaEvent,
     event: msg,
     mentioned,
     repliedToBot,
     quotedText
-  })
+  }
+
+  if (!eligible && !activeBatch) {
+    // Pertanyaan grup yang belum dijawab: coba tindak lanjuti setelah sepi.
+    if (isGroup && text.includes('?') && !repliedToBot) {
+      scheduleFollowUp({ chatJid, payload, settings })
+    }
+    return
+  }
+
+  const budgetCheck = budget.check({ chatJid, priority, owner: ownerMessage, purpose: 'reply' })
+  if (!budgetCheck.allowed) {
+    log(`[budget] balasan di ${chatJid} dihentikan: ${budgetCheck.reason}`)
+    return
+  }
+
+  log(`[putuskan] ikut obrolan di ${chatJid}${activeBatch ? ' (gabung batch)' : ''}`)
+  scheduleBatch(key, payload)
 }
 
 function scheduleReconnect() {
@@ -442,7 +660,15 @@ async function setupConnection() {
     store,
     llm,
     wa,
-    recentProvider: (jid) => discussion.recent(jid, 10)
+    recentProvider: (jid) => discussion.recent(jid, 10),
+    groupSettings
+  })
+  reminderService = new ReminderService({
+    store,
+    config,
+    wa,
+    timezone: config.timezone,
+    discussion
   })
 
   // Sinyal realtime zapo → konteks ambient Celia.
@@ -465,6 +691,7 @@ async function main() {
   log(
     `Timezone: ${config.timezone} (${config.pairingPhone ? `dari nomor +${config.pairingPhone}` : 'dari sistem'})`
   )
+  if (store.getKV('paused') === '1') warn('Celia sedang PAUSED (kirim "lanjut" dari owner untuk melanjutkan).')
 
   if (stickerLibrary.enabled) {
     stickerLibrary
@@ -482,6 +709,36 @@ async function main() {
     process.exitCode = 1
     return
   }
+
+  // Pengingat: cek setiap 15 detik.
+  const reminderTimer = setInterval(() => {
+    reminderService
+      ?.tick()
+      .then((count) => {
+        if (count) log(`[pengingat] ${count} pengingat terkirim`)
+      })
+      .catch((e) => warn('Gagal memproses pengingat:', e.message))
+  }, 15000)
+  reminderTimer.unref?.()
+
+  // Pemeliharaan memori: setiap jam.
+  const maintenanceTimer = setInterval(() => {
+    try {
+      const cutoff = Math.floor(Date.now() / 1000) - config.persona.memoryRetentionDays * 86400
+      const removed = {
+        memory: store.pruneOldMemory(cutoff),
+        summaries: store.pruneStaleSummaries(cutoff),
+        profiles: store.pruneStaleProfiles(cutoff),
+        reminders: store.pruneOldReminders(cutoff)
+      }
+      const total = Object.values(removed).reduce((sum, n) => sum + n, 0)
+      if (total) log(`[pemeliharaan] ${total} data lama dihapus: ${JSON.stringify(removed)}`)
+    } catch (e) {
+      warn('Gagal menjalankan pemeliharaan memori:', e.message)
+    }
+  }, 60 * 60 * 1000)
+  maintenanceTimer.unref?.()
+
   await doConnect()
 }
 
@@ -491,6 +748,8 @@ process.on('SIGINT', async () => {
   if (reconnectTimer) clearTimeout(reconnectTimer)
   for (const batch of replyBatches.values()) clearTimeout(batch.timer)
   replyBatches.clear()
+  for (const timer of followUps.values()) clearTimeout(timer)
+  followUps.clear()
   log('Berhenti...')
   await connection?.disconnect?.().catch(() => {})
   store.close()

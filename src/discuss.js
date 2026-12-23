@@ -52,6 +52,7 @@ export class Discussion {
     this.memberCounts = new Map()
     this.messageCounts = new Map()
     this.recentSent = new Map()
+    this.seenReactions = new Set()
   }
 
   /** Muat riwayat dari SQLite sekali per chat (bertahan setelah restart). */
@@ -136,18 +137,37 @@ export class Discussion {
 
   /**
    * Umpan balik dari reaksi member ke pesan Celia.
-   * Disimpan per chat dan dipakai untuk menyesuaikan gaya.
+   * Disimpan di SQLite dan dipakai untuk menyesuaikan gaya.
    */
-  noteReaction({ chatJid, positive }) {
-    if (!this.store?.getKV) return
-    const current = this.#feedback(chatJid) || { positif: 0, negatif: 0 }
-    if (positive) current.positif += 1
-    else current.negatif += 1
-    this.store.setKV(`feedback:${chatJid}`, JSON.stringify(current))
-    log(`[feedback] ${chatJid}: ${positive ? 'positif' : 'negatif'} (${current.positif}/${current.negatif})`)
+  noteReaction({ chatJid, positive, emoji = '', messageId = '' }) {
+    const dedupeKey = messageId ? `${chatJid}:${messageId}:${emoji}` : null
+    if (dedupeKey) {
+      if (this.seenReactions.has(dedupeKey)) return
+      this.seenReactions.add(dedupeKey)
+      if (this.seenReactions.size > 500) {
+        this.seenReactions.delete(this.seenReactions.values().next().value)
+      }
+    }
+
+    if (this.store?.addFeedback) {
+      this.store.addFeedback({ chatJid, positive, emoji: emoji || null })
+    } else if (this.store?.getKV) {
+      const current = this.#feedback(chatJid) || { positif: 0, negatif: 0 }
+      if (positive) current.positif += 1
+      else current.negatif += 1
+      this.store.setKV(`feedback:${chatJid}`, JSON.stringify(current))
+    }
+    const f = this.#feedback(chatJid)
+    log(`[feedback] ${chatJid}: ${positive ? 'positif' : 'negatif'} ${emoji} (${f?.positif || 0}/${f?.negatif || 0})`)
   }
 
   #feedback(chatJid) {
+    if (this.store?.getFeedback) {
+      const row = this.store.getFeedback(chatJid)
+      if (row && (row.positive || row.negative)) {
+        return { positif: Number(row.positive), negatif: Number(row.negative) }
+      }
+    }
     try {
       const data = JSON.parse(this.store?.getKV?.(`feedback:${chatJid}`) || '{}')
       if (!data.positif && !data.negatif) return null
@@ -157,13 +177,33 @@ export class Discussion {
     }
   }
 
+  /** @returns 'kurangi' bila reaksi negatif mendominasi, selain itu 'normal' */
+  feedbackMood(chatJid) {
+    const f = this.#feedback(chatJid)
+    if (!f) return 'normal'
+    if (f.negatif >= 2 && f.negatif > f.positif) return 'kurangi'
+    return 'normal'
+  }
+
   #recentReplies(chatJid, now = Date.now()) {
     return (this.replyTimes.get(chatJid) || []).filter((at) => now - at < 60 * 60 * 1000)
   }
 
-  shouldReply({ chatJid, isGroup, text = '', mentioned = false, quotedParticipant = null, repliedToBot = false, fromMe = false, senderJid = null, hasMedia = false }) {
+  shouldReply({
+    chatJid,
+    isGroup,
+    text = '',
+    mentioned = false,
+    quotedParticipant = null,
+    repliedToBot = false,
+    fromMe = false,
+    senderJid = null,
+    hasMedia = false,
+    settings = null
+  }) {
     if (fromMe) return false
     if (!this.config.persona.enabled || !this.llm.enabled) return false
+    if (settings && settings.conversationEnabled === false) return false
 
     if (!isGroup) {
       if (this.config.persona.ownerOnlyDMs) {
@@ -183,18 +223,23 @@ export class Discussion {
     if (repliedToBot || (quotedParticipant && this.wa.isBot(quotedParticipant))) return true
     if (mentioned) return true
 
-    if (now - (this.lastReplyAt.get(chatJid) || 0) < cfg.groupCooldownSec * 1000) return false
+    if (
+      this.config.persona.groupCooldownSec &&
+      now - (this.lastReplyAt.get(chatJid) || 0) < this.config.persona.groupCooldownSec * 1000
+    ) {
+      return false
+    }
 
     const autoGroups = cfg.autoChatGroups.map(normalizeJid).filter(Boolean)
     if (autoGroups.includes(normalizeJid(chatJid)) && Math.random() < cfg.replyChance) return true
 
     // Otonomi: ikut obrolan bila pesan terasa menarik, dengan batas laju.
-    const autonomy = cfg.autonomy
+    const autonomy = settings?.autonomy || cfg.autonomy
     if (!autonomy?.enabled) return false
     if (now - (this.lastAttemptAt.get(chatJid) || 0) < autonomy.minIntervalSec * 1000) return false
     if (this.#recentReplies(chatJid, now).length >= autonomy.maxRepliesPerHour) return false
     if (autonomy.prefilter) {
-      const interesting = isInterestingMessage(text, autonomy.keywords)
+      const interesting = isInterestingMessage(text, autonomy.keywords || [])
       const mediaAllows = hasMedia && Math.random() < (autonomy.mediaChance ?? 0.25)
       if (!interesting && !mediaAllows) return false
     }
@@ -263,7 +308,8 @@ export class Discussion {
     allowSkip = false,
     isReplyToBot = false,
     quotedText = '',
-    senderJid = null
+    senderJid = null,
+    situation = ''
   }) {
     this.#hydrate(chatJid)
     const entries = this.contexts.get(chatJid) || []
@@ -283,7 +329,9 @@ export class Discussion {
     const summary = this.store?.getSummary?.(chatJid)?.summary || ''
     const memberProfile = senderJid ? this.store?.getMemberProfile?.(chatJid, senderJid) : null
     const feedback = this.#feedback(chatJid)
+    const feedbackMood = this.feedbackMood(chatJid)
     const recentSent = this.recentSent.get(chatJid) || []
+    const usageContext = { chatJid, purpose: 'reply' }
 
     const promptText = [
       `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
@@ -293,7 +341,9 @@ export class Discussion {
       memberProfile?.facts ? `\n[Profil ${senderName}]: ${memberProfile.facts}` : '',
       feedback
         ? `\n[Reaksi member ke pesanmu]: ${feedback.positif} positif, ${feedback.negatif} negatif${
-            feedback.negatif > feedback.positif ? ' - kurangi gaya yang barusan dipakai' : ''
+            feedbackMood === 'kurangi'
+              ? ' - reaksi negatif mendominasi: kurangi stiker, emoji, dan gaya berlebihan, lebih singkat dan sopan'
+              : ''
           }.`
         : '',
       recentSent.length
@@ -322,7 +372,11 @@ export class Discussion {
     const messages = [
       {
         role: 'system',
-        content: buildSystemPrompt({ persona: this.persona, config: this.config, chat: { groupName } })
+        content: buildSystemPrompt({
+          persona: this.persona,
+          config: this.config,
+          chat: { groupName, situation }
+        })
       },
       {
         role: 'user',
@@ -344,9 +398,10 @@ export class Discussion {
             llm: this.llm,
             messages,
             tools,
-            maxSteps: this.config.llm.maxToolSteps
+            maxSteps: this.config.llm.maxToolSteps,
+            usageContext
           })
-        : { text: await this.llm.chat({ messages }) }
+        : { text: await this.llm.chat({ messages, usageContext }) }
 
       return this.#finalizeReply(chatJid, result.text)
     } catch (e) {
@@ -360,7 +415,7 @@ export class Discussion {
               content: `${promptText}\n\n[Gambar tidak bisa dibaca model ini; jawab berdasarkan teks.]`
             }
           ]
-          const out = await this.llm.chat({ messages: fallbackMessages })
+          const out = await this.llm.chat({ messages: fallbackMessages, usageContext })
           return this.#finalizeReply(chatJid, out)
         } catch (fallbackError) {
           log('LLM gagal membuat balasan:', fallbackError.message)
@@ -398,7 +453,8 @@ export class Discussion {
           }
         ],
         maxTokens: 200,
-        temperature: 0.3
+        temperature: 0.3,
+        usageContext: { chatJid, purpose: 'background' }
       })
       .then((notes) => {
         if (notes) this.store.setStyleNotes(chatJid, notes.trim().slice(0, 500), row.samples)
@@ -434,7 +490,8 @@ export class Discussion {
           }
         ],
         maxTokens: 250,
-        temperature: 0.2
+        temperature: 0.2,
+        usageContext: { chatJid, purpose: 'background' }
       })
       .then((summary) => {
         if (!summary) return
@@ -478,7 +535,8 @@ export class Discussion {
           }
         ],
         maxTokens: 150,
-        temperature: 0.2
+        temperature: 0.2,
+        usageContext: { chatJid, purpose: 'background' }
       })
       .then((facts) => {
         const clean = String(facts || '').trim()
@@ -494,6 +552,16 @@ export class Discussion {
       })
       .catch((e) => log('Gagal memperbarui profil member:', e.message))
       .finally(() => this.profiling.delete(key))
+  }
+
+  /** Lupakan konteks di memori (dipakai setelah data chat dihapus). */
+  resetContext(chatJid) {
+    this.contexts.delete(chatJid)
+    this.loaded.delete(chatJid)
+    this.recentSent.delete(chatJid)
+    this.replyTimes.delete(chatJid)
+    this.lastReplyAt.delete(chatJid)
+    this.lastAttemptAt.delete(chatJid)
   }
 
   humanDelay(reply) {

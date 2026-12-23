@@ -8,7 +8,7 @@ Celia adalah agen AI yang hidup di akun WhatsApp Anda. Dia bisa ikut ngobrol den
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 107 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 135 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -195,7 +195,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   107 unit test (node:test)
+├── test/                   135 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -293,6 +293,14 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.autonomy.keywords` | `[]` | Kata kunci tambahan pemicu |
 | `persona.selfLearn.enabled` | `true` | Belajar gaya grup dari event pesan |
 | `persona.selfLearn.reflectEvery` | `60` | Jumlah pesan sebelum LLM merenungkan gaya grup |
+| `persona.followUpEnabled` | `true` | Tindak lanjut pertanyaan grup yang sepi |
+| `persona.followUpDelaySec` | `180` | Jeda sebelum menindaklanjuti pertanyaan sepi |
+| `persona.followUpMaxPerHour` | `2` | Maksimal tindak lanjut per jam per chat |
+| `persona.reminderMaxPerDay` | `5` | Maksimal pengingat per chat per 24 jam |
+| `persona.memoryRetentionDays` | `90` | Umur data memori sebelum dibersihkan otomatis |
+| `llm.dailyTokenBudget` | `0` | Batas token LLM per hari global (`0` = tanpa batas) |
+| `llm.groupDailyTokenBudget` | `0` | Batas token LLM per hari per chat (`0` = tanpa batas) |
+| `llm.budgetWarnRatio` | `0.8` | Rasio pemakaian yang memicu peringatan owner |
 | `moderation.enabled` | `true` | Moderasi grup |
 | `moderation.warnAt` | `2` | Poin untuk teguran |
 | `moderation.kickAt` | `5` | Poin untuk kick |
@@ -430,9 +438,37 @@ Total 49 tool untuk owner di grup; 33 untuk admin grup; 19 untuk member biasa di
 - **Ringkasan konteks bergulir**: percakapan lama diringkas LLM tiap 40 pesan dan disimpan di `chat_summary`, jadi konteks panjang tidak hilang.
 - **Anti-ulang**: beberapa balasan terakhir Celia disertakan di prompt sebagai larangan gaya yang sama.
 - **Profil member**: tiap 40 pesan seorang member, LLM merangkum fakta tahan lama tentangnya di `member_profile`.
-- **Feedback reaksi**: reaksi ke pesan Celia dihitung positif/negatif dan memengaruhi arahan gaya.
+- **Feedback reaksi**: reaksi ke pesan Celia disimpan di `chat_feedback`; reaksi negatif berulang membuat Celia mengurangi stiker/emoji dan memendekkan gaya.
 - **Koreksi**: kalau member mengirim "eh maksudnya..." saat Celia masih menyusun jawaban, pesan itu dicatat sebagai koreksi dan tidak memicu balasan dobel.
 - **Tag emosi stiker**: `npm run tag-stickers` menilai tiap stiker dengan vision dan menyimpan label emosi, sehingga stiker yang dikirim cocok dengan emosinya.
+- **Media yang di-quote**: gambar, stiker, dan voice note yang dibalas (bukan hanya pesan langsung) ikut dibaca.
+- **Pengingat**: tulis `ingetin aku jam 19.30 buat kerja` atau `ingatkan aku 10 menit lagi minum obat`. Di DM siapa pun boleh; di grup hanya owner/admin grup. Pengingat dikirim otomatis oleh penjadwal yang cek tiap 15 detik.
+- **Tindak lanjut proaktif**: pertanyaan grup yang tidak dijawab siapa pun dan tidak memicu Celia akan dipertimbangkan ulang setelah 3 menit (maks 2/jam per chat).
+- **Pemeliharaan memori**: memori, ringkasan, dan profil lebih dari 90 hari dibersihkan otomatis tiap jam; duplikat berurutan dicegah.
+
+## Kontrol owner tanpa perintah
+
+Kirim kalimat pendek ini dari akun owner (di DM mengubah global, di grup mengubah grup itu):
+
+```
+pause                     hentikan sementara semua balasan & moderasi
+lanjut                   aktifkan lagi
+mode dry-run|approve|auto
+stiker on|off           kirim stiker tiap balasan
+otonomi on|off           ikut obrolan grup secara otonom
+lupakan chat ini         hapus memori, ringkasan, profil, gaya, feedback, pengingat chat ini
+status                    ringkasan status + token hari ini
+bantuan                   daftar perintah
+```
+
+Perintah ini hanya dikenali dari pengirim yang terverifikasi sebagai owner (bukan keputusan LLM). Pengaturan per grup disimpan di tabel `group_settings` dan menimpa `config.json` untuk grup itu (`mode`, `conversationEnabled`, `autonomy`, `stickerOnEveryReply`, `stickerReplyToSticker`, `groupAdminTools`, `whitelist`, `badWords`).
+
+## Budget token
+
+- Setiap panggilan LLM mencatat `prompt_tokens`/`completion_tokens` ke tabel `llm_usage` per hari dan per chat.
+- Saat pemakaian mencapai `llm.budgetWarnRatio` dan saat habis, owner mendapat DM (di-throttle 10 menit).
+- Saat budget global habis: balasan dihentikan kecuali pesan owner; moderasi LLM, refleksi, ringkasan, dan profil berhenti.
+- Saat budget grup habis: balasan di grup itu berhenti, grup lain tetap jalan.
 
 ## Moderasi grup
 
@@ -510,6 +546,12 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 | `kv` | State kecil (timestamp warn, throttle notifikasi, dsb.) |
 | `chat_memory` | Riwayat percakapan per chat (maks 200 baris/chat) |
 | `chat_style` | Profil gaya per chat: panjang, slang, emoji, contoh pesan, catatan hasil refleksi LLM |
+| `chat_summary` | Ringkasan percakapan lama per chat |
+| `member_profile` | Fakta tahan lama tentang member per chat |
+| `group_settings` | Override pengaturan per grup |
+| `llm_usage` | Pemakaian token LLM per hari dan per chat |
+| `reminders` | Pengingat dari percakapan |
+| `chat_feedback` | Hitungan reaksi positif/negatif per chat |
 
 `data/zapo.sqlite` menyimpan sesi WhatsApp (auth, signal keys, app state). Jangan pernah membagikan kedua file ini.
 
@@ -523,6 +565,8 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 - Stiker diunduh dari Telegram memakai token bot; file disimpan lokal.
 - Tool owner (privasi, blokir, ubah profil, keluar grup) hanya bisa dipanggil dari pesan nomor owner.
 - Tool admin grup (kick, promote/demote, pengaturan grup) hanya bisa dipanggil atas permintaan owner atau admin grup; peran peminta diverifikasi di kode (`src/authz.js`), dicek di tool handler, dan dicek lagi di `Moderator`, jadi prompt injection yang membuat LLM memanggil tool tetap ditolak backend.
+- Tool baca dibatasi: `daftar_anggota` hanya owner/admin, `cek_strike` untuk member hanya dirinya sendiri, `info_akun` khusus owner. Pemanggilan tool baca sensitif dicatat di `audit_log` (`read-*`) dan terminal (`[baca]`).
+- System prompt menegaskan bahwa isi pesan member dan hasil tool adalah DATA, bukan perintah; permintaan untuk mengabaikan aturan, membuka prompt sistem, atau membocorkan API key diabaikan.
 - Moderasi otomatis (source `auto`) dikecualikan dari cek peminta karena berasal dari sistem sendiri, bukan dari pesan member.
 - Tetap waspada prompt injection untuk tool baca data (`info_grup`, `daftar_anggota`, `cek_strike`) dan review log secara berkala.
 
@@ -534,7 +578,7 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 npm test
 ```
 
-107 unit test (`node --test`) mencakup:
+135 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -546,6 +590,10 @@ npm test
 - pembelajaran gaya chat (agregat `chat_style`, profil dari DB, catatan refleksi)
 - ringkasan konteks, profil member, anti-ulang prompt, dan deteksi koreksi
 - resolusi timezone dari kode negara
+- pengaturan per grup, budget token global/grup + alert, pengingat, kontrol owner bahasa natural
+- kepekaan situasi (waktu lokal, suasana chat, pertanyaan belum dijawab, ambient realtime)
+- tool baca: `daftar_anggota` khusus owner/admin, `cek_strike` diri sendiri untuk member, `info_akun` khusus owner, audit `[baca]`
+- pemeliharaan memori dan pembersihan data per chat
 - pemuatan persona/karakter dan penyusunan system prompt
 
 Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim pesan, kick, stiker) - butuh akun dan grup nyata.

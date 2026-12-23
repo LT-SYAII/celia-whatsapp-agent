@@ -43,7 +43,8 @@ export class LLM {
     timeoutMs = 60000,
     maxRetries = 2,
     retryDelayMs = 1500,
-    maxConcurrent = 2
+    maxConcurrent = 2,
+    onUsage = null
   } = {}) {
     this.baseUrl = baseUrl
     this.apiKey = apiKey
@@ -54,6 +55,7 @@ export class LLM {
     this.maxRetries = maxRetries
     this.retryDelayMs = retryDelayMs
     this.maxConcurrent = Math.max(1, maxConcurrent)
+    this.onUsage = onUsage
     // Sebagian provider hanya menerima temperature 1 atau menolaknya sama sekali.
     this.supportsTemperature = true
     this.active = 0
@@ -110,7 +112,8 @@ export class LLM {
     maxTokens = this.maxTokens,
     timeoutMs = this.timeoutMs,
     tools = null,
-    toolChoice = 'auto'
+    toolChoice = 'auto',
+    usageContext = null
   }) {
     const url = `${String(this.baseUrl).replace(/\/+$/, '')}/chat/completions`
     const started = Date.now()
@@ -164,6 +167,20 @@ export class LLM {
         if (!assistantMessage) return null
 
         const usage = data?.usage
+        if (this.onUsage) {
+          try {
+            await this.onUsage({
+              ...(usageContext || {}),
+              model: this.model,
+              promptTokens: Number(usage?.prompt_tokens) || 0,
+              completionTokens: Number(usage?.completion_tokens) || 0,
+              totalTokens:
+                (Number(usage?.prompt_tokens) || 0) + (Number(usage?.completion_tokens) || 0)
+            })
+          } catch {
+            // pencatatan usage tidak boleh menggagalkan balasan
+          }
+        }
         log(
           `[llm] ${this.model} ${messages.length} pesan${tools?.length ? `, ${tools.length} tool` : ''} -> ${Date.now() - started}ms${
             usage ? ` (${usage.prompt_tokens ?? '?'}/${usage.completion_tokens ?? '?'} token)` : ''

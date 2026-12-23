@@ -138,7 +138,8 @@ export async function judgeMessage(llm, options) {
     const data = await llm.chatJSON({
       messages: buildJudgeMessages(options),
       temperature: 0,
-      maxTokens: 150
+      maxTokens: 150,
+      usageContext: { chatJid: options.groupJid || 'global', purpose: 'moderation' }
     })
     if (!data || typeof data.violation !== 'boolean') return null
     return {

@@ -6,26 +6,35 @@ import { log } from './log.js'
  *
  * tools: [{ schema: { type: 'function', function: { name, description, parameters } }, handler(args) }]
  */
-export async function runAgent({ llm, messages, tools = [], maxSteps = 4 }) {
+export async function runAgent({
+  llm,
+  messages,
+  tools = [],
+  maxSteps = 4,
+  usageContext = null
+}) {
   const schemas = tools.map((tool) => tool.schema)
   const byName = new Map(tools.map((tool) => [tool.schema.function.name, tool]))
   const working = [...messages]
+  const toolNames = []
   let steps = 0
 
   while (steps < maxSteps) {
     steps += 1
     const result = await llm.chatMessage({
       messages: working,
-      tools: schemas.length ? schemas : null
+      tools: schemas.length ? schemas : null,
+      usageContext
     })
-    if (!result) return { text: null, steps, toolCalls: [] }
+    if (!result) return { text: null, steps, toolCalls: [], toolNames }
 
     if (!result.toolCalls.length) {
-      return { text: result.content, steps, toolCalls: [] }
+      return { text: result.content, steps, toolCalls: [], toolNames }
     }
 
     working.push(result.assistantMessage)
     for (const call of result.toolCalls) {
+      toolNames.push(call.name)
       const tool = byName.get(call.name)
       let output
       log(`[tool] ${call.name}(${String(call.arguments).slice(0, 160)})`)
@@ -53,7 +62,8 @@ export async function runAgent({ llm, messages, tools = [], maxSteps = 4 }) {
     messages: [
       ...working,
       { role: 'user', content: 'Langkah tool sudah habis. Berikan jawaban akhir singkat ke pengguna.' }
-    ]
+    ],
+    usageContext
   })
-  return { text: final, steps, toolCalls: [] }
+  return { text: final, steps, toolCalls: [], toolNames }
 }

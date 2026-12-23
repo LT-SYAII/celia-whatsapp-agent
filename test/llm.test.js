@@ -112,6 +112,32 @@ test('LLM mengulang tanpa temperature saat provider menolaknya', async () => {
   )
 })
 
+test('LLM memanggil onUsage dengan token pemakaian', async () => {
+  const usages = []
+  await withFetch(
+    async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: 'ok' } }],
+          usage: { prompt_tokens: 12, completion_tokens: 3 }
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      ),
+    async () => {
+      const llm = makeLlm({
+        onUsage: (usage) => usages.push(usage)
+      })
+      await llm.chat({ messages: [], usageContext: { chatJid: '1@g.us', purpose: 'reply' } })
+      assert.equal(usages.length, 1)
+      assert.equal(usages[0].chatJid, '1@g.us')
+      assert.equal(usages[0].purpose, 'reply')
+      assert.equal(usages[0].promptTokens, 12)
+      assert.equal(usages[0].completionTokens, 3)
+      assert.equal(usages[0].totalTokens, 15)
+    }
+  )
+})
+
 test('LLM membatasi request konkuren', async () => {
   let active = 0
   let maxActive = 0

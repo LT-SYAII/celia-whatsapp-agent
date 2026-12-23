@@ -23,6 +23,11 @@
     "summarizeEvery": 40,
     "profilesEnabled": true,
     "profileEvery": 40,
+    "followUpEnabled": true,
+    "followUpDelaySec": 180,
+    "followUpMaxPerHour": 2,
+    "reminderMaxPerDay": 5,
+    "memoryRetentionDays": 90,
     "ownerOnlyDMs": false,
     "autonomy": {
       "enabled": true,
@@ -83,6 +88,9 @@
     "retryDelayMs": 1500,
     "maxConcurrent": 2,
     "maxToolSteps": 4,
+    "dailyTokenBudget": 3000000,
+    "groupDailyTokenBudget": 1000000,
+    "budgetWarnRatio": 0.8,
     "vision": true,
     "maxMediaBytes": 8388608
   }

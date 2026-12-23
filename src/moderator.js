@@ -10,11 +10,12 @@ const WARN_TEMPLATES = [
 ]
 
 export class Moderator {
-  constructor({ config, store, llm, wa, recentProvider = () => [] }) {
+  constructor({ config, store, llm, wa, recentProvider = () => [], groupSettings = null }) {
     this.config = config
     this.store = store
     this.llm = llm
     this.wa = wa
+    this.groupSettings = groupSettings
     this.recentProvider = recentProvider
     this.flood = new FloodTracker({
       maxPerMinute: config.moderation.rules.maxMessagesPerMinute
@@ -22,15 +23,26 @@ export class Moderator {
     this.lastCleanup = Date.now()
   }
 
-  getMode() {
-    return this.config.mode
+  settingsFor(groupJid = null) {
+    if (this.groupSettings?.get) return this.groupSettings.get(groupJid)
+    return {
+      mode: this.config.mode,
+      whitelist: this.config.moderation.whitelist,
+      badWords: this.config.moderation.badWords,
+      groupAdminTools: this.config.moderation.groupAdminTools
+    }
   }
 
-  isExempt(senderJid, isGroupAdmin) {
+  getMode(groupJid = null) {
+    return this.settingsFor(groupJid).mode
+  }
+
+  isExempt(senderJid, isGroupAdmin, chatJid = null) {
     const cfg = this.config.moderation
+    const settings = this.settingsFor(chatJid)
     if (this.wa.isBot(senderJid)) return true
     if (cfg.exemptAdmins && isGroupAdmin) return true
-    if (cfg.whitelist.some((number) => sameUser(senderJid, number))) return true
+    if (settings.whitelist.some((number) => sameUser(senderJid, number))) return true
     if (this.config.ownerNumbers.some((number) => sameUser(senderJid, number))) return true
     return false
   }
@@ -38,8 +50,9 @@ export class Moderator {
   /** Dipanggil untuk setiap pesan grup yang bukan dari pemilik akun. */
   async onGroupMessage({ groupJid, senderJid, senderName, text, isGroupAdmin, metadata, quote = null }) {
     const cfg = this.config.moderation
+    const settings = this.settingsFor(groupJid)
     if (!cfg.enabled || !text) return
-    if (this.isExempt(senderJid, isGroupAdmin)) return
+    if (this.isExempt(senderJid, isGroupAdmin, groupJid)) return
 
     // bersihkan state flood sesekali
     if (Date.now() - this.lastCleanup > 60000) {
@@ -49,7 +62,7 @@ export class Moderator {
     }
 
     const floodCount = this.flood.hit(`${groupJid}:${senderJid}`)
-    const rule = ruleCheck(text, cfg.rules, cfg.badWords, cfg.allowedLinkDomains)
+    const rule = ruleCheck(text, cfg.rules, settings.badWords, cfg.allowedLinkDomains)
 
     let points = rule.points
     const reasons = [...rule.reasons]
@@ -68,6 +81,7 @@ export class Moderator {
         text,
         senderName,
         groupName: metadata?.subject,
+        groupJid: groupJid,
         recent: this.recentProvider(groupJid)
       })
       if (judge?.violation) {
@@ -83,7 +97,7 @@ export class Moderator {
     // Sudah melewati ambang kick tapi aksi tidak akan dieksekusi otomatis
     // (dry-run/approve): berhenti menumpuk strike dan notifikasi.
     const priorTotal = this.store.activeStrikePoints(groupJid, senderJid)
-    if (priorTotal >= cfg.kickAt && this.getMode() !== 'auto') return
+    if (priorTotal >= cfg.kickAt && settings.mode !== 'auto') return
 
     const reasonText = [...new Set(reasons)].join('; ').slice(0, 250)
     this.store.addStrike({
@@ -161,8 +175,9 @@ export class Moderator {
       senderJid: requestedBy,
       ownerNumbers: this.config.ownerNumbers
     })
+    const settings = this.settingsFor(groupJid)
     return {
-      ok: canUseGroupAdminTools(role, this.config.moderation.groupAdminTools),
+      ok: canUseGroupAdminTools(role, settings.groupAdminTools),
       role
     }
   }
@@ -207,7 +222,7 @@ export class Moderator {
       return this.#denyRequest({ groupJid, memberJid, action, reason, requestedBy, role: auth.role })
     }
 
-    const mode = this.getMode()
+    const mode = this.getMode(groupJid)
 
     if (mode === 'dry-run') {
       this.store.audit({

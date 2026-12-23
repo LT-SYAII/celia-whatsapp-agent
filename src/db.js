@@ -84,6 +84,41 @@ CREATE TABLE IF NOT EXISTS member_profile (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (chat_jid, member_jid)
 );
+
+CREATE TABLE IF NOT EXISTS group_settings (
+  chat_jid TEXT PRIMARY KEY,
+  settings TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS llm_usage (
+  day TEXT NOT NULL,
+  chat_jid TEXT NOT NULL,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  calls INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, chat_jid)
+);
+
+CREATE TABLE IF NOT EXISTS reminders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  sender_jid TEXT,
+  note TEXT NOT NULL,
+  remind_at INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at INTEGER NOT NULL,
+  sent_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(status, remind_at);
+
+CREATE TABLE IF NOT EXISTS chat_feedback (
+  chat_jid TEXT PRIMARY KEY,
+  positive INTEGER NOT NULL DEFAULT 0,
+  negative INTEGER NOT NULL DEFAULT 0,
+  last_emoji TEXT,
+  updated_at INTEGER NOT NULL
+);
 `
 
 export class Store {
@@ -218,6 +253,12 @@ export class Store {
   // ---------- memori percakapan ----------
 
   appendMemory({ chatJid, role, name = null, content, keep = 200, at = nowSec() }) {
+    // Hindari duplikat berurutan (mis. pesan yang sama masuk dua kali).
+    const last = this.db
+      .prepare('SELECT role, content FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT 1')
+      .get(chatJid)
+    if (last && last.role === role && last.content === content) return false
+
     this.db
       .prepare(
         'INSERT INTO chat_memory (chat_jid, role, name, content, created_at) VALUES (?, ?, ?, ?, ?)'
@@ -229,6 +270,7 @@ export class Store {
         'DELETE FROM chat_memory WHERE chat_jid = ? AND id NOT IN (SELECT id FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT ?)'
       )
       .run(chatJid, chatJid, keep)
+    return true
   }
 
   recentMemory(chatJid, limit = 40) {
@@ -365,11 +407,160 @@ export class Store {
   }
 
   setMemberProfile({ chatJid, memberJid, name = null, facts, at = nowSec() }) {
+    // Dedupe fakta berulang dalam satu profil.
+    const clean = [...new Set(String(facts || '').split(/\s*\|\s*/).map((s) => s.trim()).filter(Boolean))]
+      .join(' | ')
+      .slice(0, 300)
     this.db
       .prepare(
         `INSERT INTO member_profile (chat_jid, member_jid, name, facts, updated_at) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(chat_jid, member_jid) DO UPDATE SET name = excluded.name, facts = excluded.facts, updated_at = excluded.updated_at`
       )
-      .run(chatJid, memberJid, name, facts, at)
+      .run(chatJid, memberJid, name, clean, at)
+  }
+
+  // ---------- pengaturan per grup ----------
+
+  getGroupSettingsRow(chatJid) {
+    return this.db.prepare('SELECT * FROM group_settings WHERE chat_jid = ?').get(chatJid)
+  }
+
+  setGroupSettings(chatJid, settings, at = nowSec()) {
+    this.db
+      .prepare(
+        `INSERT INTO group_settings (chat_jid, settings, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(chat_jid) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`
+      )
+      .run(chatJid, JSON.stringify(settings || {}), at)
+  }
+
+  listGroupSettings() {
+    return this.db.prepare('SELECT * FROM group_settings ORDER BY chat_jid').all()
+  }
+
+  clearGroupSettings(chatJid) {
+    return Number(this.db.prepare('DELETE FROM group_settings WHERE chat_jid = ?').run(chatJid).changes)
+  }
+
+  // ---------- pemakaian token LLM ----------
+
+  addUsage({ day, chatJid, promptTokens = 0, completionTokens = 0, at = nowSec() }) {
+    this.db
+      .prepare(
+        `INSERT INTO llm_usage (day, chat_jid, prompt_tokens, completion_tokens, calls) VALUES (?, ?, ?, ?, 1)
+         ON CONFLICT(day, chat_jid) DO UPDATE SET
+           prompt_tokens = prompt_tokens + excluded.prompt_tokens,
+           completion_tokens = completion_tokens + excluded.completion_tokens,
+           calls = calls + 1`
+      )
+      .run(day, chatJid || 'global', promptTokens || 0, completionTokens || 0)
+  }
+
+  getUsageDay(day) {
+    const row = this.db
+      .prepare(
+        'SELECT COALESCE(SUM(prompt_tokens),0) AS prompt, COALESCE(SUM(completion_tokens),0) AS completion, COALESCE(SUM(calls),0) AS calls FROM llm_usage WHERE day = ?'
+      )
+      .get(day)
+    return { prompt: Number(row?.prompt || 0), completion: Number(row?.completion || 0), calls: Number(row?.calls || 0) }
+  }
+
+  getUsageChat(day, chatJid) {
+    const row = this.db
+      .prepare('SELECT prompt_tokens, completion_tokens, calls FROM llm_usage WHERE day = ? AND chat_jid = ?')
+      .get(day, chatJid)
+    return {
+      prompt: Number(row?.prompt_tokens || 0),
+      completion: Number(row?.completion_tokens || 0),
+      calls: Number(row?.calls || 0)
+    }
+  }
+
+  // ---------- pengingat ----------
+
+  createReminder({ chatJid, senderJid, note, remindAt, at = nowSec() }) {
+    const result = this.db
+      .prepare(
+        'INSERT INTO reminders (chat_jid, sender_jid, note, remind_at, created_at) VALUES (?, ?, ?, ?, ?)'
+      )
+      .run(chatJid, senderJid || null, note, remindAt, at)
+    return Number(result.lastInsertRowid)
+  }
+
+  dueReminders(now, limit = 10) {
+    return this.db
+      .prepare(
+        "SELECT * FROM reminders WHERE status = 'pending' AND remind_at <= ? ORDER BY remind_at ASC LIMIT ?"
+      )
+      .all(now, limit)
+  }
+
+  markReminder(id, status = 'sent', at = nowSec()) {
+    return Number(
+      this.db
+        .prepare("UPDATE reminders SET status = ?, sent_at = ? WHERE id = ? AND status = 'pending'")
+        .run(status, at, id).changes
+    )
+  }
+
+  countReminders(chatJid, since = 0) {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS n FROM reminders WHERE chat_jid = ? AND created_at >= ?')
+      .get(chatJid, since)
+    return Number(row?.n || 0)
+  }
+
+  // ---------- umpan balik reaksi ----------
+
+  getFeedback(chatJid) {
+    return this.db.prepare('SELECT * FROM chat_feedback WHERE chat_jid = ?').get(chatJid)
+  }
+
+  addFeedback({ chatJid, positive, emoji = null, at = nowSec() }) {
+    this.db
+      .prepare(
+        `INSERT INTO chat_feedback (chat_jid, positive, negative, last_emoji, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(chat_jid) DO UPDATE SET
+           positive = positive + excluded.positive,
+           negative = negative + excluded.negative,
+           last_emoji = excluded.last_emoji,
+           updated_at = excluded.updated_at`
+      )
+      .run(chatJid, positive ? 1 : 0, positive ? 0 : 1, emoji, at)
+    return this.getFeedback(chatJid)
+  }
+
+  // ---------- pemeliharaan memori ----------
+
+  pruneOldMemory(cutoffSec) {
+    return Number(this.db.prepare('DELETE FROM chat_memory WHERE created_at < ?').run(cutoffSec).changes)
+  }
+
+  pruneStaleSummaries(cutoffSec) {
+    return Number(this.db.prepare('DELETE FROM chat_summary WHERE updated_at < ?').run(cutoffSec).changes)
+  }
+
+  pruneStaleProfiles(cutoffSec) {
+    return Number(this.db.prepare('DELETE FROM member_profile WHERE updated_at < ?').run(cutoffSec).changes)
+  }
+
+  pruneOldReminders(cutoffSec) {
+    return Number(
+      this.db
+        .prepare("DELETE FROM reminders WHERE status != 'pending' AND created_at < ?")
+        .run(cutoffSec).changes
+    )
+  }
+
+  clearChatData(chatJid) {
+    const db = this.db
+    return {
+      memory: Number(db.prepare('DELETE FROM chat_memory WHERE chat_jid = ?').run(chatJid).changes),
+      summary: Number(db.prepare('DELETE FROM chat_summary WHERE chat_jid = ?').run(chatJid).changes),
+      profiles: Number(db.prepare('DELETE FROM member_profile WHERE chat_jid = ?').run(chatJid).changes),
+      style: Number(db.prepare('DELETE FROM chat_style WHERE chat_jid = ?').run(chatJid).changes),
+      feedback: Number(db.prepare('DELETE FROM chat_feedback WHERE chat_jid = ?').run(chatJid).changes),
+      reminders: Number(db.prepare('DELETE FROM reminders WHERE chat_jid = ?').run(chatJid).changes)
+    }
   }
 }

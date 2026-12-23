@@ -94,6 +94,74 @@ test('ringkasan konteks dan profil member tersimpan', () => {
   }
 })
 
+test('setMemberProfile mendedupe fakta berulang', () => {
+  const store = tempDb()
+  try {
+    store.setMemberProfile({
+      chatJid: 'g',
+      memberJid: 'm',
+      name: 'A',
+      facts: 'suka anime | suka anime | kerja di Jakarta'
+    })
+    assert.equal(store.getMemberProfile('g', 'm').facts, 'suka anime | kerja di Jakarta')
+  } finally {
+    store.close()
+  }
+})
+
+test('pemakaian LLM, pengingat, feedback, dan pembersihan data', () => {
+  const store = tempDb()
+  try {
+    store.addUsage({ day: '2026-12-18', chatJid: 'g@g.us', promptTokens: 100, completionTokens: 20 })
+    store.addUsage({ day: '2026-12-18', chatJid: 'g@g.us', promptTokens: 50, completionTokens: 10 })
+    store.addUsage({ day: '2026-12-18', chatJid: 'h@g.us', promptTokens: 5, completionTokens: 5 })
+    assert.deepEqual(store.getUsageDay('2026-12-18'), { prompt: 155, completion: 35, calls: 3 })
+    assert.deepEqual(store.getUsageChat('2026-12-18', 'g@g.us'), { prompt: 150, completion: 30, calls: 2 })
+
+    const id = store.createReminder({
+      chatJid: 'g@g.us',
+      senderJid: 'm@s.whatsapp.net',
+      note: 'minum obat',
+      remindAt: 1000
+    })
+    assert.equal(store.dueReminders(999).length, 0)
+    assert.equal(store.dueReminders(1000).length, 1)
+    assert.equal(store.markReminder(id, 'sent', 1001), 1)
+    assert.equal(store.dueReminders(2000).length, 0)
+    assert.equal(store.countReminders('g@g.us', 0), 1)
+
+    store.addFeedback({ chatJid: 'g@g.us', positive: true, emoji: '👍' })
+    store.addFeedback({ chatJid: 'g@g.us', positive: false, emoji: '👎' })
+    assert.equal(store.getFeedback('g@g.us').positive, 1)
+    assert.equal(store.getFeedback('g@g.us').negative, 1)
+
+    // data chat bisa dihapus total
+    const cleared = store.clearChatData('g@g.us')
+    assert.equal(cleared.memory, 0)
+    assert.equal(cleared.reminders, 1)
+    assert.equal(store.getFeedback('g@g.us'), undefined)
+  } finally {
+    store.close()
+  }
+})
+
+test('pemeliharaan memori menghapus data lama', () => {
+  const store = tempDb()
+  try {
+    store.appendMemory({ chatJid: 'c', role: 'user', content: 'lama', at: 100 })
+    store.appendMemory({ chatJid: 'c', role: 'user', content: 'baru', at: 2000 })
+    store.setSummary('c', 'ringkasan lama', 1, 100)
+    store.setMemberProfile({ chatJid: 'c', memberJid: 'm', facts: 'lama', at: 100 })
+
+    assert.equal(store.pruneOldMemory(1000), 1)
+    assert.equal(store.pruneStaleSummaries(1000), 1)
+    assert.equal(store.pruneStaleProfiles(1000), 1)
+    assert.deepEqual(store.recentMemory('c', 10).map((r) => r.content), ['baru'])
+  } finally {
+    store.close()
+  }
+})
+
 test('strike aktif, kedaluwarsa, dan dihapus', () => {  const store = tempDb()
   try {
     const group = '1203@g.us'

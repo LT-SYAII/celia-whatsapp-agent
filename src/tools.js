@@ -1,5 +1,15 @@
 import { jidToPhone, knownMentionJids, normalizeJid, phoneToJid, resolveMentionJids, sameUser } from './util.js'
 import { canUseGroupAdminTools, describeRole, resolveRequesterRole } from './authz.js'
+import { log } from './log.js'
+
+const SENSITIVE_READ = new Set([
+  'daftar_anggota',
+  'cek_strike',
+  'lihat_profil',
+  'lihat_status_teks',
+  'info_bisnis',
+  'info_akun'
+])
 
 const err = (text) => `GAGAL: ${text}`
 
@@ -70,7 +80,9 @@ export function buildAgentTools({
   isGroup,
   metadata,
   event = null,
-  stickerLibrary = null
+  stickerLibrary = null,
+  groupSettings = null,
+  state = null
 }) {
   const client = wa.client
   const participants = () => metadata?.participants || []
@@ -80,15 +92,36 @@ export function buildAgentTools({
     senderJid,
     ownerNumbers: config.ownerNumbers
   })
-  const mode = () => moderator.getMode?.() ?? config.mode
+  const settings = groupSettings?.get?.(chatJid) || {
+    mode: config.mode,
+    groupAdminTools: config.moderation.groupAdminTools
+  }
+  const mode = () => moderator.getMode?.(chatJid) ?? settings.mode
 
   const tools = []
   const add = (name, description, properties, required, handler) => {
-    tools.push({ schema: schema(name, description, properties, required), handler })
+    const wrapped = async (args) => {
+      const output = await handler(args)
+      if (SENSITIVE_READ.has(name)) {
+        log(`[baca] ${name} oleh ${jidToPhone(senderJid)} di ${chatJid}`)
+        try {
+          store?.audit?.({
+            groupJid: isGroup ? chatJid : null,
+            actor: senderJid,
+            action: `read-${name}`,
+            target: args?.nomor ? phoneToJid(args.nomor) : null,
+            detail: JSON.stringify(args || {}).slice(0, 200)
+          })
+        } catch {
+          // audit tidak boleh menggagalkan tool
+        }
+      }
+      return output
+    }
+    tools.push({ schema: schema(name, description, properties, required), handler: wrapped })
   }
 
-  const canManageGroup = () =>
-    canUseGroupAdminTools(requesterRole, config.moderation.groupAdminTools)
+  const canManageGroup = () => canUseGroupAdminTools(requesterRole, settings.groupAdminTools)
 
   const requireGroupManager = () =>
     canManageGroup()
@@ -225,11 +258,16 @@ export function buildAgentTools({
 
   add(
     'kirim_stiker',
-    'Kirim stiker anime WhatsApp sebagai ekspresi emosi. Suka dipakai saat emosi terasa, jangan berturut-turut.',
+    'Kirim stiker anime WhatsApp sebagai ekspresi emosi. Stiker selalu dikirim bersamaan dengan teks balasan, tidak pernah sendiri.',
     { emosi: str('Emosi: senang, sedih, marah, kaget, lucu, sayang, bingung, malu, kesal, semangat.') },
     ['emosi'],
     async ({ emosi }) => {
       if (!stickerLibrary?.enabled) return err('stiker belum dikonfigurasi (TELEGRAM_BOT_TOKEN kosong).')
+      if (state) {
+        state.stickerRequested = true
+        state.stickerEmotion = emosi
+        return `Stiker ${emosi} akan dikirim setelah teks balasanmu. Pastikan kamu tetap menulis balasan teks.`
+      }
       await stickerLibrary.ensureSynced().catch(() => {})
       const sticker = stickerLibrary.pick(emosi)
       if (!sticker) return err('belum ada stiker yang cocok.')
@@ -313,9 +351,11 @@ export function buildAgentTools({
     }
   )
 
-  add('info_akun', 'Lihat identitas akun yang dipakai bot (JID, LID, push name, status koneksi).', {}, [], async () => {
-    const credentials = client.auth?.getCurrentCredentials?.() ?? {}
-    const state = client.getState?.() ?? {}
+  add('info_akun', 'Lihat identitas akun yang dipakai bot (JID, LID, push name, status koneksi). Khusus owner.', {}, [], async () => {
+    const ownerError = requireOwner()
+    if (ownerError) return err(ownerError)
+    const credentials = client?.auth?.getCurrentCredentials?.() ?? {}
+    const state = client?.getState?.() ?? {}
     return [
       `meJid: ${credentials.meJid ?? '-'}`,
       `meLid: ${credentials.meLid ?? '-'}`,
@@ -426,6 +466,9 @@ export function buildAgentTools({
       },
       [],
       async ({ filter = '', limit = 20 } = {}) => {
+        if (requesterRole === 'member' || requesterRole === 'unknown') {
+          return err('hanya owner atau admin grup yang boleh melihat daftar anggota.')
+        }
         const needle = String(filter).toLowerCase().trim()
         const max = Math.max(1, Math.min(50, Number(limit) || 20))
         const rows = participants()
@@ -449,6 +492,13 @@ export function buildAgentTools({
       async ({ nomor }) => {
         const member = resolveMember(nomor)
         if (!member) return err('anggota tidak ditemukan.')
+        if (
+          requesterRole !== 'owner' &&
+          requesterRole !== 'admin' &&
+          !sameUser(member.jid, senderJid)
+        ) {
+          return err('kamu hanya bisa melihat strike sendiri.')
+        }
         const total = store.activeStrikePoints(chatJid, member.jid)
         const list = store.listStrikes(chatJid, member.jid).slice(0, 5)
         if (!list.length) return `+${jidToPhone(member.jid)} tidak punya strike aktif.`

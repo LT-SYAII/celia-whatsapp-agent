@@ -100,4 +100,67 @@ export function formatNow(timezone, date = new Date()) {
   }).format(date)
 }
 
+/** Tanggal lokal YYYY-MM-DD untuk kunci harian (budget, dsb). */
+export function formatDateKey(date = new Date(), timezone = systemTimezone()) {
+  const zone = isValidTimezone(timezone) ? timezone : systemTimezone()
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(date)
+  const get = (type) => parts.find((p) => p.type === type)?.value
+  return `${get('year')}-${get('month')}-${get('day')}`
+}
+
+function timeZoneOffsetMs(date, zone) {
+  const formatted = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    hour12: false,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  }).formatToParts(date)
+  const get = (type) => Number(formatted.find((p) => p.type === type)?.value)
+  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour') % 24, get('minute'), get('second'))
+  return asUtc - date.getTime()
+}
+
+/** Konversi tanggal+jam lokal di timezone tertentu ke epoch ms. */
+export function zonedTimeToEpoch({ year, month, day, hour = 0, minute = 0, second = 0 }, timezone = systemTimezone()) {
+  const zone = isValidTimezone(timezone) ? timezone : systemTimezone()
+  const guess = Date.UTC(year, month - 1, day, hour, minute, second)
+  const offset = timeZoneOffsetMs(new Date(guess), zone)
+  const first = guess - offset
+  const offset2 = timeZoneOffsetMs(new Date(first), zone)
+  return offset2 === offset ? first : guess - offset2
+}
+
+/** Ambil komponen tanggal/jam lokal untuk epoch ms. */
+export function localParts(epochMs, timezone = systemTimezone()) {
+  const zone = isValidTimezone(timezone) ? timezone : systemTimezone()
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    hour12: false,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  }).formatToParts(new Date(epochMs))
+  const get = (type) => Number(parts.find((p) => p.type === type)?.value)
+  return {
+    year: get('year'),
+    month: get('month'),
+    day: get('day'),
+    hour: get('hour') % 24,
+    minute: get('minute'),
+    second: get('second')
+  }
+}
+
 export { COUNTRY_TIMEZONES }
