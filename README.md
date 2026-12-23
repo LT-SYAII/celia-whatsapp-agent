@@ -8,7 +8,7 @@ Celia adalah agen AI yang hidup di akun WhatsApp Anda. Dia bisa ikut ngobrol den
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 141 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 161 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -193,10 +193,15 @@ openwa/
 │   ├── media.js            deteksi media, data URL gambar, transkripsi
 │   ├── persona.js          muat persona & susun system prompt
 │   ├── llm.js              klien LLM: retry, konkurensi, tool calling
+│   ├── migrations.js       migration skema SQLite (PRAGMA user_version)
+│   ├── memory/
+│   │   ├── working.js      konteks aktif per chat + identitas pengirim
+│   │   ├── episodic.js     memori peristiwa + validasi + dedupe
+│   │   └── retrieval.js    retrieval deterministik & terisolasi
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   141 unit test (node:test)
+├── test/                   161 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -274,6 +279,7 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.replyChance` | `0.35` | Peluang ikut di `autoChatGroups` |
 | `persona.autoChatGroups` | `[]` | JID grup yang selalu dipertimbangkan |
 | `persona.maxContextMessages` | `40` | Jumlah pesan konteks per chat |
+| `persona.maxContextChars` | `12000` | Batas total karakter konteks aktif per chat (pesan terbaru selalu dipertahankan) |
 | `persona.replyDelayMs` | `[1200, 3500]` | Jeda mengetik acak |
 | `persona.groupCooldownSec` | `20` | Cooldown balasan per grup |
 | `persona.readReceipts` | `true` | Tandai pesan dibaca sebelum balas |
@@ -393,10 +399,16 @@ Implementasi: `src/mood.js` (deteksi perlakuan, decay, prompt), dipakai di `src/
 
 ## Memori dan konteks
 
-- Setiap pesan yang diproses disimpan ke tabel `chat_memory` (maksimal 200 baris per chat).
-- Saat bot restart, riwayat per chat dimuat kembali otomatis (maksimal `maxContextMessages`).
-- Konteks yang dikirim ke LLM: transkrip terbaru + konteks realtime + catatan media.
-- Memori bisa dihapus manual dengan SQL: `DELETE FROM chat_memory WHERE chat_jid = '...'`.
+Phase 1 Celia 2.0 menyiapkan fondasi memori persisten yang modular (belum termasuk high-autonomy engine, identitas karakter baru, atau reflection engine):
+
+- **Database & migration**: skema dikelola lewat `PRAGMA user_version` di `src/migrations.js`, berjalan berurutan dalam transaksi dan aman diulang. Versi 2 menambahkan `chat_memory.sender_jid`, tabel episodic memory, dan index retrieval. Data lama tetap utuh; `sender_jid` historis dibiarkan `NULL` (tanpa backfill tebakan).
+- **Identitas pengirim**: `Discussion.record()` dan `Store.appendMemory()` menyimpan `sender_jid`; `recentMemory()`/`memoryAfter()` mengembalikannya dan hidrasi konteks mempertahankannya. Pesan bot dibedakan lewat `role = assistant` + `senderJid` bot, dan profil member hanya memakai pesan dari `senderJid` yang sama.
+- **Working memory** (`src/memory/working.js`): konteks aktif per `chatJid`, urutan kronologis, batas `maxContextMessages` dan `maxContextChars`, terisolasi antarchat, terhidrasi dari `chat_memory` setelah restart.
+- **Episodic memory** (`src/memory/episodic.js`): episode peristiwa dengan `event_type`, `topic`, `description`, `participants`, `importance`, `confidence`, `occurred_at`, dan `source_memory_ids` yang wajib menunjuk pesan dari chat yang sama. Ada validasi input, deduplikasi, serta penyimpanan confidence/sumber; hasil ekstraksi LLM tidak dianggap fakta pasti.
+- **Retrieval** (`src/memory/retrieval.js`): mengambil pesan terbaru + episode relevan dengan filter `chatJid`, peserta, tipe, dan rentang waktu; skor deterministik (relevansi teks, waktu, importance, confidence), limit hasil, dan terisolasi antarchat/antaranggota. Tidak memakai embedding/vector database.
+- **Siklus hidup**: `clearMemory()`, `clearChatData()`, `pruneOldMemory()`, dan pemangkasan riwayat `appendMemory()` menghapus episode yatim dan memperbarui `source_memory_ids`; junction table memakai foreign key `ON DELETE CASCADE`.
+- Setiap pesan yang diproses disimpan ke `chat_memory` (maksimal 200 baris per chat). Saat restart, riwayat dimuat kembali otomatis.
+- Konteks yang dikirim ke LLM: transkrip terbaru + konteks realtime + catatan media. Gunakan `lupakan chat ini` dari owner untuk menghapus memori, ringkasan, profil, gaya, feedback, pengingat, mood, dan episode chat tersebut.
 
 ---
 
@@ -576,6 +588,11 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 | `reminders` | Pengingat dari percakapan |
 | `chat_feedback` | Hitungan reaksi positif/negatif per chat |
 | `chat_mood` | Skor mood Celia per chat + alasan terakhir + waktu update |
+| `episodic_memory` | Episode peristiwa per chat + peserta, confidence, waktu, sumber |
+| `episodic_participants` | Relasi episode ↔ peserta (index pencarian peserta) |
+| `episodic_sources` | Relasi episode ↔ `chat_memory` sumber (FK cascade) |
+
+Skema versi 2 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA user_version`). Migration berjalan otomatis saat `Store` dibuka dan gagal dengan aman (rollback per migration, versi tidak naik).
 
 `data/zapo.sqlite` menyimpan sesi WhatsApp (auth, signal keys, app state). Jangan pernah membagikan kedua file ini.
 
@@ -602,7 +619,7 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 npm test
 ```
 
-141 unit test (`node --test`) mencakup:
+161 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -619,6 +636,7 @@ npm test
 - mood Celia: deteksi pujian/hinaan, reaksi, drift ke netral, persistensi SQLite, prompt mood, blokir stiker/otonomi saat mood rendah
 - tool baca: `daftar_anggota` khusus owner/admin, `cek_strike` diri sendiri untuk member, `info_akun` khusus owner, audit `[baca]`
 - pemeliharaan memori dan pembersihan data per chat
+- persistent memory Phase 1: migration baru/lama/berulang/rollback, `sender_jid` + kompatibilitas `NULL`, working memory terisolasi, episodic memory (validasi, dedupe, filter, cascade), retrieval deterministik tanpa kebocoran antarchat/antaranggota
 - pemuatan persona/karakter dan penyusunan system prompt
 
 Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim pesan, kick, stiker) - butuh akun dan grup nyata.
