@@ -1,12 +1,11 @@
 import { buildSystemPrompt } from './persona.js'
 import { log } from './log.js'
-import { jidToPhone, normalizeJid, rand } from './util.js'
+import { normalizeJid, rand } from './util.js'
 import { analyzeStyle, formatStyleHint, pickStyleExamples, profileFromRow, sampleFeatures } from './style.js'
 import { runAgent } from './agent.js'
 import { WorkingMemory } from './memory/working.js'
 import { EpisodicMemory } from './memory/episodic.js'
 import { MemoryRetrieval, formatEpisodePrompt } from './memory/retrieval.js'
-import { scoreImportance } from './memory/importance.js'
 import {
   createSocialModules,
   formatSocialPrompt,
@@ -15,6 +14,11 @@ import {
 import { CharacterIdentity } from './cognitive/character.js'
 import { CognitiveEngine } from './cognitive/core.js'
 import { isHighRiskTool, isReadInfoTool } from './cognitive/policy.js'
+import { LearningService, canUseLearningLayer } from './learning/service.js'
+import { LEARNING_JOBS } from './learning/scheduler.js'
+import { formatPreferencesForPrompt } from './learning/preferences.js'
+import { SemanticExtractor } from './learning/extractor.js'
+import { isSensitiveInfo } from './social/text.js'
 
 function parseList(value) {
   try {
@@ -55,7 +59,8 @@ export class Discussion {
     episodic = null,
     retrieval = null,
     social = null,
-    cognitive = null
+    cognitive = null,
+    learning = null
   }) {
     this.config = config
     this.llm = llm
@@ -90,6 +95,15 @@ export class Discussion {
             episodic: this.episodic,
             botName: config.botName
           }))
+    this.learning =
+      learning ||
+      (config.persona?.learning?.enabled !== false && canUseLearningLayer(store)
+        ? new LearningService({
+            store,
+            llm: this.llm,
+            config: this.config
+          })
+        : null)
     this.memoryRetrieval =
       retrieval ||
       new MemoryRetrieval({
@@ -98,7 +112,8 @@ export class Discussion {
         relationships: this.social?.relationships || null,
         interactions: this.social?.interactions || null,
         boundaries: this.social?.boundaries || null,
-        continuity: this.social?.continuity || null
+        continuity: this.social?.continuity || null,
+        preferences: this.learning?.preferences || null
       })
     this.character = new CharacterIdentity({ name: config.botName, config })
     this.cognitive =
@@ -111,6 +126,9 @@ export class Discussion {
             character: this.character
           })
         : null)
+    this.extractor =
+      this.learning?.extractor ||
+      new SemanticExtractor({ llm: this.llm, config: this.config })
     this.botSentIds = new Set()
     this.lastReplyAt = new Map()
     this.lastAttemptAt = new Map()
@@ -152,6 +170,7 @@ export class Discussion {
           senderJid,
           senderName: entry.name || null,
           text: entry.text,
+          messageId,
           entries: this.workingMemory.entries(chatJid)
         })
       } catch (e) {
@@ -165,25 +184,47 @@ export class Discussion {
         this.store.recordStyleSample?.({
           chatJid,
           features: sampleFeatures(entry.text),
-          example: entry.text
+          example: isSensitiveInfo(entry.text) ? null : entry.text
         })
 
         const cfg = this.config.persona
-        const total = (this.messageCounts.get(chatJid) || 0) + 1
-        this.messageCounts.set(chatJid, total)
-        if (cfg.summaryEnabled && total % (cfg.summarizeEvery || 40) === 0) {
-          this.#maybeSummarize(chatJid)
-        }
+        if (this.learning) {
+          this.#triggerPersistentLearning({
+            chatJid,
+            senderJid,
+            senderName: entry.name || null
+          })
+        } else {
+          const total = (this.messageCounts.get(chatJid) || 0) + 1
+          this.messageCounts.set(chatJid, total)
+          if (cfg.summaryEnabled && total % (cfg.summarizeEvery || 40) === 0) {
+            this.#maybeSummarize(chatJid)
+          }
 
-        if (senderJid) {
-          const memberKey = `${chatJid}:${senderJid}`
-          const memberCount = (this.memberCounts.get(memberKey) || 0) + 1
-          this.memberCounts.set(memberKey, memberCount)
-          if (cfg.profilesEnabled && memberCount % (cfg.profileEvery || 40) === 0) {
-            this.#maybeProfile(chatJid, senderJid, entry.name)
+          if (senderJid) {
+            const memberKey = `${chatJid}:${senderJid}`
+            const memberCount = (this.memberCounts.get(memberKey) || 0) + 1
+            this.memberCounts.set(memberKey, memberCount)
+            if (cfg.profilesEnabled && memberCount % (cfg.profileEvery || 40) === 0) {
+              this.#maybeProfile(chatJid, senderJid, entry.name)
+            }
           }
         }
       }
+    }
+  }
+
+  #triggerPersistentLearning({ chatJid, senderJid, senderName = null }) {
+    const cfg = this.config.persona
+    if (cfg.summaryEnabled && this.learning.hasPendingSummary({ chatJid })) {
+      void this.#maybeSummarize(chatJid)
+    }
+    if (
+      senderJid &&
+      cfg.profilesEnabled &&
+      this.learning.hasPendingProfile({ chatJid, memberJid: senderJid })
+    ) {
+      void this.#maybeProfile(chatJid, senderJid, senderName)
     }
   }
 
@@ -477,6 +518,15 @@ export class Discussion {
       maxItems: maxEpisodes,
       timezone: this.config.timezone
     })
+    const personalPreferences =
+      memoryResult.preferences ||
+      this.learning?.effectivePreferences({
+        chatJid,
+        memberJid: senderJid,
+        limit: this.config.persona?.socialMaxItems || 5
+      }) ||
+      []
+    if (memoryResult) memoryResult.preferences = personalPreferences
     const socialMaxItems = this.config.persona?.socialMaxItems || 5
     const memberNames = {}
     for (const entry of entries) {
@@ -538,7 +588,8 @@ export class Discussion {
         text: recallQuery,
         isGroup,
         mood: moodPrompt,
-        boundaries: memoryResult.boundaries || []
+        boundaries: memoryResult.boundaries || [],
+        preferences: personalPreferences
       })
       const planPrompt = this.cognitive.formatPlan(cognitive.plan)
       promptText = this.cognitive.contextBuilder.build({
@@ -574,11 +625,15 @@ export class Discussion {
               maxItems: socialMaxItems,
               memberNames
             })
+      const preferencesPrompt = formatPreferencesForPrompt(personalPreferences, {
+        maxItems: socialMaxItems
+      })
       promptText = [
         `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
         transcript,
         summary ? `\n[Ringkasan percakapan sebelumnya]: ${summary}` : '',
         socialPrompt ? `\n${socialPrompt}` : '',
+        preferencesPrompt ? `\n${preferencesPrompt}` : '',
         episodePrompt ? `\n${episodePrompt}` : '',
         styleHint,
         memberProfile?.facts ? `\n[Profil ${senderName}]: ${memberProfile.facts}` : '',
@@ -663,16 +718,13 @@ export class Discussion {
       const finalized = this.#finalizeReply(chatJid, result.text)
       const isSkip = /^\[SKIP\]$/i.test(String(result.text ?? '').trim())
       if (cognitive && !isSkip) {
-        this.cognitive.reflect({
+        this.#reflectCognitive({
+          chatJid,
           cognition: cognitive,
           reply: finalized,
-          error: null,
-          providerFailed: false,
           toolNames: result.toolNames || [],
           memoryResult,
-          outcome: { success: Boolean(finalized) },
-          chatJid,
-          memberJid: senderJid
+          senderJid
         })
       }
       return finalized
@@ -690,30 +742,26 @@ export class Discussion {
           const out = await this.llm.chat({ messages: fallbackMessages, usageContext })
           const finalized = this.#finalizeReply(chatJid, out)
           if (cognitive) {
-            this.cognitive.reflect({
+            this.#reflectCognitive({
+              chatJid,
               cognition: cognitive,
               reply: finalized,
-              error: null,
-              providerFailed: false,
               memoryResult,
-              outcome: { success: Boolean(finalized) },
-              chatJid,
-              memberJid: senderJid
+              senderJid
             })
           }
           return finalized
         } catch (fallbackError) {
           log('LLM gagal membuat balasan:', fallbackError.message)
           if (cognitive) {
-            this.cognitive.reflect({
+            this.#reflectCognitive({
+              chatJid,
               cognition: cognitive,
               reply: null,
               error: fallbackError,
               providerFailed: true,
               memoryResult,
-              outcome: { success: false },
-              chatJid,
-              memberJid: senderJid
+              senderJid
             })
           }
           return null
@@ -721,101 +769,216 @@ export class Discussion {
       }
       log('LLM gagal membuat balasan:', e.message)
       if (cognitive) {
-        this.cognitive.reflect({
+        this.#reflectCognitive({
+          chatJid,
           cognition: cognitive,
           reply: null,
           error: e,
           providerFailed: true,
           memoryResult,
-          outcome: { success: false },
-          chatJid,
-          memberJid: senderJid
+          senderJid
         })
       }
       return null
     }
   }
 
+  #reflectCognitive({
+    chatJid,
+    cognition,
+    reply = null,
+    error = null,
+    providerFailed = false,
+    toolNames = [],
+    memoryResult = null,
+    senderJid = null
+  }) {
+    if (!cognition) return
+    const fb = this.#feedback(chatJid)
+    const feedback = fb ? { positive: fb.positif, negative: fb.negatif } : null
+    this.cognitive.reflect({
+      cognition,
+      reply,
+      error,
+      providerFailed,
+      toolNames,
+      memoryResult,
+      feedback,
+      outcome: { success: Boolean(reply) },
+      chatJid,
+      memberJid: senderJid
+    })
+  }
+
+  async #generateStyleNotes({ chatJid, row }) {
+    const profile = profileFromRow(row)
+    const examples = parseList(row.examples_json)
+    return this.llm.chat({
+      messages: [
+        {
+          role: 'system',
+          content:
+            'Kamu mengamati gaya sebuah grup WhatsApp. Tulis maksimal 3 poin pendek dipisah " | " tentang cara membalas yang natural di grup ini: panjang pesan, slang, humor, topik yang disukai. Bahasa Indonesia, tanpa markdown.'
+        },
+        {
+          role: 'user',
+          content: `Statistik: ${JSON.stringify(profile)}\nContoh pesan member: ${examples.join(' || ')}`
+        }
+      ],
+      maxTokens: 200,
+      temperature: 0.3,
+      usageContext: { chatJid, purpose: 'background' }
+    })
+  }
+
   #maybeReflect(chatJid) {
     const cfg = this.config.persona.selfLearn
-    if (!cfg?.enabled || !this.llm.enabled || !this.store) return
-    if (this.reflecting.has(chatJid)) return
+    if (!cfg?.enabled || !this.llm?.enabled || !this.store) return
 
     const row = this.store.getStyleRow(chatJid)
     if (!row || row.samples - (row.notes_samples || 0) < cfg.reflectEvery) return
 
-    this.reflecting.add(chatJid)
-    const profile = profileFromRow(row)
-    const examples = parseList(row.examples_json)
-
-    this.llm
-      .chat({
-        messages: [
+    if (this.learning) {
+      void this.learning.scheduler
+        .runExclusive(
           {
-            role: 'system',
-            content:
-              'Kamu mengamati gaya sebuah grup WhatsApp. Tulis maksimal 3 poin pendek dipisah " | " tentang cara membalas yang natural di grup ini: panjang pesan, slang, humor, topik yang disukai. Bahasa Indonesia, tanpa markdown.'
+            job: LEARNING_JOBS.STYLE_REFLECT,
+            chatJid,
+            leaseSec: this.learning.leaseSec,
+            timeoutMs: this.learning.timeoutMs
           },
-          {
-            role: 'user',
-            content: `Statistik: ${JSON.stringify(profile)}\nContoh pesan member: ${examples.join(' || ')}`
+          async () => {
+            const fresh = this.store.getStyleRow(chatJid)
+            if (!fresh || fresh.samples - (fresh.notes_samples || 0) < cfg.reflectEvery) return {}
+            const notes = await this.#generateStyleNotes({ chatJid, row: fresh })
+            const lease = this.store.getLearningState(
+              LEARNING_JOBS.STYLE_REFLECT,
+              chatJid,
+              ''
+            )
+            if (!lease || lease.lease_owner !== this.learning.scheduler.owner) return {}
+            if (notes) {
+              if (isSensitiveInfo(notes)) {
+                log(`[belajar] ${chatJid}: catatan gaya ditolak karena mengandung informasi sensitif`)
+              } else {
+                this.store.setStyleNotes(chatJid, notes.trim().slice(0, 500), fresh.samples)
+              }
+            }
+            log(`[belajar] catatan gaya grup ${chatJid} diperbarui`)
+            return {}
           }
-        ],
-        maxTokens: 200,
-        temperature: 0.3,
-        usageContext: { chatJid, purpose: 'background' }
-      })
+        )
+        .then((result) => {
+          if (result?.error) log('Gagal belajar gaya chat:', result.error.message)
+        })
+      return
+    }
+
+    if (this.reflecting.has(chatJid)) return
+    this.reflecting.add(chatJid)
+    this.#generateStyleNotes({ chatJid, row })
       .then((notes) => {
-        if (notes) this.store.setStyleNotes(chatJid, notes.trim().slice(0, 500), row.samples)
+        if (notes) {
+          if (isSensitiveInfo(notes)) {
+            log(`[belajar] ${chatJid}: catatan gaya ditolak karena mengandung informasi sensitif`)
+          } else {
+            this.store.setStyleNotes(chatJid, notes.trim().slice(0, 500), row.samples)
+          }
+        }
         log(`[belajar] catatan gaya grup ${chatJid} diperbarui`)
       })
       .catch((e) => log('Gagal belajar gaya chat:', e.message))
       .finally(() => this.reflecting.delete(chatJid))
   }
 
-  #maybeSummarize(chatJid) {
+  async #generateSummary(chatJid) {
     const cfg = this.config.persona
-    if (!cfg.summaryEnabled || !this.llm.enabled || !this.store) return
-    if (this.summarizing.has(chatJid)) return
-
     const existing = this.store.getSummary(chatJid)
-    const rows = this.store.memoryAfter(chatJid, Number(existing?.last_memory_id || 0), cfg.summarizeEvery * 2)
-    if (rows.length < (cfg.summarizeEvery || 40)) return
-
-    this.summarizing.add(chatJid)
+    const rows = this.store.memoryAfter(
+      chatJid,
+      Number(existing?.last_memory_id || 0),
+      cfg.summarizeEvery * 2
+    )
+    if (rows.length < (cfg.summarizeEvery || 40)) return null
     const transcript = rows.map((r) => `${r.name || r.role}: ${r.content}`).join('\n').slice(-6000)
+    const summary = await this.llm.chat({
+      messages: [
+        {
+          role: 'system',
+          content:
+            'Kamu merangkum percakapan grup WhatsApp. Tulis ringkasan padat maksimal 120 kata: topik, orang, kejadian, dan hal yang masih berlanjut. Jangan catat atribut sensitif (agama, kesehatan, orientasi seksual, politik, suku, ekonomi pribadi, nomor identitas). Bahasa Indonesia, tanpa markdown.'
+        },
+        {
+          role: 'user',
+          content: `${existing?.summary ? `Ringkasan sebelumnya:\n${existing.summary}\n\n` : ''}Percakapan baru:\n${transcript}`
+        }
+      ],
+      maxTokens: 250,
+      temperature: 0.2,
+      usageContext: { chatJid, purpose: 'background' }
+    })
+    if (!summary) return null
+    if (isSensitiveInfo(summary)) {
+      log(`[ringkasan] ${chatJid}: ringkasan ditolak karena mengandung informasi sensitif`)
+      return null
+    }
+    return {
+      summary: summary.trim().slice(0, 800),
+      lastMemoryId: rows.at(-1).id
+    }
+  }
 
-    this.llm
-      .chat({
-        messages: [
-          {
-            role: 'system',
-            content:
-              'Kamu merangkum percakapan grup WhatsApp. Tulis ringkasan padat maksimal 120 kata: topik, orang, kejadian, dan hal yang masih berlanjut. Jangan catat atribut sensitif (agama, kesehatan, orientasi seksual, politik, suku, ekonomi pribadi, nomor identitas). Bahasa Indonesia, tanpa markdown.'
-          },
-          {
-            role: 'user',
-            content: `${existing?.summary ? `Ringkasan sebelumnya:\n${existing.summary}\n\n` : ''}Percakapan baru:\n${transcript}`
+  async #maybeSummarize(chatJid) {
+    const cfg = this.config.persona
+    if (!cfg.summaryEnabled || !this.llm?.enabled || !this.store) return
+    if (this.learning) {
+      const result = await this.learning.scheduler.runExclusive(
+        {
+          job: LEARNING_JOBS.SUMMARY,
+          chatJid,
+          leaseSec: this.learning.leaseSec,
+          timeoutMs: this.learning.timeoutMs
+        },
+        async ({ now }) => {
+          const generated = await this.#generateSummary(chatJid)
+          if (!generated) return { cursor: null }
+          const lease = this.store.getLearningState(LEARNING_JOBS.SUMMARY, chatJid, '')
+          if (!lease || lease.lease_owner !== this.learning.scheduler.owner) {
+            return { cursor: null }
           }
-        ],
-        maxTokens: 250,
-        temperature: 0.2,
-        usageContext: { chatJid, purpose: 'background' }
-      })
-      .then((summary) => {
-        if (!summary) return
-        const lastMemoryId = rows.at(-1).id
-        this.store.setSummary(chatJid, summary.trim().slice(0, 800), lastMemoryId)
-        log(`[ringkasan] ${chatJid} diperbarui sampai pesan #${lastMemoryId}`)
+          this.store.setSummary(chatJid, generated.summary, generated.lastMemoryId, now)
+          log(`[ringkasan] ${chatJid} diperbarui sampai pesan #${generated.lastMemoryId}`)
+          return { cursor: generated.lastMemoryId }
+        }
+      )
+      if (result?.error) log('Gagal membuat ringkasan:', result.error.message)
+      return
+    }
+
+    if (this.summarizing.has(chatJid)) return
+    this.summarizing.add(chatJid)
+    this.#generateSummary(chatJid)
+      .then((generated) => {
+        if (!generated) return
+        this.store.setSummary(chatJid, generated.summary, generated.lastMemoryId)
+        log(`[ringkasan] ${chatJid} diperbarui sampai pesan #${generated.lastMemoryId}`)
       })
       .catch((e) => log('Gagal membuat ringkasan:', e.message))
       .finally(() => this.summarizing.delete(chatJid))
   }
 
-  #maybeProfile(chatJid, memberJid, memberName) {
+  async #maybeProfile(chatJid, memberJid, memberName) {
     const cfg = this.config.persona
-    if (!cfg.profilesEnabled || !this.llm.enabled || !this.store) return
+    if (!cfg.profilesEnabled || !this.llm?.enabled || !this.store) return
 
+    if (this.learning) {
+      const result = await this.learning.learnMember({ chatJid, memberJid, memberName })
+      if (result?.error) log('Gagal memperbarui profil member:', result.error.message)
+      return
+    }
+
+    // Fallback untuk Store tiruan/test tanpa skema adaptive: tetap memakai
+    // extractor yang sama, tetapi hasil tidak dipersistensikan.
     const key = `${chatJid}:${memberJid}`
     if (this.profiling.has(key)) return
 
@@ -825,55 +988,20 @@ export class Discussion {
       .slice(-20)
     if (samples.length < 5) return
 
-    const existing = this.store.getMemberProfile(chatJid, memberJid)?.facts || ''
     this.profiling.add(key)
-
-    this.llm
-      .chat({
-        messages: [
-          {
-            role: 'system',
-            content:
-              'Kamu mencatat profil singkat anggota grup dari pesan-pesannya. Tulis 1-2 kalimat fakta yang tahan lama (minat, pekerjaan, sifat, kebiasaan bicara). Abaikan basa-basi. Jangan menulis atribut sensitif seperti agama, kesehatan, orientasi seksual, politik, suku, ekonomi pribadi, atau nomor identitas. Bahasa Indonesia, tanpa markdown. Kalau tidak ada info berguna, balas "-".'
-          },
-          {
-            role: 'user',
-            content: `Nama: ${memberName || memberJid}\nProfil sebelumnya: ${existing || '-'}\nPesan terbaru:\n${samples
-              .map((sample) => `- ${sample.text}`)
-              .join('\n')
-              .slice(-3000)}`
-          }
-        ],
-        maxTokens: 150,
-        temperature: 0.2,
-        usageContext: { chatJid, purpose: 'background' }
-      })
-      .then((facts) => {
-        const clean = String(facts || '').trim()
-        if (clean && clean !== '-') {
-          const evaluation = scoreImportance({
-            text: clean,
-            explicit: false,
-            relevance: 0.7,
-            consistency: 0.8,
-            memberRelated: true
-          })
-          if (!evaluation.allowed) {
-            log(
-              `[profil] fakta untuk ${jidToPhone(memberJid)} tidak disimpan: ${evaluation.reason}`
-            )
-            return
-          }
-          this.store.setMemberProfile({
-            chatJid,
-            memberJid,
-            name: memberName || null,
-            facts: clean.slice(0, 300)
-          })
-          log(`[profil] ${jidToPhone(memberJid)} diperbarui`)
-        }
-      })
-      .catch((e) => log('Gagal memperbarui profil member:', e.message))
+    const messages = samples.map((sample, index) => ({
+      id: sample.memoryId ?? index + 1,
+      chat_jid: chatJid,
+      role: 'user',
+      name: sample.name || memberName || memberJid,
+      content: sample.text,
+      sender_jid: memberJid,
+      message_id: sample.messageId || null,
+      created_at: Math.floor((sample.at || Date.now()) / 1000)
+    }))
+    this.extractor
+      .extract({ chatJid, memberJid, memberName, messages })
+      .catch((e) => log('Gagal mengekstrak profil member:', e.message))
       .finally(() => this.profiling.delete(key))
   }
 
@@ -885,8 +1013,13 @@ export class Discussion {
     this.lastReplyAt.delete(chatJid)
     this.lastAttemptAt.delete(chatJid)
     this.messageCounts.delete(chatJid)
+    this.reflecting.delete(chatJid)
+    this.summarizing.delete(chatJid)
     for (const key of this.memberCounts.keys()) {
       if (String(key).startsWith(`${chatJid}:`)) this.memberCounts.delete(key)
+    }
+    for (const key of this.profiling.keys()) {
+      if (String(key).startsWith(`${chatJid}:`)) this.profiling.delete(key)
     }
   }
 

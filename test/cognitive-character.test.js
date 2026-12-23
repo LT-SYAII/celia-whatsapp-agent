@@ -72,3 +72,60 @@ test('buildSystemPrompt mendukung identity character tanpa berubah ke mode assis
   assert.doesNotMatch(prompt, /jujurlah bahwa kamu asisten AI/)
   assert.match(prompt, /karakter perempuan muda/)
 })
+
+test('adaptasi preferensi personal bertahap sesuai confidence dan tetap tidak mengubah core', () => {
+  const character = new CharacterIdentity({ config: { persona: { identity: 'character' } } })
+  const before = JSON.stringify(character.core)
+
+  const low = character.adapt({
+    text: 'halo',
+    preferences: [
+      {
+        kind: 'preference',
+        key: 'panjang_jawaban',
+        value: 'singkat',
+        confidence: 0.5,
+        provenance: 'inferred_from_pattern'
+      }
+    ]
+  })
+  assert.equal(low.notes.some((note) => /jawab singkat/i.test(note)), false)
+
+  const high = character.adapt({
+    text: 'halo',
+    preferences: [
+      {
+        kind: 'correction',
+        key: 'panjang_jawaban',
+        value: 'singkat',
+        confidence: 0.9,
+        provenance: 'explicit_correction'
+      }
+    ]
+  })
+  assert.ok(high.notes.some((note) => /jawab singkat/i.test(note)))
+
+  const formal = character.adapt({
+    text: 'halo',
+    preferences: [
+      {
+        kind: 'preference',
+        key: 'formalitas',
+        value: 'formal',
+        confidence: 0.9,
+        provenance: 'stated_preference'
+      }
+    ]
+  })
+  assert.equal(formal.register, 'formal')
+  assert.ok(formal.notes.some((note) => /formal/i.test(note)))
+
+  const avoidFormal = character.adapt({
+    text: 'halo',
+    boundaries: [{ boundary_type: 'communication', subject: 'formal', action: 'avoid' }]
+  })
+  assert.ok(avoidFormal.notes.some((note) => /Hindari bahasa/i.test(note)))
+
+  assert.equal(JSON.stringify(character.core), before)
+  assert.equal(character.core.name, 'Celia')
+})

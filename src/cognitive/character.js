@@ -56,40 +56,96 @@ export class CharacterIdentity {
   /**
    * Penyesuaian gaya untuk situasi sekarang. Tidak mengubah core identity dan
    * tidak dipersistensikan.
+   *
+   * `boundaries` adalah batasan eksplisit tersimpan (BoundaryMemory);
+   * `preferences` adalah preferensi adaptive hasil pembelajaran dengan
+   * confidence/provenance. Hanya lapisan gaya yang berubah.
    */
-  adapt({ text = '', isGroup = true, mood = '', boundaries = [] } = {}) {
+  adapt({ text = '', isGroup = true, mood = '', boundaries = [], preferences = [] } = {}) {
     const clean = cleanText(text)
     const lower = clean.toLowerCase()
     const notes = []
+    const addNote = (note) => {
+      if (note && !notes.includes(note) && notes.length < 6) notes.push(note)
+    }
     let register = 'netral'
 
-    const boundaryRows = Array.isArray(boundaries) ? boundaries : []
-    const subjects = boundaryRows.map((row) => String(row?.subject || '').toLowerCase())
-
-    if (subjects.some((subject) => subject.includes('bahasa formal') || subject === 'formal')) {
-      register = 'formal'
-      notes.push('Gunakan bahasa formal dan rapi sesuai preferensi eksplisit anggota.')
-    } else if (subjects.some((subject) => subject.includes('bahasa santai') || subject === 'santai')) {
-      register = 'santai'
-      notes.push('Gunakan bahasa santai sesuai preferensi eksplisit anggota.')
+    for (const row of Array.isArray(boundaries) ? boundaries : []) {
+      const subject = cleanText(row?.subject).toLowerCase()
+      const action = cleanText(row?.action || 'avoid').toLowerCase()
+      if (!subject) continue
+      if (subject.includes('bahasa formal') || subject === 'formal' || subject === 'kaku') {
+        if (action === 'prefer') {
+          register = 'formal'
+          addNote('Gunakan bahasa formal dan rapi sesuai preferensi eksplisit anggota.')
+        } else {
+          addNote('Hindari bahasa yang terlalu formal/kaku sesuai batasan anggota.')
+        }
+      } else if (subject.includes('bahasa santai') || subject === 'santai') {
+        if (action === 'prefer') {
+          register = 'santai'
+          addNote('Gunakan bahasa santai sesuai preferensi eksplisit anggota.')
+        } else {
+          addNote('Hindari gaya bahasa santai berlebihan sesuai batasan anggota.')
+        }
+      } else if (subject === 'singkat' || subject.includes('jawaban singkat')) {
+        addNote('Preferensi anggota: jawab singkat dan langsung.')
+      } else if (subject === 'panjang' || subject === 'detail') {
+        if (action === 'prefer') addNote('Preferensi anggota: jawaban boleh lengkap dan detail.')
+        else addNote('Hindari jawaban panjang; jawab singkat sesuai batasan anggota.')
+      } else if (subject.includes('emoji')) {
+        addNote(
+          action === 'prefer'
+            ? 'Preferensi anggota: emoji boleh dipakai secukupnya.'
+            : 'Hindari emoji sesuai batasan anggota.'
+        )
+      } else if (subject.includes('kaomoji')) {
+        addNote('Hindari kaomoji sesuai batasan anggota.')
+      } else if (subject === 'bercanda') {
+        addNote('Jangan bercanda atau melontarkan lelucon sesuai batasan eksplisit anggota.')
+      } else if (subject.startsWith('panggilan:')) {
+        addNote(
+          `Hindari memanggil anggota dengan "${subject.slice('panggilan:'.length)}" sesuai batasan anggota.`
+        )
+      }
     }
-    if (subjects.includes('bercanda')) {
-      notes.push('Jangan bercanda atau melontarkan lelucon sesuai batasan eksplisit anggota.')
+
+    for (const preference of Array.isArray(preferences) ? preferences : []) {
+      if (!preference || Number(preference.confidence ?? 0) < 0.6) continue
+      const key = cleanText(preference.key).toLowerCase()
+      const value = cleanText(preference.value)
+      if (!value) continue
+      const combined = `${key} ${value}`.toLowerCase()
+      if (/formal/.test(combined)) {
+        register = 'formal'
+        addNote(`Preferensi anggota (${preference.provenance || 'terpelajari'}): gunakan bahasa formal.`)
+      } else if (/santai|kasual/.test(combined)) {
+        register = 'santai'
+        addNote(`Preferensi anggota (${preference.provenance || 'terpelajari'}): gunakan bahasa santai.`)
+      } else if (/singkat|pendek/.test(combined)) {
+        addNote('Preferensi anggota: jawab singkat dan langsung.')
+      } else if (/panjang|detail|lengkap/.test(combined)) {
+        addNote('Preferensi anggota: jawaban boleh lengkap dan detail.')
+      } else if (/emoji|kaomoji|stiker/.test(combined)) {
+        addNote(`Preferensi anggota: ${value}.`)
+      } else {
+        addNote(`Preferensi anggota: ${key ? `${key} = ` : ''}${value}.`)
+      }
     }
 
     if (clean.length > 180 || /\b(?:jelaskan|gimana cara|bagaimana cara|kenapa|mengapa|tutorial|langkah)\b/i.test(lower)) {
-      notes.push('Topik butuh penjelasan: jawab lengkap sampai tuntas, jangan terpotong.')
+      addNote('Topik butuh penjelasan: jawab lengkap sampai tuntas, jangan terpotong.')
     } else if (isGroup && clean.length > 0 && clean.length <= 30) {
-      notes.push('Pesan pendek di grup: balas singkat dan natural.')
+      addNote('Pesan pendek di grup: balas singkat dan natural.')
     }
     if (/\b(?:serius|sedih|sakit|meninggal|konsultasi|penting|darurat)\b/i.test(lower)) {
-      notes.push('Nada serius: kurangi candaan, emoji, dan stiker.')
+      addNote('Nada serius: kurangi candaan, emoji, dan stiker.')
     }
     if (mood && /(?:jengkel|kesal)/i.test(String(mood))) {
-      notes.push('Mood sedang rendah: lebih singkat, datar, tanpa emoji/kaomoji/stiker.')
+      addNote('Mood sedang rendah: lebih singkat, datar, tanpa emoji/kaomoji/stiker.')
     }
     if (lower.includes('kamu siapa') || lower.includes('siapa kamu')) {
-      notes.push('Jika ditanya siapa, jawab singkat sebagai Celia tanpa menceritakan ulang seluruh identitas.')
+      addNote('Jika ditanya siapa, jawab singkat sebagai Celia tanpa menceritakan ulang seluruh identitas.')
     }
 
     return Object.freeze({ register, notes })

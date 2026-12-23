@@ -23,6 +23,19 @@ const DEFAULTS = {
     memoryRecallEpisodes: 3,
     socialEnabled: true,
     socialMaxItems: 5,
+    learning: {
+      enabled: true,
+      minConfidence: 0.6,
+      maxItems: 5,
+      maxItemsPerBatch: 10,
+      batchSize: 30,
+      maxTokens: 450,
+      timeoutMs: 20000,
+      leaseSec: 120,
+      retryBackoffSec: 30,
+      preferenceTtlSec: 7776000,
+      maxProfileFacts: 5
+    },
     cognitive: {
       enabled: true,
       maxReasoningIterations: 2,

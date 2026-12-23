@@ -24,7 +24,9 @@ export const REFLECTION_ISSUES = Object.freeze([
   'intent_mismatch',
   'context_irrelevant',
   'boundary_violation',
-  'character_violation'
+  'character_violation',
+  'style_mismatch',
+  'correction_unaddressed'
 ])
 
 const CHARACTER_VIOLATION_RE =
@@ -59,6 +61,7 @@ export function evaluateReflection({
   error = null,
   providerFailed = false,
   boundaries = [],
+  feedback = null,
   outcome = {},
   episodesUsed = [],
   relationshipsUsed = [],
@@ -77,6 +80,8 @@ export function evaluateReflection({
   if (outcome.success === false) issues.push('action_failed')
   if (outcome.intentMatched === false) issues.push('intent_mismatch')
   if (outcome.contextRelevant === false) issues.push('context_irrelevant')
+  if (outcome.styleMatched === false) issues.push('style_mismatch')
+  if (outcome.correctionAddressed === false) issues.push('correction_unaddressed')
 
   const boundaryViolations = collectBoundaryViolations(reply, boundaries)
   if (boundaryViolations.length) issues.push('boundary_violation')
@@ -90,12 +95,22 @@ export function evaluateReflection({
     !providerFailed &&
     action !== 'defer' &&
     !boundaryViolations.length &&
-    !characterViolation
+    !characterViolation &&
+    !uniqueIssues.includes('style_mismatch') &&
+    !uniqueIssues.includes('correction_unaddressed')
   const actionSucceeded =
     !error &&
     !providerFailed &&
     outcome.success !== false &&
-    !(action === 'use_tool' && outcome.toolSuccess === false)
+    !(action === 'use_tool' && outcome.toolSuccess === false) &&
+    !uniqueIssues.includes('style_mismatch') &&
+    !uniqueIssues.includes('correction_unaddressed')
+
+  // Evaluasi dianggap konsisten bila klaim sukses dari pemanggil tidak
+  // bertentangan dengan error/isu yang terdeteksi secara deterministik.
+  const evaluationConsistent =
+    outcome.success !== true ||
+    (!providerFailed && !error && uniqueIssues.length === 0)
 
   const confidenceBefore = clampConfidence(decision.confidence, 0.5)
   let confidenceAfter = confidenceBefore
@@ -105,17 +120,35 @@ export function evaluateReflection({
   if (uniqueIssues.some((issue) => ['boundary_violation', 'character_violation'].includes(issue))) {
     confidenceAfter -= 0.2
   }
-  if (uniqueIssues.some((issue) => ['intent_mismatch', 'context_irrelevant'].includes(issue))) {
+  if (uniqueIssues.some((issue) => ['intent_mismatch', 'context_irrelevant', 'style_mismatch', 'correction_unaddressed'].includes(issue))) {
     confidenceAfter -= 0.05
   }
   if (answeredNeed && uniqueIssues.length === 0) confidenceAfter += 0.05
   confidenceAfter = clampConfidence(confidenceAfter, confidenceBefore)
   const roundedConfidence = Math.round(confidenceAfter * 100) / 100
 
-  // Reaksi anggota dicatat sebagai sinyal terpisah; tidak dipakai untuk
-  // menyimpulkan kebenaran semua informasi sebelumnya.
+  // Reaksi/feedback dicatat sebagai sinyal kualitas percakapan terpisah;
+  // tidak dipakai untuk menyimpulkan kebenaran fakta atau menaikkan keyakinan.
   const userReaction = outcome.userReaction || null
   const reactionNote = userReaction ? ` reaksi=${cleanText(userReaction).slice(0, 20)}` : ''
+  const feedbackPositive = Math.max(
+    0,
+    Number(feedback?.positive ?? feedback?.positif ?? 0) || 0
+  )
+  const feedbackNegative = Math.max(
+    0,
+    Number(feedback?.negative ?? feedback?.negatif ?? 0) || 0
+  )
+  const feedbackSignal =
+    feedbackPositive || feedbackNegative
+      ? feedbackPositive > feedbackNegative
+        ? 'positive'
+        : feedbackNegative > feedbackPositive
+          ? 'negative'
+          : 'neutral'
+      : 'none'
+  const feedbackNote =
+    feedbackSignal === 'none' ? '' : ` feedback=${feedbackPositive}/${feedbackNegative} (${feedbackSignal})`
 
   const summary = [
     `Aksi ${action}: ${actionSucceeded ? 'berhasil' : 'gagal'}`,
@@ -123,11 +156,17 @@ export function evaluateReflection({
     `intent=${intent}`,
     `keyakinan ${confidenceBefore}->${roundedConfidence}`,
     `konteks: ${(episodesUsed || []).length} episode, ${(relationshipsUsed || []).length} relasi, ${(boundaries || []).length} batasan`,
-    `tool=[${(toolNames || []).join(', ')}]${reactionNote}`,
+    `tool=[${(toolNames || []).join(', ')}]${reactionNote}${feedbackNote}`,
     `masalah=${uniqueIssues.join(', ') || 'tidak ada'}${errorMessage ? `; error=${errorMessage}` : ''}`
   ]
     .join('; ')
     .slice(0, 500)
+
+  const feedbackSummary = {
+    positive: feedbackPositive,
+    negative: feedbackNegative,
+    signal: feedbackSignal
+  }
 
   return {
     answeredNeed,
@@ -137,10 +176,24 @@ export function evaluateReflection({
     boundaryViolation: boundaryViolations.length > 0,
     boundaryViolationSubjects: boundaryViolations.map((row) => row.subject),
     characterViolation,
+    evaluationConsistent,
     issues: uniqueIssues,
     error: errorMessage,
     confidenceBefore,
     confidenceAfter: roundedConfidence,
+    feedback: feedbackSummary,
+    conversationQuality: {
+      answeredNeed,
+      actionSucceeded,
+      styleFit: !uniqueIssues.includes('style_mismatch'),
+      correctionAddressed: !uniqueIssues.includes('correction_unaddressed'),
+      feedbackSignal,
+      evaluationConsistent
+    },
+    factuality: {
+      evaluated: false,
+      reason: 'kebenaran fakta tidak ditentukan dari reaksi atau feedback'
+    },
     summary,
     evidence: {
       chatJid,
@@ -150,7 +203,8 @@ export function evaluateReflection({
       relationshipsUsed: (relationshipsUsed || []).length,
       boundariesChecked: (boundaries || []).length,
       toolNames: [...(toolNames || [])],
-      userReaction
+      userReaction,
+      feedback: feedbackSummary
     }
   }
 }

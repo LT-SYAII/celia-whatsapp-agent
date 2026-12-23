@@ -44,7 +44,9 @@ test('migrasi database baru membuat skema versi terbaru', () => {
       'conversation_continuity',
       'goals',
       'cognitive_decisions',
-      'reflections'
+      'reflections',
+      'adaptive_knowledge',
+      'learning_state'
     ]) {
       assert.ok(tables.has(table), `tabel ${table} harus ada`)
     }
@@ -75,6 +77,10 @@ test('migrasi database baru membuat skema versi terbaru', () => {
     assert.ok(indexes.has('idx_cognitive_decisions_chat'))
     assert.ok(indexes.has('idx_reflections_chat_member'))
     assert.ok(indexes.has('idx_reflections_issues'))
+    assert.ok(indexes.has('idx_adaptive_chat_member_status'))
+    assert.ok(indexes.has('idx_adaptive_chat_key'))
+    assert.ok(indexes.has('idx_adaptive_expiry'))
+    assert.ok(indexes.has('idx_learning_state_lease'))
   } finally {
     db.close()
   }
@@ -270,6 +276,59 @@ test('database Phase 1 (versi 3) naik ke versi 4 tanpa kehilangan data', () => {
     assert.equal(store.getEpisode(1).description, 'rencana nonton')
     assert.deepEqual(store.listEpisodeMembers(1), ['628111@s.whatsapp.net'])
     assert.equal(store.listRelationships({ chatJid: 'g@g.us' }).length, 0)
+  } finally {
+    store.close()
+  }
+})
+
+test('database Phase 3 (versi 5) naik ke versi terbaru tanpa kehilangan data', () => {
+  const file = tempFile()
+  const phase3 = [1, 2, 3, 4, 5].map((version) =>
+    MIGRATIONS.find((migration) => migration.version === version)
+  )
+  const db = new DatabaseSync(file)
+  try {
+    assert.equal(runMigrations(db, { migrations: phase3 }), 5)
+    db.exec(`
+      INSERT INTO chat_memory (chat_jid, role, name, content, sender_jid, message_id, created_at)
+      VALUES ('g@g.us', 'user', 'Andi', 'aku suka anime', '628111@s.whatsapp.net', 'WA-5', 100);
+      INSERT INTO episodic_memory (chat_jid, event_type, topic, description, participants, importance, confidence, occurred_at, created_at, source_memory_ids, dedupe_key)
+      VALUES ('g@g.us', 'rencana', 'anime', 'rencana nonton', '["628111@s.whatsapp.net"]', 0.8, 0.7, 100, 100, '[1]', 'kunci-5');
+      INSERT INTO member_boundaries (chat_jid, member_jid, boundary_type, subject, action, detail, source, created_at, updated_at)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', 'topic', 'anime', 'avoid', 'lama', 'explicit', 100, 100);
+      INSERT INTO goals (chat_jid, member_jid, goal_type, description, status, episode_id, dedupe_key, created_at, updated_at, expires_at)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', 'temporary', 'cari anime', 'active', 1, 'goal-5', 100, 100, 5000);
+      INSERT INTO cognitive_decisions (chat_jid, member_jid, intent, action, confidence, reason, requires_approval, tool_name, plan_json, created_at)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', 'question', 'respond', 0.8, 'jawab', 0, NULL, '[]', 100);
+      INSERT INTO reflections (chat_jid, member_jid, decision_id, goal_id, action, success, issues, summary, episodes_used, confidence_before, confidence_after, created_at)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', 1, 1, 'respond', 1, '[]', 'ok', '[1]', 0.8, 0.85, 100);
+    `)
+  } finally {
+    db.close()
+  }
+
+  const store = new Store(file)
+  try {
+    assert.equal(getSchemaVersion(store.db), SCHEMA_VERSION)
+    assert.equal(store.recentMemory('g@g.us', 5)[0].content, 'aku suka anime')
+    assert.equal(store.getEpisode(1).description, 'rencana nonton')
+    assert.equal(store.getGoal(1).description, 'cari anime')
+    assert.equal(store.listCognitiveDecisions({ chatJid: 'g@g.us' }).length, 1)
+    assert.equal(store.listReflections({ chatJid: 'g@g.us' }).length, 1)
+
+    const boundary = store.getBoundary(
+      'g@g.us',
+      '628111@s.whatsapp.net',
+      'topic',
+      'anime'
+    )
+    assert.equal(boundary.detail, 'lama')
+    assert.equal(boundary.confidence, 1)
+    assert.equal(boundary.evidence_count, 1)
+    assert.equal(boundary.provenance, null)
+
+    assert.equal(store.listAdaptiveKnowledge({ chatJid: 'g@g.us', includeExpired: true }).length, 0)
+    assert.equal(store.listLearningStates({ chatJid: 'g@g.us' }).length, 0)
   } finally {
     store.close()
   }

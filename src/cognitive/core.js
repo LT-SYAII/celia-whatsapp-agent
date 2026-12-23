@@ -165,6 +165,15 @@ export class CognitiveEngine {
       }
       if (parts.length) memoryLines.push(`Pola interaksi: ${parts.join(', ')}`)
     }
+    const preferences = memoryResult?.preferences || []
+    if (preferences.length) {
+      memoryLines.push(
+        `Preferensi personal: ${preferences
+          .slice(0, 5)
+          .map((row) => `${row.kind}:${row.key}=${String(row.value).slice(0, 80)}`)
+          .join(' | ')}`
+      )
+    }
     const continuity = memoryResult?.continuity || null
     if (continuity) {
       const parts = []
@@ -457,8 +466,20 @@ export class CognitiveEngine {
   }
 
   /** Prompt identitas karakter + adaptasi situasi (tidak mengubah core). */
-  buildCharacterPrompt({ text = '', isGroup = true, mood = '', boundaries = [] } = {}) {
-    const adaptation = this.character.adapt({ text, isGroup, mood, boundaries })
+  buildCharacterPrompt({
+    text = '',
+    isGroup = true,
+    mood = '',
+    boundaries = [],
+    preferences = []
+  } = {}) {
+    const adaptation = this.character.adapt({
+      text,
+      isGroup,
+      mood,
+      boundaries,
+      preferences
+    })
     return this.character.buildPrompt({ adaptation })
   }
 
@@ -482,6 +503,7 @@ export class CognitiveEngine {
     providerFailed = false,
     toolNames = [],
     memoryResult = null,
+    feedback = null,
     outcome = {},
     chatJid,
     memberJid = null
@@ -500,6 +522,7 @@ export class CognitiveEngine {
         error,
         providerFailed,
         boundaries,
+        feedback,
         outcome,
         episodesUsed: memoryResult?.episodes || [],
         relationshipsUsed: memoryResult?.relationships || [],

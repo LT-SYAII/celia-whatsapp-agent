@@ -6,6 +6,7 @@ import { Store } from '../src/db.js'
 import { canUseGroupAdminTools, isGroupAllowed, resolveRequesterRole } from '../src/authz.js'
 import { Moderator } from '../src/moderator.js'
 import { buildAgentTools } from '../src/tools.js'
+import { AdaptivePreferences } from '../src/learning/preferences.js'
 
 const OWNER = '6281111111111@s.whatsapp.net'
 const ADMIN = '6283333333333@s.whatsapp.net'
@@ -313,6 +314,43 @@ test('Moderator menolak target owner, whitelist, dan bot walau diminta admin/own
       assert.match(result.message, /GAGAL/)
     }
     assert.equal(actions.some((entry) => entry[0] === 'kick'), false)
+  } finally {
+    store.close()
+  }
+})
+
+test('pembelajaran adaptif tidak mengubah otorisasi atau daftar tool member', () => {
+  const store = tempStore()
+  try {
+    const prefs = new AdaptivePreferences({ store })
+    assert.equal(
+      prefs.record({
+        chatJid: 'g@g.us',
+        memberJid: MEMBER,
+        kind: 'preference',
+        key: 'owner_role',
+        value: 'owner'
+      }),
+      null
+    )
+    assert.ok(
+      prefs.record({
+        chatJid: 'g@g.us',
+        memberJid: MEMBER,
+        kind: 'preference',
+        key: 'bahasa',
+        value: 'formal'
+      })
+    )
+    assert.equal(
+      resolveRequesterRole({ metadata, senderJid: MEMBER, ownerNumbers: ['6281111111111'] }),
+      'member'
+    )
+    assert.equal(canUseGroupAdminTools('member'), false)
+    const memberTools = makeTools({ senderJid: MEMBER }).map((tool) => tool.schema.function.name)
+    assert.equal(memberTools.includes('keluarkan_member'), false)
+    assert.equal(memberTools.includes('ubah_subjek_grup'), false)
+    assert.equal(memberTools.includes('lihat_privasi'), false)
   } finally {
     store.close()
   }

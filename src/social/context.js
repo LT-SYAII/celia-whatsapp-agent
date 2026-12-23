@@ -68,7 +68,7 @@ export function createSocialModules({
  */
 export function noteSocialMessage(
   social,
-  { chatJid, senderJid, senderName = null, text, entries = [], at = nowSec() } = {}
+  { chatJid, senderJid, senderName = null, text, messageId = null, entries = [], at = nowSec() } = {}
 ) {
   if (!social || !text || !senderJid) return null
   const clean = String(text)
@@ -77,6 +77,7 @@ export function noteSocialMessage(
     chatJid,
     memberJid: senderJid,
     text: clean,
+    sourceMessageId: messageId,
     at
   })
 

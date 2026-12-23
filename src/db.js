@@ -308,6 +308,45 @@ export class Store {
     return Number(row?.id || 0)
   }
 
+  countMemoriesAfter(chatJid, afterId = 0) {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS n FROM chat_memory WHERE chat_jid = ? AND id > ?')
+      .get(chatJid, Number(afterId) || 0)
+    return Number(row?.n || 0)
+  }
+
+  memberMemoriesAfter(chatJid, memberJid, afterId = 0, limit = 50) {
+    const max = Math.max(1, Math.min(200, Number(limit) || 50))
+    return this.db
+      .prepare(
+        `SELECT id, chat_jid, role, name, content, sender_jid, message_id, created_at
+         FROM chat_memory
+         WHERE chat_jid = ? AND LOWER(sender_jid) = LOWER(?) AND role != 'assistant' AND id > ?
+         ORDER BY id ASC LIMIT ?`
+      )
+      .all(chatJid, String(memberJid ?? ''), Number(afterId) || 0, max)
+  }
+
+  countMemberMemoriesAfter(chatJid, memberJid, afterId = 0) {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM chat_memory
+         WHERE chat_jid = ? AND LOWER(sender_jid) = LOWER(?) AND role != 'assistant' AND id > ?`
+      )
+      .get(chatJid, String(memberJid ?? ''), Number(afterId) || 0)
+    return Number(row?.n || 0)
+  }
+
+  latestMemberMemoryId(chatJid, memberJid) {
+    const row = this.db
+      .prepare(
+        `SELECT MAX(id) AS id FROM chat_memory
+         WHERE chat_jid = ? AND LOWER(sender_jid) = LOWER(?) AND role != 'assistant'`
+      )
+      .get(chatJid, String(memberJid ?? ''))
+    return Number(row?.id || 0)
+  }
+
   clearMemory(chatJid) {
     this.db.exec('BEGIN IMMEDIATE')
     try {
@@ -819,21 +858,49 @@ export class Store {
     action = 'avoid',
     detail = null,
     source = 'explicit',
+    confidence = 1,
+    provenance = null,
+    sourceMessageId = null,
+    evidenceCount = 1,
+    lastSeenAt = null,
+    expiresAt = null,
     createdAt,
     updatedAt
   }) {
     this.db
       .prepare(
         `INSERT INTO member_boundaries
-          (chat_jid, member_jid, boundary_type, subject, action, detail, source, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (chat_jid, member_jid, boundary_type, subject, action, detail, source, confidence, provenance, source_message_id, evidence_count, last_seen_at, expires_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(chat_jid, member_jid, boundary_type, subject) DO UPDATE SET
            action = excluded.action,
            detail = excluded.detail,
            source = excluded.source,
+           confidence = excluded.confidence,
+           provenance = excluded.provenance,
+           source_message_id = excluded.source_message_id,
+           evidence_count = excluded.evidence_count,
+           last_seen_at = excluded.last_seen_at,
+           expires_at = excluded.expires_at,
            updated_at = excluded.updated_at`
       )
-      .run(chatJid, memberJid, boundaryType, subject, action, detail, source, createdAt, updatedAt)
+      .run(
+        chatJid,
+        memberJid,
+        boundaryType,
+        subject,
+        action,
+        detail,
+        source,
+        confidence,
+        provenance,
+        sourceMessageId,
+        evidenceCount,
+        lastSeenAt ?? updatedAt,
+        expiresAt,
+        createdAt,
+        updatedAt
+      )
     return this.getBoundary(chatJid, memberJid, boundaryType, subject)
   }
 
@@ -1219,6 +1286,342 @@ export class Store {
     )
   }
 
+  // ---------- adaptive learning: structured knowledge ----------
+
+  #hydrateAdaptiveKnowledge(row) {
+    if (!row) return undefined
+    const parseArray = (value) => {
+      try {
+        const parsed = JSON.parse(value || '[]')
+        return Array.isArray(parsed) ? parsed : []
+      } catch {
+        return []
+      }
+    }
+    return {
+      ...row,
+      source_message_ids: parseArray(row.source_message_ids).map((id) => Number(id)),
+      source_message_refs: parseArray(row.source_message_refs).map((ref) => String(ref)),
+      evidence_quotes: parseArray(row.evidence_quotes).map((quote) => String(quote))
+    }
+  }
+
+  insertAdaptiveKnowledge({
+    chatJid,
+    memberJid,
+    kind,
+    key,
+    value,
+    confidence = 0.5,
+    importance = 0.5,
+    status = 'active',
+    provenance = 'llm_extraction',
+    sourceMessageIds = [],
+    sourceMessageRefs = [],
+    evidenceQuotes = [],
+    evidenceCount = 1,
+    observedAt,
+    createdAt = observedAt,
+    updatedAt = createdAt,
+    expiresAt = null,
+    supersededBy = null,
+    dedupeKey
+  }) {
+    const result = this.db
+      .prepare(
+        `INSERT INTO adaptive_knowledge
+          (chat_jid, member_jid, kind, key, value, confidence, importance, status, provenance,
+           source_message_ids, source_message_refs, evidence_quotes, evidence_count,
+           observed_at, created_at, updated_at, expires_at, superseded_by, dedupe_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        chatJid,
+        memberJid,
+        kind,
+        key,
+        value,
+        confidence,
+        importance,
+        status,
+        provenance,
+        JSON.stringify(sourceMessageIds || []),
+        JSON.stringify(sourceMessageRefs || []),
+        JSON.stringify(evidenceQuotes || []),
+        evidenceCount,
+        observedAt,
+        createdAt,
+        updatedAt,
+        expiresAt,
+        supersededBy,
+        dedupeKey
+      )
+    return this.getAdaptiveKnowledge(Number(result.lastInsertRowid))
+  }
+
+  getAdaptiveKnowledge(id) {
+    return this.#hydrateAdaptiveKnowledge(
+      this.db.prepare('SELECT * FROM adaptive_knowledge WHERE id = ?').get(id)
+    )
+  }
+
+  getAdaptiveKnowledgeByDedupe(chatJid, dedupeKey) {
+    return this.#hydrateAdaptiveKnowledge(
+      this.db
+        .prepare('SELECT * FROM adaptive_knowledge WHERE chat_jid = ? AND dedupe_key = ?')
+        .get(chatJid, dedupeKey)
+    )
+  }
+
+  updateAdaptiveKnowledge(id, patch = {}) {
+    const columns = {
+      value: 'value',
+      confidence: 'confidence',
+      importance: 'importance',
+      status: 'status',
+      provenance: 'provenance',
+      source_message_ids: 'source_message_ids',
+      source_message_refs: 'source_message_refs',
+      evidence_quotes: 'evidence_quotes',
+      evidence_count: 'evidence_count',
+      observed_at: 'observed_at',
+      updated_at: 'updated_at',
+      expires_at: 'expires_at',
+      superseded_by: 'superseded_by'
+    }
+    const sets = []
+    const values = []
+    for (const [key, column] of Object.entries(columns)) {
+      if (!Object.prototype.hasOwnProperty.call(patch, key)) continue
+      let value = patch[key]
+      if (['source_message_ids', 'source_message_refs', 'evidence_quotes'].includes(key)) {
+        value = JSON.stringify(value || [])
+      }
+      sets.push(`${column} = ?`)
+      values.push(value)
+    }
+    if (!sets.length) return 0
+    return Number(
+      this.db
+        .prepare(`UPDATE adaptive_knowledge SET ${sets.join(', ')} WHERE id = ?`)
+        .run(...values, id).changes
+    )
+  }
+
+  listAdaptiveKnowledge({
+    chatJid,
+    memberJid = null,
+    kind = null,
+    kinds = null,
+    key = null,
+    statuses = null,
+    includeExpired = false,
+    now = nowSec(),
+    limit = 100
+  } = {}) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listAdaptiveKnowledge')
+    const where = ['chat_jid = ?']
+    const params = [chatJid]
+    if (memberJid) {
+      where.push('LOWER(member_jid) = LOWER(?)')
+      params.push(String(memberJid))
+    }
+    const kindList = [...new Set([...(kinds || []), ...(kind ? [kind] : [])].filter(Boolean))]
+    if (kindList.length) {
+      where.push(`kind IN (${kindList.map(() => '?').join(', ')})`)
+      params.push(...kindList)
+    }
+    if (key) {
+      where.push('key = ?')
+      params.push(String(key))
+    }
+    if (Array.isArray(statuses) && statuses.length) {
+      where.push(`status IN (${statuses.map(() => '?').join(', ')})`)
+      params.push(...statuses)
+    }
+    if (!includeExpired) {
+      where.push('(expires_at IS NULL OR expires_at > ?)')
+      params.push(Number(now))
+    }
+    const max = Math.max(1, Math.min(1000, Number(limit) || 100))
+    return this.db
+      .prepare(
+        `SELECT * FROM adaptive_knowledge WHERE ${where.join(' AND ')}
+         ORDER BY updated_at DESC, id DESC LIMIT ?`
+      )
+      .all(...params, max)
+      .map((row) => this.#hydrateAdaptiveKnowledge(row))
+  }
+
+  expireAdaptiveKnowledge(at = nowSec()) {
+    return Number(
+      this.db
+        .prepare(
+          "UPDATE adaptive_knowledge SET status = 'expired', updated_at = ? WHERE status IN ('active', 'conflicted') AND expires_at IS NOT NULL AND expires_at <= ?"
+        )
+        .run(at, at).changes
+    )
+  }
+
+  deleteAdaptiveKnowledge(id) {
+    return Number(this.db.prepare('DELETE FROM adaptive_knowledge WHERE id = ?').run(id).changes)
+  }
+
+  deleteAdaptiveKnowledgeForMember(chatJid, memberJid) {
+    return Number(
+      this.db
+        .prepare('DELETE FROM adaptive_knowledge WHERE chat_jid = ? AND LOWER(member_jid) = LOWER(?)')
+        .run(chatJid, String(memberJid ?? '')).changes
+    )
+  }
+
+  deleteAdaptiveKnowledgeForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM adaptive_knowledge WHERE chat_jid = ?').run(chatJid).changes
+    )
+  }
+
+  // ---------- adaptive learning: scheduler state & leases ----------
+
+  getLearningState(job, chatJid, memberJid = '') {
+    return this.db
+      .prepare('SELECT * FROM learning_state WHERE job = ? AND chat_jid = ? AND member_jid = ?')
+      .get(job, chatJid, String(memberJid ?? ''))
+  }
+
+  listLearningStates({ chatJid = null } = {}) {
+    if (chatJid) {
+      return this.db
+        .prepare('SELECT * FROM learning_state WHERE chat_jid = ? ORDER BY job ASC, member_jid ASC')
+        .all(chatJid)
+    }
+    return this.db
+      .prepare('SELECT * FROM learning_state ORDER BY chat_jid ASC, job ASC, member_jid ASC')
+      .all()
+  }
+
+  acquireLearningLease({
+    job,
+    chatJid,
+    memberJid = '',
+    owner,
+    now = nowSec(),
+    leaseSec = 120,
+    minIntervalSec = 0
+  }) {
+    const member = String(memberJid ?? '')
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const row = this.getLearningState(job, chatJid, member)
+      if (row) {
+        if (row.lease_until && Number(row.lease_until) > now) {
+          this.db.exec('ROLLBACK')
+          return false
+        }
+        if (row.retry_after && Number(row.retry_after) > now) {
+          this.db.exec('ROLLBACK')
+          return false
+        }
+        if (
+          minIntervalSec > 0 &&
+          row.last_run_at &&
+          now - Number(row.last_run_at) < minIntervalSec
+        ) {
+          this.db.exec('ROLLBACK')
+          return false
+        }
+        this.db
+          .prepare(
+            'UPDATE learning_state SET lease_until = ?, lease_owner = ?, updated_at = ? WHERE job = ? AND chat_jid = ? AND member_jid = ?'
+          )
+          .run(now + Math.max(1, leaseSec), owner, now, job, chatJid, member)
+      } else {
+        this.db
+          .prepare(
+            `INSERT INTO learning_state
+              (job, chat_jid, member_jid, cursor, last_run_at, last_success_at, lease_until, lease_owner, attempts, last_error, retry_after, updated_at)
+             VALUES (?, ?, ?, 0, NULL, NULL, ?, ?, 0, NULL, NULL, ?)`
+          )
+          .run(job, chatJid, member, now + Math.max(1, leaseSec), owner, now)
+      }
+      this.db.exec('COMMIT')
+      return true
+    } catch (error) {
+      try {
+        this.db.exec('ROLLBACK')
+      } catch {
+        // abaikan rollback ganda
+      }
+      throw error
+    }
+  }
+
+  completeLearningJob({
+    job,
+    chatJid,
+    memberJid = '',
+    cursor = null,
+    now = nowSec()
+  }) {
+    const row = this.getLearningState(job, chatJid, memberJid)
+    if (!row) return 0
+    const nextCursor = cursor == null ? row.cursor : Number(cursor)
+    return Number(
+      this.db
+        .prepare(
+          `UPDATE learning_state SET
+             cursor = ?, last_run_at = ?, last_success_at = ?, lease_until = NULL, lease_owner = NULL,
+             attempts = 0, last_error = NULL, retry_after = NULL, updated_at = ?
+           WHERE job = ? AND chat_jid = ? AND member_jid = ?`
+        )
+        .run(nextCursor, now, now, now, job, chatJid, String(memberJid ?? '')).changes
+    )
+  }
+
+  failLearningJob({
+    job,
+    chatJid,
+    memberJid = '',
+    error = null,
+    retryAfterSec = 30,
+    now = nowSec()
+  }) {
+    const row = this.getLearningState(job, chatJid, memberJid)
+    if (!row) return 0
+    return Number(
+      this.db
+        .prepare(
+          `UPDATE learning_state SET
+             last_run_at = ?, lease_until = NULL, lease_owner = NULL,
+             attempts = attempts + 1, last_error = ?, retry_after = ?, updated_at = ?
+           WHERE job = ? AND chat_jid = ? AND member_jid = ?`
+        )
+        .run(
+          now,
+          error == null ? null : String(error).slice(0, 300),
+          now + Math.max(0, Number(retryAfterSec) || 0),
+          now,
+          job,
+          chatJid,
+          String(memberJid ?? '')
+        ).changes
+    )
+  }
+
+  deleteLearningStatesForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM learning_state WHERE chat_jid = ?').run(chatJid).changes
+    )
+  }
+
+  deleteLearningStatesForMember(chatJid, memberJid) {
+    return Number(
+      this.db
+        .prepare('DELETE FROM learning_state WHERE chat_jid = ? AND member_jid = ?')
+        .run(chatJid, String(memberJid ?? '')).changes
+    )
+  }
+
   // ---------- pembelajaran gaya chat ----------
 
   getStyleRow(chatJid) {
@@ -1334,6 +1737,14 @@ export class Store {
          ON CONFLICT(chat_jid, member_jid) DO UPDATE SET name = excluded.name, facts = excluded.facts, updated_at = excluded.updated_at`
       )
       .run(chatJid, memberJid, name, clean, at)
+  }
+
+  deleteMemberProfile(chatJid, memberJid) {
+    return Number(
+      this.db
+        .prepare('DELETE FROM member_profile WHERE chat_jid = ? AND member_jid = ?')
+        .run(chatJid, memberJid).changes
+    )
   }
 
   // ---------- pengaturan per grup ----------
@@ -1547,6 +1958,12 @@ export class Store {
         ),
         decisions: Number(
           db.prepare('DELETE FROM cognitive_decisions WHERE chat_jid = ?').run(chatJid).changes
+        ),
+        adaptiveKnowledge: Number(
+          db.prepare('DELETE FROM adaptive_knowledge WHERE chat_jid = ?').run(chatJid).changes
+        ),
+        learningStates: Number(
+          db.prepare('DELETE FROM learning_state WHERE chat_jid = ?').run(chatJid).changes
         ),
         relationships: Number(
           db.prepare('DELETE FROM member_relationships WHERE chat_jid = ?').run(chatJid).changes

@@ -51,6 +51,7 @@ export class MemoryRetrieval {
     interactions = null,
     boundaries = null,
     continuity = null,
+    preferences = null,
     now = () => Date.now()
   } = {}) {
     if (!workingMemory && !episodic) {
@@ -62,6 +63,7 @@ export class MemoryRetrieval {
     this.interactions = interactions
     this.boundaries = boundaries
     this.continuity = continuity
+    this.preferences = preferences
     this.now = now
   }
 
@@ -325,6 +327,16 @@ export class MemoryRetrieval {
           limit: Math.max(1, Number(messageLimit) || 20)
         })
       : null
+    const preferenceIdentity = member || name
+    const preferences =
+      this.preferences && preferenceIdentity
+        ? this.preferences.effectiveFor({
+            chatJid: jid,
+            memberJid: preferenceIdentity,
+            limit: maxItems,
+            at: Math.floor(this.now() / 1000)
+          })
+        : []
     if (continuity && boundaries.length) {
       continuity.ongoingTopics = (continuity.ongoingTopics || []).filter(        (item) => !isTextBlockedByBoundaries(item.topic, boundaries)
       )
@@ -348,7 +360,8 @@ export class MemoryRetrieval {
       relationships,
       interactions,
       boundaries,
-      continuity
+      continuity,
+      preferences
     }
   }
 }

@@ -6,7 +6,7 @@
  * user_version tidak dinaikkan.
  */
 
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
 
 export const BASELINE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS strikes (
@@ -306,6 +306,52 @@ CREATE INDEX IF NOT EXISTS idx_reflections_chat_member ON reflections(chat_jid, 
 CREATE INDEX IF NOT EXISTS idx_reflections_issues ON reflections(chat_jid, issues);
 `
 
+export const ADAPTIVE_SCHEMA_V6 = `
+CREATE TABLE IF NOT EXISTS adaptive_knowledge (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  member_jid TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('fact', 'preference', 'correction', 'hypothesis')),
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  confidence REAL NOT NULL DEFAULT 0.5 CHECK (confidence >= 0 AND confidence <= 1),
+  importance REAL NOT NULL DEFAULT 0.5 CHECK (importance >= 0 AND importance <= 1),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'conflicted', 'superseded', 'expired', 'rejected')),
+  provenance TEXT NOT NULL DEFAULT 'llm_extraction',
+  source_message_ids TEXT NOT NULL DEFAULT '[]',
+  source_message_refs TEXT NOT NULL DEFAULT '[]',
+  evidence_quotes TEXT NOT NULL DEFAULT '[]',
+  evidence_count INTEGER NOT NULL DEFAULT 1 CHECK (evidence_count >= 1),
+  observed_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  expires_at INTEGER,
+  superseded_by INTEGER,
+  dedupe_key TEXT NOT NULL,
+  UNIQUE (chat_jid, dedupe_key)
+);
+CREATE INDEX IF NOT EXISTS idx_adaptive_chat_member_status ON adaptive_knowledge(chat_jid, member_jid, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_adaptive_chat_key ON adaptive_knowledge(chat_jid, member_jid, key, status);
+CREATE INDEX IF NOT EXISTS idx_adaptive_expiry ON adaptive_knowledge(status, expires_at);
+
+CREATE TABLE IF NOT EXISTS learning_state (
+  job TEXT NOT NULL,
+  chat_jid TEXT NOT NULL,
+  member_jid TEXT NOT NULL DEFAULT '',
+  cursor INTEGER NOT NULL DEFAULT 0,
+  last_run_at INTEGER,
+  last_success_at INTEGER,
+  lease_until INTEGER,
+  lease_owner TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  retry_after INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (job, chat_jid, member_jid)
+);
+CREATE INDEX IF NOT EXISTS idx_learning_state_lease ON learning_state(lease_until);
+`
+
 function hasColumn(db, table, column) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all()
   return columns.some((entry) => entry.name === column)
@@ -353,6 +399,26 @@ export const MIGRATIONS = [
     name: 'cognitive_engine',
     up(db) {
       db.exec(COGNITIVE_SCHEMA_V5)
+    }
+  },
+  {
+    version: 6,
+    name: 'adaptive_intelligence',
+    up(db) {
+      const boundaryColumns = [
+        ['confidence', 'REAL NOT NULL DEFAULT 1'],
+        ['provenance', 'TEXT'],
+        ['source_message_id', 'TEXT'],
+        ['evidence_count', 'INTEGER NOT NULL DEFAULT 1'],
+        ['last_seen_at', 'INTEGER'],
+        ['expires_at', 'INTEGER']
+      ]
+      for (const [column, definition] of boundaryColumns) {
+        if (!hasColumn(db, 'member_boundaries', column)) {
+          db.exec(`ALTER TABLE member_boundaries ADD COLUMN ${column} ${definition}`)
+        }
+      }
+      db.exec(ADAPTIVE_SCHEMA_V6)
     }
   }
 ]

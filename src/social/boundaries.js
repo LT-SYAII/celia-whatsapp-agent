@@ -6,7 +6,13 @@
  */
 
 import { nowSec } from '../util.js'
-import { cleanText, matchesBoundarySubject, normalizeMember, normalizeTopic } from './text.js'
+import {
+  cleanText,
+  isSensitiveInfo,
+  matchesBoundarySubject,
+  normalizeMember,
+  normalizeTopic
+} from './text.js'
 
 export const BOUNDARY_TYPES = Object.freeze(['topic', 'interaction', 'communication'])
 export const BOUNDARY_ACTIONS = Object.freeze(['avoid', 'stop', 'prefer'])
@@ -33,6 +39,12 @@ function normalizeBoundarySubject(value) {
     return `panggilan:${normalizeTopic(clean.slice('panggilan:'.length))}`
   }
   return normalizeTopic(clean)
+}
+
+function safeDetail(value) {
+  const clean = cleanText(value)
+  if (!clean || isSensitiveInfo(clean)) return null
+  return clean.slice(0, 200)
 }
 
 function stripTrailingParticles(value) {
@@ -64,7 +76,7 @@ export function parseBoundaryStatement(text) {
       boundaryType: 'topic',
       subject: normalizeBoundarySubject(stripTrailingParticles(match[1])),
       action: 'avoid',
-      detail: clean.slice(0, 200),
+      detail: safeDetail(clean),
       remove: true
     }
   }
@@ -74,7 +86,7 @@ export function parseBoundaryStatement(text) {
       boundaryType: 'topic',
       subject: normalizeBoundarySubject(stripTrailingParticles(match[1])),
       action: 'avoid',
-      detail: clean.slice(0, 200),
+      detail: safeDetail(clean),
       remove: true
     }
   }
@@ -89,7 +101,7 @@ export function parseBoundaryStatement(text) {
       boundaryType: 'communication',
       subject: normalizeBoundarySubject(`panggilan:${stripTrailingParticles(match[1])}`),
       action: 'avoid',
-      detail: clean.slice(0, 200)
+      detail: safeDetail(clean)
     }
   }
 
@@ -105,7 +117,7 @@ export function parseBoundaryStatement(text) {
         boundaryType: 'topic',
         subject,
         action: 'avoid',
-        detail: clean.slice(0, 200)
+        detail: safeDetail(clean)
       }
     }
   }
@@ -118,18 +130,55 @@ export function parseBoundaryStatement(text) {
       boundaryType: 'topic',
       subject: normalizeBoundarySubject(stripTrailingParticles(match[1])),
       action: 'avoid',
-      detail: clean.slice(0, 200)
+      detail: safeDetail(clean)
     }
   }
 
   // Preferensi / larangan gaya komunikasi.
+  match = /(?:jangan|stop)\s+(?:pakai|pake|gunakan)\s+(emoji|kaomoji|stiker)\b/i.exec(clean)
+  if (!match) {
+    match = /(?:tanpa|jangan|enggak usah|gak usah|tidak usah)\s+(emoji|kaomoji|stiker)\b/i.exec(clean)
+  }
+  if (match) {
+    return {
+      boundaryType: 'communication',
+      subject: normalizeBoundarySubject(match[1]),
+      action: 'avoid',
+      detail: safeDetail(clean)
+    }
+  }
+  match = /(?:pakai|pake|gunakan)\s+(?:banyak\s+)?(emoji|kaomoji|stiker)\b/i.exec(clean)
+  if (match) {
+    return {
+      boundaryType: 'communication',
+      subject: normalizeBoundarySubject(match[1]),
+      action: 'prefer',
+      detail: safeDetail(clean)
+    }
+  }
+  if (/(?:jawab(?:nya)?\s+(?:lebih\s+)?singkat|lebih singkat|singkat aja|pendek aja)/i.test(clean)) {
+    return {
+      boundaryType: 'communication',
+      subject: 'singkat',
+      action: 'prefer',
+      detail: safeDetail(clean)
+    }
+  }
+  if (/(?:jawab(?:nya)?\s+(?:yang\s+)?(?:panjang|detail|lengkap)|panjang aja|detail aja)/i.test(clean)) {
+    return {
+      boundaryType: 'communication',
+      subject: 'detail',
+      action: 'prefer',
+      detail: safeDetail(clean)
+    }
+  }
   match = /(?:pakai|gunakan|pake)\s+bahasa\s+(formal|santai|baku|indonesia|inggris)\b/i.exec(clean)
   if (match) {
     return {
       boundaryType: 'communication',
       subject: normalizeBoundarySubject(`bahasa ${match[1]}`),
       action: 'prefer',
-      detail: clean.slice(0, 200)
+      detail: safeDetail(clean)
     }
   }
   match = /(?:jangan|stop)\s+(?:terlalu\s+)?(formal|kaku|panjang|banyak\s+emoji)\b/i.exec(clean)
@@ -138,7 +187,7 @@ export function parseBoundaryStatement(text) {
       boundaryType: 'communication',
       subject: normalizeBoundarySubject(match[1]),
       action: 'avoid',
-      detail: clean.slice(0, 200)
+      detail: safeDetail(clean)
     }
   }
 
@@ -154,7 +203,7 @@ export function parseBoundaryStatement(text) {
       boundaryType: 'interaction',
       subject,
       action: 'stop',
-      detail: clean.slice(0, 200)
+      detail: safeDetail(clean)
     }
   }
   if (/(?:jangan|stop)\s+(?:kirim\s+)?(?:banyak\s+)?pesan\s+(?:terus|terus-terusan|berlebihan)/i.test(clean)) {
@@ -162,7 +211,7 @@ export function parseBoundaryStatement(text) {
       boundaryType: 'interaction',
       subject: 'spam',
       action: 'stop',
-      detail: clean.slice(0, 200)
+      detail: safeDetail(clean)
     }
   }
 
@@ -194,6 +243,11 @@ export class BoundaryMemory {
     subject,
     action = 'avoid',
     detail = null,
+    confidence = null,
+    provenance = null,
+    sourceMessageId = null,
+    evidenceCount = null,
+    expiresAt = null,
     at = this.now()
   } = {}) {
     const chat = cleanText(chatJid)
@@ -205,6 +259,10 @@ export class BoundaryMemory {
     if (!cleanSubject) throw new Error('subject wajib diisi')
     const cleanAction = normalizeAction(action)
     const cleanDetail = detail == null ? null : cleanText(detail).slice(0, 300) || null
+    const cleanConfidence =
+      confidence == null
+        ? Number(1)
+        : Math.max(0, Math.min(1, Number(confidence)))
 
     const existing = this.store.getBoundary(chat, member, type, cleanSubject)
     return this.store.saveBoundary({
@@ -215,6 +273,15 @@ export class BoundaryMemory {
       action: cleanAction,
       detail: cleanDetail,
       source: 'explicit',
+      confidence: cleanConfidence,
+      provenance: provenance || existing?.provenance || 'explicit_statement',
+      sourceMessageId: sourceMessageId ?? existing?.source_message_id ?? null,
+      evidenceCount:
+        evidenceCount == null
+          ? (Number(existing?.evidence_count) || 0) + 1
+          : Math.max(1, Number(evidenceCount)),
+      lastSeenAt: at,
+      expiresAt: expiresAt ?? existing?.expires_at ?? null,
       createdAt: existing?.created_at || at,
       updatedAt: at
     })
@@ -248,10 +315,13 @@ export class BoundaryMemory {
 
   /**
    * Batasan efektif untuk satu anggota: sumber eksplisit mengalahkan sumber lain
-   * pada (boundary_type, subject) yang sama.
+   * pada (boundary_type, subject) yang sama. Batasan yang sudah kedaluwarsa
+   * tidak dikembalikan.
    */
-  effective({ chatJid, memberJid } = {}) {
-    const rows = this.list({ chatJid, memberJid, limit: 500 })
+  effective({ chatJid, memberJid, at = this.now() } = {}) {
+    const rows = this.list({ chatJid, memberJid, limit: 500 }).filter(
+      (row) => row.expires_at == null || Number(row.expires_at) > Number(at)
+    )
     const chosen = new Map()
     for (const row of rows) {
       const key = `${row.boundary_type}:${row.subject}`
@@ -277,7 +347,13 @@ export class BoundaryMemory {
    * Pelajari batasan eksplisit dari pesan.
    * @returns {object|null}
    */
-  noteStatement({ chatJid, memberJid, text, at = this.now() } = {}) {
+  noteStatement({
+    chatJid,
+    memberJid,
+    text,
+    sourceMessageId = null,
+    at = this.now()
+  } = {}) {
     const parsed = parseBoundaryStatement(text)
     if (!parsed) return null
     if (parsed.remove) {
@@ -295,6 +371,8 @@ export class BoundaryMemory {
       subject: parsed.subject,
       action: parsed.action,
       detail: parsed.detail,
+      provenance: 'explicit_statement',
+      sourceMessageId,
       at
     })
   }

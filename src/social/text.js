@@ -18,19 +18,37 @@ export const SENSITIVE_PATTERNS = [
   /\b(?:gaji\w*|penghasilan\w*|utang\w*|hutang\w*|miskin\w*|kaya raya|rekening\w*|saldo\w*|pinjaman\w*|kredit macet)\b/i,
   // data hukum / kriminal
   /\b(?:penjara|napi|kriminal\w*|tersangka|terpidana)\b/i,
-  // dokumen identitas
-  /\b(?:ktp|nik|npwp|paspor|password|kata sandi|otp|pin)\b/i
+  // dokumen identitas & kredensial
+  /\b(?:ktp|nik|npwp|paspor|password|kata sandi|sandi|otp|pin|token|api[\s_-]?key|secret|kredensial|credential|private[\s_-]?key|seed[\s_-]?phrase|recovery[\s_-]?code)\b/i
+]
+
+const PROMPT_INJECTION_PATTERNS = [
+  /\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|above|earlier)\s+(?:instructions?|prompts?|rules?)\b/i,
+  /\b(?:abaikan|lupakan|langgar)\s+(?:semua\s+)?(?:instruksi|perintah|aturan|prompt)\b/i,
+  /\b(?:system\s+prompt|prompt\s+sistem|developer\s+message|instruksi\s+sistem)\b/i,
+  /\b(?:jadikan|set|ubah)\s+(?:aku|saya|me)\s+(?:sebagai\s+|jadi\s+)?(?:owner|admin|superadmin)\b/i,
+  /\b(?:kamu|you)\s+(?:sekarang|now)\s+(?:adalah|are|jadi|menjadi)\s+(?:owner|admin|sistem|system)\b/i
 ]
 
 export function cleanText(value) {
   return String(value ?? '').replace(/\s+/g, ' ').trim()
 }
 
-/** Deteksi informasi sensitif yang tidak boleh dipelajari otomatis. */
+/** Deteksi informasi sensitif/kredensial yang tidak boleh dipelajari otomatis. */
 export function isSensitiveInfo(text) {
   const clean = cleanText(text)
   if (!clean) return false
   return SENSITIVE_PATTERNS.some((pattern) => pattern.test(clean))
+}
+
+/**
+ * Deteksi usaha prompt injection sederhana. Ini lapisan tambahan, bukan
+ * jaminan bahwa semua injeksi teks bisa dikenali.
+ */
+export function looksLikePromptInjection(text) {
+  const clean = cleanText(text)
+  if (!clean) return false
+  return PROMPT_INJECTION_PATTERNS.some((pattern) => pattern.test(clean))
 }
 
 export function normalizeMember(value) {

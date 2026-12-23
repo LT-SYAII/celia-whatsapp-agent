@@ -226,3 +226,52 @@ test('reflection memberi umpan balik retrieval untuk episode yang konteksnya tid
     store.close()
   }
 })
+
+test('feedback positif dan negatif dicatat terpisah tanpa dianggap bukti kebenaran fakta', () => {
+  const base = {
+    decision: { action: 'respond', intent: 'question', confidence: 0.6 },
+    reply: 'Jawaban',
+    boundaries: []
+  }
+  const neutral = evaluateReflection({ ...base, feedback: { positive: 0, negative: 0 } })
+  const positive = evaluateReflection({ ...base, feedback: { positive: 3, negative: 1 } })
+  const negative = evaluateReflection({ ...base, feedback: { positive: 0, negative: 3 } })
+
+  assert.equal(neutral.feedback.signal, 'none')
+  assert.equal(positive.feedback.signal, 'positive')
+  assert.equal(negative.feedback.signal, 'negative')
+  assert.equal(positive.conversationQuality.feedbackSignal, 'positive')
+  assert.equal(negative.conversationQuality.feedbackSignal, 'negative')
+  assert.equal(positive.factuality.evaluated, false)
+  assert.equal(negative.factuality.evaluated, false)
+  assert.match(positive.summary, /feedback=3\/1 \(positive\)/)
+  assert.match(negative.summary, /feedback=0\/3 \(negative\)/)
+  // Reaksi tidak menambah atau mengurangi keyakinan secara langsung.
+  assert.equal(positive.confidenceAfter, neutral.confidenceAfter)
+  assert.equal(negative.confidenceAfter, neutral.confidenceAfter)
+  assert.equal(negative.answeredNeed, true)
+})
+
+test('evaluasi tidak konsisten ditandai dan koreksi yang tidak ditangani tercatat', () => {
+  const inconsistent = evaluateReflection({
+    decision: { action: 'respond', intent: 'question', confidence: 0.7 },
+    reply: 'Tentu! Ada yang bisa saya bantu?',
+    outcome: { success: true, styleMatched: false },
+    feedback: { positive: 5, negative: 0 }
+  })
+  assert.equal(inconsistent.evaluationConsistent, false)
+  assert.equal(inconsistent.answeredNeed, false)
+  assert.equal(inconsistent.actionSucceeded, false)
+  assert.ok(inconsistent.issues.includes('character_violation'))
+  assert.ok(inconsistent.issues.includes('style_mismatch'))
+  assert.ok(inconsistent.confidenceAfter < 0.7)
+
+  const correction = evaluateReflection({
+    decision: { action: 'respond', intent: 'request', confidence: 0.8 },
+    reply: 'Oke',
+    outcome: { correctionAddressed: false }
+  })
+  assert.ok(correction.issues.includes('correction_unaddressed'))
+  assert.equal(correction.conversationQuality.correctionAddressed, false)
+  assert.equal(correction.evaluationConsistent, true)
+})

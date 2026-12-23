@@ -201,6 +201,19 @@ test('noteStatement menyimpan dan menghapus batasan dari kalimat natural', () =>
       new Set(['bahasa formal', 'panggilan:sayang'])
     )
 
+    // Batasan dari pesan menyimpan provenance message ID.
+    const tracked = boundaries.noteStatement({
+      chatJid: 'g@g.us',
+      memberJid: ANDI,
+      text: 'jawab singkat aja',
+      sourceMessageId: 'WA-77',
+      at: 160
+    })
+    assert.equal(tracked.source_message_id, 'WA-77')
+    assert.equal(tracked.provenance, 'explicit_statement')
+    assert.equal(tracked.confidence, 1)
+    assert.equal(tracked.evidence_count, 1)
+
     // Helper murni juga menghormati action prefer (tidak memblokir topik).
     assert.equal(
       isTextBlockedByBoundaries('anime', [
