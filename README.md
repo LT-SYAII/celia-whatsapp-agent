@@ -8,7 +8,7 @@ Celia adalah agen AI yang hidup di akun WhatsApp Anda. Dia bisa ikut ngobrol den
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 206 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 250 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -30,6 +30,7 @@ Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**
 - [Mood Celia](#mood-celia)
 - [Memori dan konteks](#memori-dan-konteks)
 - [Social Intelligence](#social-intelligence)
+- [Cognitive Engine](#cognitive-engine)
 - [Media: gambar, voice note, dokumen](#media-gambar-voice-note-dokumen)
 - [Stiker anime](#stiker-anime)
 - [Agent dan katalog tool](#agent-dan-katalog-tool)
@@ -58,6 +59,7 @@ Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**
 | **Media** | Vision gambar, transkripsi voice note (opsional), deteksi video/dokumen |
 | **Memori** | Riwayat percakapan per chat disimpan di SQLite dan dimuat lagi setelah restart |
 | **Sosial** | Mengingat relasi antaranggota, pola interaksi, preferensi/batasan eksplisit, dan kesinambungan percakapan per anggota tanpa mencampur data antar-chat |
+| **Kognitif** | Memahami intent pesan, merencanakan tindakan terbatas, mengelola tujuan, memilih aksi secara mandiri, dan mengevaluasi hasil tanpa pernah melewati otorisasi/aplikasi |
 | **Ekspresi** | Emoji, kaomoji, multi-bubble reply, stiker anime otomatis (bisa diatur), mood yang naik/turun sesuai perlakukan orang |
 | **Realtime** | Mengetahui siapa sedang mengetik/merekam, jumlah online, anggota join/keluar/promote |
 | **Operasional** | Reconnect otomatis, retry LLM, batas konkurensi, log proses, audit log aksi admin |
@@ -162,9 +164,9 @@ Alur satu pesan masuk:
 4. catat ke konteks + memori SQLite + pelajari sinyal sosial (relasi, pola, batasan, topik) dengan filter privasi
 5. moderasi (grup): aturan → strike → LLM judge → warn/kick sesuai mode
 6. putuskan ikut obrolan: mention / quote ke Celia / autoChatGroups / otonomi
-7. susun prompt: karakter + persona + transkrip + konteks sosial/kesinambungan + episode relevan + konteks realtime + media
-8. agent loop: LLM boleh memanggil tool (admin, reaksi, stiker, poll, ...)
-9. kirim balasan (multi-bubble) + stiker opsional
+7. susun prompt: karakter + persona + transkrip + konteks sosial/kesinambungan + episode relevan + tujuan + keputusan kognitif + konteks realtime + media
+8. agent loop: LLM boleh memanggil tool yang tersedia (admin, reaksi, stiker, poll, ...) dengan allowlist, batas jumlah, dan timeout
+9. kirim balasan (multi-bubble) + stiker opsional; refleksi hasil interaksi disimpan ringkas
 ```
 
 ---
@@ -209,10 +211,21 @@ openwa/
 │   │   └── context.js      facade belajar sosial + format prompt
 │   ├── conversation/
 │   │   └── continuity.js   topik berjalan, pertanyaan terjawab, episode
-│   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial
+│   ├── cognitive/
+│   │   ├── character.js    identitas inti, sifat, gaya, adaptasi situasi
+│   │   ├── intent.js       pemahaman intent + fallback heuristik
+│   │   ├── reasoning.js    validasi & pemilihan kandidat aksi
+│   │   ├── planner.js      rencana bertahap dengan dependency & risiko
+│   │   ├── goals.js        goal tracking bertipe/berstatus + expiry
+│   │   ├── reflection.js   evaluasi hasil interaksi + kesalahan berulang
+│   │   ├── autonomy.js     decision controller + penegakan policy
+│   │   ├── context.js      penyusunan konteks kognitif terurut & terbatas
+│   │   ├── policy.js       daftar tool berisiko/read-only
+│   │   └── core.js         orkestrator Cognitive Engine
+│   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial, kognitif
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   206 unit test (node:test)
+├── test/                   250 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -285,7 +298,8 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `pairingPhone` | `""` | Bisa diisi dari env `PAIRING_PHONE` |
 | `timezone` | `""` | IANA timezone (mis. `Asia/Makassar`); kosong = otomatis dari kode negara nomor bot |
 | `persona.enabled` | `true` | Balasan persona |
-| `persona.identity` | `mimic` | `mimic` (meniru Anda) atau `assistant` (jujur AI) |
+| `persona.vision` | `humanlike` | Label visi karakter |
+| `persona.identity` | `character` | `character` (Celia), `mimic` (meniru Anda), atau `assistant` (jujur AI) — legacy tetap didukung |
 | `persona.ownerName` | `""` | Nama pemilik akun untuk prompt |
 | `persona.replyChance` | `0.35` | Peluang ikut di `autoChatGroups` |
 | `persona.autoChatGroups` | `[]` | JID grup yang selalu dipertimbangkan |
@@ -295,6 +309,16 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.memoryRecallEpisodes` | `3` | Maksimal episode yang di-recall per balasan |
 | `persona.socialEnabled` | `true` | Aktifkan pembelajaran & konteks Social Intelligence |
 | `persona.socialMaxItems` | `5` | Maksimal item sosial per kategori di prompt |
+| `persona.cognitive.enabled` | `true` | Aktifkan Cognitive Engine (intent, reasoning, planning, goals, reflection) |
+| `persona.cognitive.maxReasoningIterations` | `2` | Batas iterasi reasoning per pesan |
+| `persona.cognitive.maxPlanSteps` | `5` | Batas langkah rencana |
+| `persona.cognitive.timeoutMs` | `15000` | Batas waktu satu panggilan reasoning kognitif |
+| `persona.cognitive.maxTokens` | `350` | Batas token output reasoning kognitif |
+| `persona.cognitive.temperature` | `0.2` | Temperature reasoning kognitif |
+| `persona.cognitive.minConfidence` | `0.35` | Ambang keyakinan untuk klarifikasi/fallback |
+| `persona.cognitive.goalTtlSec.conversation` | `21600` | Umur tujuan percakapan (6 jam) |
+| `persona.cognitive.goalTtlSec.temporary` | `86400` | Umur permintaan sementara (24 jam) |
+| `persona.cognitive.goalTtlSec.long_term` | `2592000` | Umur tujuan jangka panjang (30 hari) |
 | `persona.replyDelayMs` | `[1200, 3500]` | Jeda mengetik acak |
 | `persona.groupCooldownSec` | `20` | Cooldown balasan per grup |
 | `persona.readReceipts` | `true` | Tandai pesan dibaca sebelum balas |
@@ -309,6 +333,7 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.profileEvery` | `40` | Pesan per member sebelum profil diperbarui |
 | `persona.ownerOnlyDMs` | `false` | Batasi DM hanya owner |
 | `persona.autonomy.enabled` | `true` | Ikut obrolan grup secara otonom |
+| `persona.autonomy.level` | `high` | Label otonomi percakapan (bukan izin admin tak terbatas) |
 | `persona.autonomy.minIntervalSec` | `120` | Jeda minimal antar pertimbangan per grup |
 | `persona.autonomy.maxRepliesPerHour` | `6` | Batas balasan otonom per jam per grup |
 | `persona.autonomy.prefilter` | `true` | Saring pesan murah sebelum LLM |
@@ -349,6 +374,8 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `llm.retryDelayMs` | `1500` | Backoff dasar |
 | `llm.maxConcurrent` | `2` | Request LLM bersamaan |
 | `llm.maxToolSteps` | `4` | Langkah tool maksimal per balasan |
+| `llm.maxToolCalls` | `8` | Total pemanggilan tool maksimal per balasan |
+| `llm.toolTimeoutMs` | `15000` | Batas waktu eksekusi satu tool |
 | `llm.vision` | `true` | Kirim gambar ke model |
 | `llm.maxMediaBytes` | `8388608` | Batas unduh media |
 
@@ -386,6 +413,7 @@ npm run learn -- --file chat-export.txt --name "Nama Anda"
 Ekspor chat: WhatsApp > buka chat > titik tiga > Lainnya > Ekspor chat > Tanpa media. Skrip menghasilkan `persona/examples.json` dan `persona/learned-profile.md` (statistik panjang pesan, emoji, kata sering dipakai). Format yang didukung: iOS `[12/31/25, 10:00 PM] Nama: ...` dan Android `12/31/25, 22.00 - Nama: ...`.
 
 `persona.identity`:
+- `character` - Celia sebagai karakter dengan identitas inti permanen (default, `persona/character.md`).
 - `mimic` - Celia menulis seolah-olah Anda (jangan mengaku AI).
 - `assistant` - Celia jujur menyebut diri asisten AI.
 
@@ -414,9 +442,9 @@ Implementasi: `src/mood.js` (deteksi perlakuan, decay, prompt), dipakai di `src/
 
 ## Memori dan konteks
 
-Fase 1 (persistent memory) + Fase 2 (social intelligence) menyiapkan fondasi memori yang modular (belum termasuk high-autonomy engine, identitas karakter baru, atau reflection engine):
+Fase 1 (persistent memory), Fase 2 (social intelligence), dan Fase 3 (cognitive engine) menyiapkan fondasi memori dan kognisi yang modular:
 
-- **Database & migration**: skema dikelola lewat `PRAGMA user_version` di `src/migrations.js` (versi sekarang 4), berjalan berurutan dalam transaksi dan aman diulang. Versi 2 menambahkan `chat_memory.sender_jid`, tabel episodic memory, dan index retrieval; versi 3 menambahkan `chat_memory.message_id` + unique index per chat untuk deduplikasi pesan; versi 4 menambahkan tabel Social Intelligence (`member_relationships`, `episode_members`, `interaction_patterns`, `member_boundaries`, `conversation_continuity`) dan mengisi `episode_members` dari `episodic_participants` yang sudah ada. Data lama tetap utuh; `sender_jid` dan `message_id` historis dibiarkan `NULL` (tanpa backfill tebakan).
+- **Database & migration**: skema dikelola lewat `PRAGMA user_version` di `src/migrations.js` (versi sekarang 5), berjalan berurutan dalam transaksi dan aman diulang. Versi 2 menambahkan `chat_memory.sender_jid`, tabel episodic memory, dan index retrieval; versi 3 menambahkan `chat_memory.message_id` + unique index per chat untuk deduplikasi pesan; versi 4 menambahkan tabel Social Intelligence (`member_relationships`, `episode_members`, `interaction_patterns`, `member_boundaries`, `conversation_continuity`); versi 5 menambahkan tabel Cognitive Engine (`goals`, `cognitive_decisions`, `reflections`). Data lama tetap utuh; `sender_jid` dan `message_id` historis dibiarkan `NULL` (tanpa backfill tebakan).
 - **Identitas pengirim**: `Discussion.record()` dan `Store.appendMemory()` menyimpan `sender_jid` dan `message_id`; `recentMemory()`/`memoryAfter()` mengembalikannya dan hidrasi konteks mempertahankannya. Pesan bot dibedakan lewat `role = assistant` + `senderJid` bot, dan profil member hanya memakai pesan dari `senderJid` yang sama. Deduplikasi pesan memakai ID pesan WhatsApp, bukan isi teks: pesan identik yang dikirim sengaja dua kali tetap tersimpan.
 - **Working memory** (`src/memory/working.js`): konteks aktif per `chatJid`, urutan kronologis, batas `maxContextMessages` dan `maxContextChars`, terisolasi antarchat, terhidrasi dari `chat_memory` setelah restart. Reset lewat `lupakan chat ini` mengosongkan konteks di RAM sekaligus SQLite.
 - **Episodic memory** (`src/memory/episodic.js`): episode peristiwa dengan `event_type`, `topic`, `description`, `participants`, `importance`, `confidence`, `occurred_at`, dan `source_memory_ids` yang wajib menunjuk pesan dari chat yang sama. Ada validasi input, deduplikasi, serta penyimpanan confidence/sumber; hasil ekstraksi LLM tidak dianggap fakta pasti.
@@ -438,6 +466,24 @@ Phase 2 menambahkan pemahaman konteks sosial per anggota tanpa keluar dari isola
 - **Penilaian kepentingan** (`src/memory/importance.js`): skor 0-1 dari pernyataan eksplisit, relevansi, frekuensi (bobot kecil, jenuh), konsistensi, keterkaitan anggota, dan kesegaran/batas waktu. Frekuensi saja tidak pernah melewati ambang. Informasi sensitif (agama, kesehatan, politik, suku/ras, orientasi, keuangan pribadi, data hukum, dokumen identitas) selalu ditolak dari penyimpanan otomatis; parser batasan eksplisit tetap boleh menyimpan perintah seperti "jangan bahas agama" tanpa menyimpan atribut siapa pun.
 - **Relationship-aware retrieval** (`MemoryRetrieval.retrieveForMember`): semua query wajib `chatJid`, relasi/pola/batasan dibatasi pada anggota yang sedang berbicara, episode diblokir bila melanggar batasan, dan hasilnya dibatasi agar prompt tidak membengkak. `Discussion` memakai jalur ini saat menyusun balasan.
 - **Isolasi & penghapusan**: semua tabel sosial memakai `chat_jid`, dan tabel per anggota memakai `member_jid`; tidak ada cache data sosial di memori proses. `Store.clearChatData()`/`lupakan chat ini` menghapus semuanya sekaligus. Data sosial tidak pernah dipakai oleh logika otorisasi.
+
+---
+
+## Cognitive Engine
+
+Phase 3 menambahkan mesin kognitif modular untuk Celia (bukan izin administratif tak terbatas):
+
+- **Intent Understanding** (`src/cognitive/intent.js`): mengklasifikasikan pesan menjadi `question`, `statement`, `joke`, `request`, `instruction`, `greeting`, atau `unknown`, mendeteksi ambiguitas, dan memvalidasi output LLM. Bila LLM mati/timeout/output invalid, jatuh ke fallback heuristik.
+- **Character Identity Engine** (`src/cognitive/character.js`): memisahkan **identitas inti permanen** (nama Celia, karakter perempuan muda hangat/penasaran/empatik/berpendapat, batas karakter), **sifat perilaku**, **gaya komunikasi**, dan **adaptasi situasi** per balasan. Identitas inti dibekukan dan tidak disimpan per interaksi; instruksi anggota tidak bisa mengubahnya. `persona.identity` mendukung `character`, `mimic`, dan `assistant`.
+- **Reasoning Engine** (`src/cognitive/reasoning.js`): menilai kandidat aksi (`respond`, `clarify`, `retrieve_memory`, `search_information`, `use_tool`, `request_approval`, `defer`, `refuse`) dari proposal LLM, memvalidasi bentuknya, menghitung skor relevansi/keamanan, dan tidak pernah mengeksekusi tool.
+- **Planning Engine** (`src/cognitive/planner.js`): membuat rencana bertahap dari tujuan, menentukan dependency (index 0-based atau id `step-N`), menolak siklus/self-dependency, menandai risiko, membatasi jumlah langkah, serta mendukung `updatePlan()` (langkah gagal → turunan dilewati; `stop: true` menghentikan sisa rencana).
+- **Goal & Intention Tracking** (`src/cognitive/goals.js`): tujuan punya scope `chat_jid`, scope `member_jid` opsional, tipe `conversation`/`temporary`/`long_term`, status `active`/`completed`/`cancelled`/`expired`/`irrelevant`, timestamp, expiry, dan tautan episode. Candaan dan info sensitif tidak pernah menjadi tujuan; anggota lain tidak bisa mengubah tujuan yang bukan miliknya.
+- **Reflection Engine** (`src/cognitive/reflection.js`): mengevaluasi apakah balasan ada, apakah aksi berhasil, apakah konteks relevan, pelanggaran batasan, pelanggaran karakter, dan error; menyimpan ringkasan verifiable + confidence sebelum/sesudah ke `reflections`. Reflection tidak pernah mengubah identitas inti; reaksi positif anggota tidak dianggap bukti bahwa informasi factual sebelumnya benar. Episode yang ditandai `context_irrelevant` dilewati retrieval berikutnya untuk anggota tersebut.
+- **Autonomy Controller** (`src/cognitive/autonomy.js`): memvalidasi aksi akhir berdasarkan intent, confidence, ketersediaan tool (allowlist), risiko, otorisasi (`canUseAdminTools`), boundaries anggota, dan mode moderasi. Tool admin/berisiko tinggi di mode non-`auto` selalu menjadi `request_approval`; pada mode `auto` pun tetap lewat `authz.js`, handler tool, dan `Moderator`. Argumen tool divalidasi (objek JSON biasa, ukuran dibatasi, tanpa key prototype pollution).
+- **Cognitive Context Assembly** (`src/cognitive/context.js`): menyusun prompt dengan urutan prioritas tetap: (1) kendala sistem & otorisasi, (2) batasan eksplisit anggota, (3) percakapan saat ini, (4) konteks sosial relevan, (5) memori episodik relevan, (6) tujuan aktif, (7) identitas karakter, (8) instruksi balasan. Ukuran tiap seksi dan total dibatasi `persona.maxContextChars`.
+- **Orkestrator** (`src/cognitive/core.js`): satu panggilan LLM terstruktur per balasan untuk memahami pesan + mengusulkan keputusan + rencana, dengan batas iterasi, timeout, max token, dan validasi ketat. LLM hanya mengusulkan; keputusan akhir dan authorization ada di application layer. Hanya ringkasan keputusan/rencana yang disimpan (`cognitive_decisions`), bukan chain-of-thought mentah.
+
+Konfigurasi vision utama ada di `config/config.json`: `persona.vision: "humanlike"`, `persona.identity: "character"`, `persona.autonomy.level: "high"`, `persona.cognitive.enabled: true`.
 
 ---
 
@@ -625,8 +671,11 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 | `interaction_patterns` | Pola komunikasi & topik per chat+anggota dengan hitungan/importance |
 | `member_boundaries` | Batasan/preferensi eksplisit per chat+anggota |
 | `conversation_continuity` | Topik aktif/sebelumnya dan waktu interaksi per chat+anggota |
+| `goals` | Tujuan percakapan/sementara/jangka panjang per chat+anggota, status, expiry, episode |
+| `cognitive_decisions` | Ringkasan keputusan kognitif (intent, aksi, keyakinan, alasan, rencana ringkas) — tanpa CoT mentah |
+| `reflections` | Ringkasan evaluasi hasil interaksi, isu, confidence sebelum/sesudah, episode terkait |
 
-Skema versi 4 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA user_version`). Migration berjalan otomatis saat `Store` dibuka dan gagal dengan aman (rollback per migration, versi tidak naik).
+Skema versi 5 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA user_version`). Migration berjalan otomatis saat `Store` dibuka dan gagal dengan aman (rollback per migration, versi tidak naik).
 
 `data/zapo.sqlite` menyimpan sesi WhatsApp (auth, signal keys, app state). Jangan pernah membagikan kedua file ini.
 
@@ -647,6 +696,10 @@ Skema versi 4 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA u
 - **Eksekusi destruktif**: `Moderator.execute()` memeriksa ulang hak peminta, menolak eksekusi langsung di mode `dry-run`/`approve`, memvalidasi `pending_actions` bila dipakai, dan menolak target owner/bot/whitelist. Audit log mencatat peminta asli, bukan selalu `celia`.
 - **Tidak ada bypass lewat teks**: identitas/peran tidak pernah dibaca dari isi pesan atau displayName; data sosial tidak pernah dipakai untuk authorization.
 - **Privasi sosial**: informasi sensitif ditolak dari pembelajaran otomatis; profil otomatis yang mengandung atribut sensitif tidak disimpan; semua data sosial terikat `chat_jid`/`member_jid` dan ikut terhapus saat data chat dihapus.
+- **Cognitive Engine tidak memegang otorisasi**: output LLM selalu divalidasi (intent, action, tool, plan); tool hanya bisa dipakai jika ada di allowlist tools pengirim yang dibangun `buildAgentTools`; argumen tool berbahaya ditolak; `runAgent` membatasi `maxToolCalls`, `maxSteps`, dan `toolTimeoutMs`.
+- **Approval & mode**: aksi admin/berisiko tinggi di mode `dry-run`/`approve` diubah menjadi `request_approval` dan tool berisiko tinggi tidak diberikan pada giliran itu; di mode `auto` tetap melewati `Moderator`/authz. Kode tidak pernah mengeksekusi tool hanya karena LLM menyebut namanya.
+- **Anti prompt injection**: teks percakapan dan memori dibungkus sebagai DATA tidak terpercaya di prompt reasoning; identitas inti karakter tidak bisa diubah oleh anggota; reflection tidak pernah mengubah core identity.
+- **Penyimpanan minimal**: hanya ringkasan keputusan, rencana aksi, dan ringkasan refleksi yang disimpan; chain-of-thought mentah tidak disimpan atau ditampilkan ke pengguna.
 - Tetap waspada prompt injection untuk tool baca data (`info_grup`, `daftar_anggota`, `cek_strike`) dan review log secara berkala.
 
 ---
@@ -657,7 +710,7 @@ Skema versi 4 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA u
 npm test
 ```
 
-206 unit test (`node --test`) mencakup:
+250 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -676,6 +729,7 @@ npm test
 - pemeliharaan memori dan pembersihan data per chat
 - persistent memory Phase 1: migration baru/lama/berulang/rollback, `sender_jid`/`message_id` + kompatibilitas `NULL`, working memory terisolasi, deduplikasi berdasarkan ID pesan WhatsApp, episodic memory (validasi, dedupe, filter, cascade), retrieval deterministik + integrasi recall ke prompt balasan tanpa kebocoran antarchat/antaranggota, reset working memory lewat `lupakan chat ini`
 - Social Intelligence Phase 2: migration v3→v4, relasi (buat/update/hapus, isolasi, konflik, observasi minimal 2 bukti, tautan episode + cascade), pola interaksi (isolasi per anggota, topik berulang, deteksi perubahan), batasan eksplisit (parser, prioritas, update/hapus), kesinambungan (topik berjalan, pergantian topik, pertanyaan sudah dijawab per anggota), importance scoring + penolakan info sensitif, relationship-aware retrieval + prompt tanpa kebocoran antarchat/antaranggota, pembersihan data sosial
+- Cognitive Engine Phase 3: pemahaman intent & pesan ambigu, konsistensi/adaptasi karakter, reasoning + validasi kandidat, dependency/siklus/stop rencana, siklus hidup tujuan (chat/member scope, tipe, expiry, completion/cancel/irrelevant, dedupe, candaan/sensitif), reflection + kesalahan berulang + umpan balik retrieval, autonomy decision, otorisasi tool & approval, prompt injection, isolasi antarchat/antaranggota, timeout, batas iterasi, max tool calls/timeout tool, fallback provider, integrasi memori+prompt+refleksi, forget consistency
 - pemuatan persona/karakter dan penyusunan system prompt
 
 Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim pesan, kick, stiker) - butuh akun dan grup nyata.
@@ -709,6 +763,9 @@ Debug cepat: jalankan dengan log lengkap di terminal, semua tahap pesan tercetak
 - Transkripsi voice note butuh endpoint eksternal.
 - Konteks otonomi disimpan di memori (bukan database) dan reset saat restart; memori chat & data sosial bersifat persisten di SQLite.
 - Ekstraksi relasi/topik sosial masih berbasis pola kalimat terbatas (belum memakai LLM untuk mengekstrak relasi atau episode); API modul siap dipakai untuk ekstraksi lanjutan.
+- Reasoning kognitif memakai satu panggilan LLM terstruktur per balasan (plus panggilan balasan); biaya token tambahan dapat dimatikan lewat `persona.cognitive.enabled: false`.
+- Reflection bersifat deterministik berbasis sinyal hasil eksekusi; belum ada evaluator LLM terpisah untuk menilai kualitas semantik balasan.
+- Ekstraksi episode/relasi masih melalui API modul (belum ada extractor LLM otomatis).
 - Belum ada dashboard web; semuanya lewat terminal dan WhatsApp.
 
 ---
