@@ -1,4 +1,5 @@
 import { jidToPhone, knownMentionJids, normalizeJid, phoneToJid, resolveMentionJids, sameUser } from './util.js'
+import { canUseGroupAdminTools, describeRole, resolveRequesterRole } from './authz.js'
 
 const err = (text) => `GAGAL: ${text}`
 
@@ -74,11 +75,35 @@ export function buildAgentTools({
   const client = wa.client
   const participants = () => metadata?.participants || []
   const isOwner = config.ownerNumbers.some((number) => sameUser(senderJid, number))
+  const requesterRole = resolveRequesterRole({
+    metadata,
+    senderJid,
+    ownerNumbers: config.ownerNumbers
+  })
   const mode = () => moderator.getMode?.() ?? config.mode
 
   const tools = []
   const add = (name, description, properties, required, handler) => {
     tools.push({ schema: schema(name, description, properties, required), handler })
+  }
+
+  const canManageGroup = () =>
+    canUseGroupAdminTools(requesterRole, config.moderation.groupAdminTools)
+
+  const requireGroupManager = () =>
+    canManageGroup()
+      ? null
+      : `hanya owner atau admin grup yang boleh menyuruh aksi admin (peminta: ${describeRole(requesterRole)}).`
+
+  // Tool admin/pengaturan grup: hanya didaftarkan untuk owner/admin dan
+  // diperiksa ulang di handler (default-deny di sisi backend).
+  const addGroupAdmin = (name, description, properties, required, handler) => {
+    if (!canManageGroup()) return
+    add(name, description, properties, required, async (args) => {
+      const authError = requireGroupManager()
+      if (authError) return err(authError)
+      return handler(args)
+    })
   }
 
   const variantsOf = (participant) =>
@@ -439,7 +464,7 @@ export function buildAgentTools({
       ['demote', 'cabut_admin', 'Cabut status admin seorang anggota. Ikuti mode moderasi untuk eksekusi.', true],
       ['kick', 'keluarkan_member', 'Keluarkan anggota dari grup karena melanggar aturan. Ikuti mode moderasi untuk eksekusi.', true]
     ]) {
-      add(
+      addGroupAdmin(
         name,
         description,
         {
@@ -465,14 +490,15 @@ export function buildAgentTools({
             memberJid: member.jid,
             action,
             reason: String(alasan || `diminta lewat percakapan oleh ${jidToPhone(senderJid)}`).slice(0, 200),
-            requestedBy: senderJid
+            requestedBy: senderJid,
+            source: 'agent'
           })
           return result.message || (result.ok ? 'Aksi dijalankan.' : 'Aksi gagal.')
         }
       )
     }
 
-    add(
+    addGroupAdmin(
       'tambah_member',
       'Tambahkan anggota baru ke grup ini (butuh bot admin, mode auto).',
       { nomor: str('Nomor telepon, contoh 6281234567890.') },
@@ -490,7 +516,7 @@ export function buildAgentTools({
       }
     )
 
-    add(
+    addGroupAdmin(
       'link_undangan_grup',
       'Ambil link undangan grup ini (butuh bot admin).',
       {},
@@ -503,7 +529,7 @@ export function buildAgentTools({
       }
     )
 
-    add(
+    addGroupAdmin(
       'cabut_link_undangan',
       'Cabut link undangan grup yang lama (butuh bot admin, mode auto).',
       {},
@@ -517,7 +543,7 @@ export function buildAgentTools({
       }
     )
 
-    add(
+    addGroupAdmin(
       'permintaan_gabung',
       'Lihat permintaan bergabung yang menunggu persetujuan admin (butuh bot admin).',
       {},
@@ -535,7 +561,7 @@ export function buildAgentTools({
       ['setujui_gabung', 'Setujui permintaan bergabung (butuh bot admin, mode auto).', true],
       ['tolak_gabung', 'Tolak permintaan bergabung (butuh bot admin, mode auto).', false]
     ]) {
-      add(
+      addGroupAdmin(
         name,
         description,
         { nomor: str('Nomor/JID pemohon, contoh 6281234567890.') },
@@ -554,7 +580,7 @@ export function buildAgentTools({
       )
     }
 
-    add(
+    addGroupAdmin(
       'ubah_subjek_grup',
       'Ubah nama/subjek grup (butuh bot admin, mode auto).',
       { subjek: str('Subjek baru, maksimal 100 karakter.') },
@@ -569,7 +595,7 @@ export function buildAgentTools({
       }
     )
 
-    add(
+    addGroupAdmin(
       'ubah_deskripsi_grup',
       'Ubah atau hapus deskripsi grup (butuh bot admin, mode auto).',
       { deskripsi: str('Deskripsi baru; kosongkan untuk menghapus.') },
@@ -584,7 +610,7 @@ export function buildAgentTools({
       }
     )
 
-    add(
+    addGroupAdmin(
       'kunci_grup',
       'Kunci grup agar hanya admin yang bisa mengirim pesan (butuh bot admin, mode auto).',
       { aktif: bool('true = hanya admin yang bisa kirim.') },
@@ -599,7 +625,7 @@ export function buildAgentTools({
       }
     )
 
-    add(
+    addGroupAdmin(
       'batasi_info_grup',
       'Batasi hak mengubah info grup hanya untuk admin (butuh bot admin, mode auto).',
       { aktif: bool('true = hanya admin yang bisa ubah info.') },
@@ -614,7 +640,7 @@ export function buildAgentTools({
       }
     )
 
-    add(
+    addGroupAdmin(
       'atur_pesan_hilang_grup',
       'Atur pesan hilang otomatis di grup (butuh bot admin, mode auto).',
       { detik: num('Durasi dalam detik (0 untuk menonaktifkan). Contoh: 86400 = 24 jam.') },

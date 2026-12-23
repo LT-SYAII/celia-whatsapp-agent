@@ -46,6 +46,8 @@ const DEFAULTS = {
   },
   moderation: {
     enabled: true,
+    // Siapa yang boleh meminta tool admin/pengaturan grup: "owner+admin" | "owner" | "all"
+    groupAdminTools: 'owner+admin',
     warnAt: 2,
     kickAt: 5,
     strikeExpiryDays: 7,

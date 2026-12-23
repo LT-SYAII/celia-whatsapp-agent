@@ -8,7 +8,7 @@ Celia adalah agen AI yang hidup di akun WhatsApp Anda. Dia bisa ikut ngobrol den
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 93 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 107 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -195,7 +195,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   93 unit test (node:test)
+├── test/                   107 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -307,6 +307,7 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `moderation.allowedLinkDomains` | `[]` | Domain link yang tidak dihitung pelanggaran |
 | `moderation.badWords` | daftar | Kata kasar yang dipantau |
 | `moderation.whitelist` | `[]` | Nomor yang tidak pernah ditindak |
+| `moderation.groupAdminTools` | `owner+admin` | Siapa yang boleh memakai tool admin/pengaturan grup: `owner+admin`, `owner`, atau `all` |
 | `moderation.exemptAdmins` | `true` | Admin grup tidak ditindak |
 | `groups.allowList` | `[]` | JID grup yang diawasi; kosong = semua |
 | `telegram.stickerSets` | 4 set anime | Nama set stiker Telegram |
@@ -408,12 +409,14 @@ Ketersediaan tool tergantung konteks:
 - **Grup (17)**: `info_grup`, `daftar_anggota`, `cek_strike`, `jadikan_admin`, `cabut_admin`, `keluarkan_member`, `tambah_member`, `link_undangan_grup`, `cabut_link_undangan`, `permintaan_gabung`, `setujui_gabung`, `tolak_gabung`, `ubah_subjek_grup`, `ubah_deskripsi_grup`, `kunci_grup`, `batasi_info_grup`, `atur_pesan_hilang_grup`
 - **Owner (16)**: `ubah_nama_bot`, `ubah_status_teks`, `lihat_username`, `cek_username`, `pasang_username`, `hapus_username`, `atur_mode_hilang`, `lihat_privasi`, `atur_privasi`, `lihat_daftar_blokir`, `blokir_kontak`, `buka_blokir_kontak`, `atur_chat`, `buat_grup`, `gabung_grup`, `tinggalkan_grup`
 
-Total 49 tool untuk owner di grup; 32 untuk member grup; 31 untuk owner di DM; 16 untuk member di DM.
+Total 49 tool untuk owner di grup; 33 untuk admin grup; 19 untuk member biasa di grup; 32 untuk owner di DM; 16 untuk member di DM. Tool admin/pengaturan grup hanya didaftarkan untuk role yang diizinkan `moderation.groupAdminTools`.
 
 ### Guardrail tool
 
 - `kick`, `promote`, `demote` melewati mode moderasi dan batas kick/jam.
 - Perubahan pengaturan grup hanya dieksekusi saat `mode: auto` dan bot admin.
+- Tool admin/pengaturan grup (kick, promote/demote, tambah member, ubah subjek/deskripsi, kunci grup, atur pesan hilang, kelola undangan/permintaan gabung) hanya tersedia untuk **owner atau admin grup** sesuai `moderation.groupAdminTools` (default `owner+admin`).
+- Otorisasi dilakukan di sisi backend (`src/authz.js`), bukan mengandalkan prompt: peran peminta ditentukan dari event zapo dan metadata grup, dicek saat tool didaftarkan (non-authorized tidak melihat tool-nya), dicek ulang di setiap handler, dan dicek lagi di `Moderator.requestAction`/`execute`. Permintaan yang ditolak dicatat di `audit_log` (`denied-*`) dan dilaporkan ke owner.
 - Tool owner hanya tersedia untuk nomor owner.
 - Target owner, admin grup, whitelist, dan akun bot sendiri selalu ditolak.
 - `tinggalkan_grup` wajib konfirmasi persis `TINGGALKAN`.
@@ -519,7 +522,9 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 - Pesan dikirim ke provider LLM saat persona/moderator LLM aktif. Matikan dengan `persona.enabled: false` dan `moderation.llmJudge: "off"` jika tidak ingin pesan keluar.
 - Stiker diunduh dari Telegram memakai token bot; file disimpan lokal.
 - Tool owner (privasi, blokir, ubah profil, keluar grup) hanya bisa dipanggil dari pesan nomor owner.
-- Tetap waspada prompt injection dari pesan orang lain di grup; guardrail tool membatasi aksi berbahaya, tetapi review log secara berkala.
+- Tool admin grup (kick, promote/demote, pengaturan grup) hanya bisa dipanggil atas permintaan owner atau admin grup; peran peminta diverifikasi di kode (`src/authz.js`), dicek di tool handler, dan dicek lagi di `Moderator`, jadi prompt injection yang membuat LLM memanggil tool tetap ditolak backend.
+- Moderasi otomatis (source `auto`) dikecualikan dari cek peminta karena berasal dari sistem sendiri, bukan dari pesan member.
+- Tetap waspada prompt injection untuk tool baca data (`info_grup`, `daftar_anggota`, `cek_strike`) dan review log secara berkala.
 
 ---
 
@@ -529,11 +534,12 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 npm test
 ```
 
-93 unit test (`node --test`) mencakup:
+107 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
 - loop agent + tool calling, batas bubble, guardrail tool grup
+- otorisasi peminta: role owner/admin/member, tool admin grup hanya untuk owner/admin, penolakan di `Moderator.requestAction`/`execute` untuk member biasa, pengecualian moderasi otomatis (`source: auto`)
 - wrapper WA (kirim, quote, mention, stiker, poll, reaksi)
 - klien LLM: retry jaringan, retry 5xx, tidak retry 400, timeout, penolakan temperature, pembatas konkurensi
 - picker emosi stiker dan hub realtime

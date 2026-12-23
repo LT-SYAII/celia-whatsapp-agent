@@ -1,4 +1,5 @@
 import { decideAction, FloodTracker, judgeMessage, ruleCheck } from './moderation.js'
+import { canUseGroupAdminTools, describeRole, resolveRequesterRole } from './authz.js'
 import { jidToPhone, mentionTag, nowSec, phoneToJid, sameUser } from './util.js'
 import { error, log } from './log.js'
 
@@ -113,7 +114,8 @@ export class Moderator {
         memberJid: senderJid,
         action: 'kick',
         reason: `strike ${total}/${cfg.kickAt}: ${reasonText}`,
-        requestedBy: 'celia'
+        requestedBy: 'celia',
+        source: 'auto'
       })
     }
   }
@@ -146,11 +148,64 @@ export class Moderator {
   }
 
   /**
+   * Verifikasi peminta aksi admin di sisi backend (bukan mengandalkan LLM).
+   * `source: 'auto'` hanya untuk moderasi otomatis.
+   */
+  async authorizeRequester({ groupJid, requestedBy, source = 'agent' }) {
+    if (source === 'auto') return { ok: true, role: 'system' }
+    if (!requestedBy) return { ok: false, role: 'unknown' }
+
+    const metadata = await this.wa.metadata?.(groupJid, { fresh: true }).catch(() => null)
+    const role = resolveRequesterRole({
+      metadata,
+      senderJid: requestedBy,
+      ownerNumbers: this.config.ownerNumbers
+    })
+    return {
+      ok: canUseGroupAdminTools(role, this.config.moderation.groupAdminTools),
+      role
+    }
+  }
+
+  async #denyRequest({ groupJid, memberJid, action, reason, requestedBy, role }) {
+    this.store.audit({
+      groupJid,
+      actor: requestedBy || 'unknown',
+      action: `denied-${action}`,
+      target: memberJid,
+      detail: `peminta ${describeRole(role || 'unknown')}: ${reason}`
+    })
+    log(
+      `[ditolak] ${action} ${jidToPhone(memberJid)} oleh ${jidToPhone(requestedBy)} (${describeRole(role)}): bukan owner/admin`
+    )
+    await this.notifyOwnersThrottled(
+      `denied:${groupJid}:${requestedBy}:${action}`,
+      `Permintaan ${action} untuk ${jidToPhone(memberJid)} di grup ${groupJid} ditolak: peminta ${describeRole(role || 'unknown')}, bukan owner/admin grup.`
+    )
+    return {
+      ok: false,
+      message: 'GAGAL: hanya owner atau admin grup yang boleh meminta aksi ini.'
+    }
+  }
+
+  /**
    * Jalankan aksi destruktif sesuai mode: dry-run (log saja),
    * approve (minta persetujuan owner), atau auto (langsung).
    */
-  async requestAction({ groupJid, memberJid, action, reason, requestedBy = 'celia' }) {
+  async requestAction({
+    groupJid,
+    memberJid,
+    action,
+    reason,
+    requestedBy = 'celia',
+    source = 'agent'
+  }) {
     if (this.wa.isBot(memberJid)) return { ok: false, message: 'Tidak bisa menindak diri sendiri.' }
+
+    const auth = await this.authorizeRequester({ groupJid, requestedBy, source })
+    if (!auth.ok) {
+      return this.#denyRequest({ groupJid, memberJid, action, reason, requestedBy, role: auth.role })
+    }
 
     const mode = this.getMode()
 
@@ -188,10 +243,30 @@ export class Moderator {
       return { ok: true, message: `Menunggu persetujuan owner (#${id}).` }
     }
 
-    return this.execute({ groupJid, memberJid, action, reason, requestedBy })
+    return this.execute({
+      groupJid,
+      memberJid,
+      action,
+      reason,
+      requestedBy,
+      source
+    })
   }
 
-  async execute({ groupJid, memberJid, action, reason, requestedBy = 'celia', pendingId = null }) {
+  async execute({
+    groupJid,
+    memberJid,
+    action,
+    reason,
+    requestedBy = 'celia',
+    pendingId = null,
+    source = 'agent'
+  }) {
+    const auth = await this.authorizeRequester({ groupJid, requestedBy, source })
+    if (!auth.ok) {
+      return this.#denyRequest({ groupJid, memberJid, action, reason, requestedBy, role: auth.role })
+    }
+
     const cfg = this.config.moderation
 
     if (action === 'kick') {

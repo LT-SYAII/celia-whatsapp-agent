@@ -6,7 +6,10 @@ function setup({ isGroup = true, senderJid = '6282222222222@s.whatsapp.net' } = 
   const calls = []
   const socketCalls = []
   const kv = new Map()
-  const config = { ownerNumbers: ['6281111111111'], moderation: { whitelist: [] } }
+  const config = {
+    ownerNumbers: ['6281111111111'],
+    moderation: { whitelist: [], groupAdminTools: 'owner+admin' }
+  }
   const wa = {
     isBot: (jid) => String(jid).startsWith('628999'),
     isBotAdmin: async () => true,
@@ -95,7 +98,7 @@ function setup({ isGroup = true, senderJid = '6282222222222@s.whatsapp.net' } = 
 }
 
 test('tool grup hanya tersedia di grup', () => {
-  assert.ok(setup({ isGroup: true }).tools.length >= 30)
+  assert.ok(setup({ isGroup: true, senderJid: '6281111111111@s.whatsapp.net' }).tools.length >= 30)
   assert.equal(setup({ isGroup: false }).tools.some((t) => t.schema.function.name === 'info_grup'), false)
 })
 
@@ -159,8 +162,76 @@ test('kirim_stiker mengirim file stiker yang dipilih', async () => {
   assert.equal(call[2], '/tmp/stiker.webp')
 })
 
+test('tool admin grup ditolak untuk member biasa (default-deny backend)', () => {
+  const member = setup({ isGroup: true, senderJid: '6282222222222@s.whatsapp.net' })
+  for (const name of [
+    'keluarkan_member',
+    'jadikan_admin',
+    'cabut_admin',
+    'tambah_member',
+    'kunci_grup',
+    'ubah_subjek_grup',
+    'link_undangan_grup'
+  ]) {
+    assert.equal(member.byName(name), undefined, `${name} tidak boleh tersedia untuk member biasa`)
+  }
+  // tool baca-saja tetap ada
+  assert.ok(member.byName('info_grup'))
+  assert.ok(member.byName('daftar_anggota'))
+  assert.ok(member.byName('cek_strike'))
+})
+
+test('tool admin grup tersedia untuk admin grup dan owner', () => {
+  const admin = setup({ isGroup: true, senderJid: '6283333333333@s.whatsapp.net' })
+  const owner = setup({ isGroup: true, senderJid: '6281111111111@s.whatsapp.net' })
+  for (const tools of [admin, owner]) {
+    assert.ok(tools.byName('keluarkan_member'))
+    assert.ok(tools.byName('jadikan_admin'))
+    assert.ok(tools.byName('ubah_subjek_grup'))
+  }
+})
+
+test('groupAdminTools: owner memblokir admin grup', () => {
+  const calls = []
+  const moderator = {
+    getMode: () => 'auto',
+    requestAction: async (args) => {
+      calls.push(args)
+      return { ok: true, message: 'ok' }
+    }
+  }
+  const tools = buildAgentTools({
+    wa: {
+      isBot: () => false,
+      isBotAdmin: async () => true,
+      client: {}
+    },
+    moderator,
+    store: null,
+    config: {
+      ownerNumbers: ['6281111111111'],
+      moderation: { whitelist: [], groupAdminTools: 'owner' }
+    },
+    chatJid: '1203@g.us',
+    senderJid: '6283333333333@s.whatsapp.net',
+    isGroup: true,
+    metadata: {
+      participants: [
+        {
+          jid: '6283333333333@s.whatsapp.net',
+          phoneNumber: '6283333333333@s.whatsapp.net',
+          isAdmin: true
+        }
+      ]
+    },
+    event: { key: { remoteJid: '1203@g.us', id: 'IN1' } }
+  })
+  assert.equal(tools.some((t) => t.schema.function.name === 'keluarkan_member'), false)
+  assert.equal(calls.length, 0)
+})
+
 test('keluarkan_member menolak owner, admin grup, dan bot', async () => {
-  const { byName, calls } = setup()
+  const { byName, calls } = setup({ senderJid: '6283333333333@s.whatsapp.net' })
   const kick = byName('keluarkan_member')
   assert.match(await kick.handler({ nomor: '6281111111111', alasan: 'x' }), /owner/)
   assert.match(await kick.handler({ nomor: '6283333333333', alasan: 'x' }), /admin/)
@@ -169,17 +240,18 @@ test('keluarkan_member menolak owner, admin grup, dan bot', async () => {
 })
 
 test('keluarkan_member meneruskan aksi ke Moderator untuk member biasa', async () => {
-  const { byName, calls } = setup()
+  const { byName, calls } = setup({ senderJid: '6283333333333@s.whatsapp.net' })
   const result = await byName('keluarkan_member').handler({ nomor: '6282222222222', alasan: 'spam' })
   assert.match(result, /aksi kick/)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].action, 'kick')
   assert.equal(calls[0].memberJid, '6282222222222@s.whatsapp.net')
   assert.equal(calls[0].groupJid, '1203@g.us')
+  assert.equal(calls[0].source, 'agent')
 })
 
 test('jadikan_admin menolak yang sudah admin', async () => {
-  const { byName } = setup()
+  const { byName } = setup({ senderJid: '6283333333333@s.whatsapp.net' })
   assert.match(
     await byName('jadikan_admin').handler({ nomor: '6283333333333', alasan: 'x' }),
     /sudah admin/

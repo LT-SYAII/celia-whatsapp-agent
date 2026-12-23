@@ -39,6 +39,7 @@
   },
   "moderation": {
     "enabled": true,
+    "groupAdminTools": "owner+admin",
     "warnAt": 2,
     "kickAt": 5,
     "strikeExpiryDays": 7,
