@@ -173,6 +173,10 @@ Alur satu pesan masuk:
 9. kirim balasan (multi-bubble) + stiker opsional; refleksi hasil interaksi disimpan ringkas
 ```
 
+Proses latar (tidak memblokir pengiriman balasan):
+- ringkasan chat, refleksi gaya, dan ekstraksi semantik/profil per anggota berjalan batch dengan lease + cursor di `learning_state`;
+- tick otonom tiap 5 menit menjalankan review self-governance, expiry/pemangkasan pengetahuan lama, dan pertimbangan inisiatif sosial. Timer ini dibatasi lease, rate limit, jam tenang, dan batas per tick.
+
 ---
 
 ## Struktur proyek
@@ -293,6 +297,7 @@ Untuk moderasi, jadikan akun bot admin di grup target.
 | `LLM_API_KEY` | untuk AI | `sk-...` | Rahasia, jangan di-commit |
 | `LLM_MODEL` | untuk AI | `gpt-4o-mini` | Nama model di provider |
 | `LLM_TIMEOUT_MS` | tidak | `60000` | Timeout request LLM |
+| `CELIA_TIMEZONE` | tidak | `Asia/Makassar` | Override timezone IANA (mengalahkan config/timezone otomatis) |
 | `OWNER_NUMBERS` | disarankan | `6281234567890,62898...` | Nomor owner, pisahkan koma |
 | `PAIRING_PHONE` | tidak | `6281234567890` | Nomor bot untuk pairing code; kosong = QR |
 | `TRANSCRIBE_BASE_URL` | tidak | `https://api.openai.com/v1` | Endpoint transkripsi |
@@ -304,13 +309,13 @@ Tanpa LLM, Celia tetap terhubung: moderasi berbasis aturan berjalan, tetapi bala
 
 ### `config/config.json`
 
-Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasia.
+Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasia. Kolom **Default** mengikuti `DEFAULTS` di `src/config.js`; `config/config.json` di repo ini meng-override beberapa nilai (antara lain `mode: "auto"`, `persona.stickerOnEveryReply: true`, `llm.dailyTokenBudget: 3000000`, `llm.groupDailyTokenBudget: 1000000`).
 
 | Key | Default | Keterangan |
 |---|---|---|
 | `botName` | `Celia` | Nama yang dipakai untuk mengundangnya di chat |
 | `ownerNumbers` | `[]` | Nomor owner; hanya mereka yang mendapat tool owner |
-| `mode` | `auto` | `dry-run` / `approve` / `auto` (lihat [Moderasi](#moderasi-grup)) |
+| `mode` | `dry-run` | `dry-run` / `approve` / `auto` (lihat [Moderasi](#moderasi-grup)); `config/config.json` repo ini memakai `auto` |
 | `pairingPhone` | `""` | Bisa diisi dari env `PAIRING_PHONE` |
 | `timezone` | `""` | IANA timezone (mis. `Asia/Makassar`); kosong = otomatis dari kode negara nomor bot |
 | `persona.enabled` | `true` | Balasan persona |
@@ -359,11 +364,12 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.initiative.quietHoursEnd` | `7` | Akhir jam tenang |
 | `persona.initiative.maxCandidatesPerTick` | `3` | Maksimal inisiatif per tick otonom (5 menit) |
 | `persona.replyDelayMs` | `[1200, 3500]` | Jeda mengetik acak |
-| `persona.groupCooldownSec` | `20` | Cooldown balasan per grup |
+| `persona.groupCooldownSec` | `8` | Cooldown balasan per grup |
 | `persona.readReceipts` | `true` | Tandai pesan dibaca sebelum balas |
 | `persona.multiBubble` | `true` | Pecah balasan panjang jadi beberapa bubble |
 | `persona.maxBubbles` | `2` | Maksimal bubble per balasan |
-| `persona.stickerOnEveryReply` | `true` | Kirim stiker setiap balasan (untuk menguji) |
+| `persona.stickerOnEveryReply` | `false` | Kirim stiker setiap balasan (untuk menguji); `config/config.json` repo ini `true` |
+| `persona.stickerReplyToSticker` | `true` | Balas stiker dengan stiker (tetap disertai teks) |
 | `persona.debounceMs` | `2500` | Jeda penggabungan pesan beruntun |
 | `persona.debounceMaxWaitMs` | `6000` | Batas maksimal menunggu sebelum membalas |
 | `persona.summaryEnabled` | `true` | Ringkasan konteks bergulir |
@@ -373,8 +379,9 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.ownerOnlyDMs` | `false` | Batasi DM hanya owner |
 | `persona.autonomy.enabled` | `true` | Ikut obrolan grup secara otonom |
 | `persona.autonomy.level` | `high` | Label otonomi percakapan (bukan izin admin tak terbatas) |
-| `persona.autonomy.minIntervalSec` | `120` | Jeda minimal antar pertimbangan per grup |
-| `persona.autonomy.maxRepliesPerHour` | `6` | Batas balasan otonom per jam per grup |
+| `persona.autonomy.minIntervalSec` | `45` | Jeda minimal antar pertimbangan per grup |
+| `persona.autonomy.maxRepliesPerHour` | `12` | Batas balasan otonom per jam per grup |
+| `persona.autonomy.mediaChance` | `0.25` | Peluang pesan bermedia memicu otonomi saat prefilter aktif |
 | `persona.autonomy.prefilter` | `true` | Saring pesan murah sebelum LLM |
 | `persona.autonomy.keywords` | `[]` | Kata kunci tambahan pemicu |
 | `persona.selfLearn.enabled` | `true` | Belajar gaya grup dari event pesan |
@@ -384,8 +391,11 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.followUpMaxPerHour` | `2` | Maksimal tindak lanjut per jam per chat |
 | `persona.reminderMaxPerDay` | `5` | Maksimal pengingat per chat per 24 jam |
 | `persona.memoryRetentionDays` | `90` | Umur data memori sebelum dibersihkan otomatis |
-| `llm.dailyTokenBudget` | `0` | Batas token LLM per hari global (`0` = tanpa batas) |
-| `llm.groupDailyTokenBudget` | `0` | Batas token LLM per hari per chat (`0` = tanpa batas) |
+| `llm.dailyTokenBudget` | `0` | Batas token LLM per hari global (`0` = tanpa batas); `config/config.json` repo ini `3000000` |
+| `llm.groupDailyTokenBudget` | `0` | Batas token LLM per hari per chat (`0` = tanpa batas); `config/config.json` repo ini `1000000` |
+| `llm.baseUrl` | `https://api.openai.com/v1` | Endpoint kompatibel OpenAI (env `LLM_BASE_URL`) |
+| `llm.model` | `""` | Nama model (env `LLM_MODEL`) |
+| `llm.apiKey` | `""` | API key provider (env `LLM_API_KEY`; jangan di-commit) |
 | `llm.budgetWarnRatio` | `0.8` | Rasio pemakaian yang memicu peringatan owner |
 | `moderation.enabled` | `true` | Moderasi grup |
 | `moderation.warnAt` | `2` | Poin untuk teguran |
@@ -406,9 +416,9 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `groups.accessMode` | `invited` | `invited` (grup tempat Celia diundang boleh berinteraksi) atau `allowlist` (hanya `groups.allowList`, fail-closed) |
 | `groups.allowList` | `[]` | JID grup yang diizinkan eksplisit; dipakai di mode `allowlist` (atau sebagai daftar eksplisit di mode `invited`) |
 | `groups.blockList` | `[]` | JID grup/kontak yang selalu ditolak |
-| `telegram.stickerSets` | 4 set anime | Nama set stiker Telegram |
-| `telegram.maxPerSet` | `40` | Batas stiker per set |
-| `llm.maxTokens` | `300` | Token maksimal balasan |
+| `telegram.stickerSets` | `["marinkitagawas2"]` | Nama set stiker Telegram |
+| `telegram.maxPerSet` | `120` | Batas stiker per set |
+| `llm.maxTokens` | `2048` | Token maksimal balasan |
 | `llm.temperature` | `0.8` | Kreativitas balasan |
 | `llm.timeoutMs` | `60000` | Timeout request |
 | `llm.maxRetries` | `2` | Retry kegagalan sementara |
@@ -443,7 +453,7 @@ Tiga lapis:
 
 **Adaptasi gaya per chat**: setiap kali membalas, Celia menganalisis register percakapan itu sendiri (panjang pesan khas, rasio huruf kecil, slang yang dipakai, kepadatan emoji, formalitas) lalu menyuntikkannya ke prompt. Di grup yang penuh "jir/wkwk" dia ikut santai; di chat formal dia mengurangi slang, emoji, kaomoji, dan stiker. Lihat `src/style.js`.
 
-**Belajar sendiri dari event pesan**: setiap pesan member memperbarui agregat gaya di tabel `chat_style` (panjang, slang, emoji, pertanyaan, contoh pesan). Setiap `persona.selfLearn.reflectEvery` pesan (default 60), LLM merenungkan statistik itu dan menulis catatan gaya grup yang disimpan permanen dan dipakai pada balasan berikutnya. Jadi Celia makin mengenal kebiasaan tiap grup seiring waktu, bukan hanya dari 20 pesan terakhir.
+**Belajar sendiri dari event pesan**: setiap pesan member memperbarui agregat gaya di tabel `chat_style` (panjang, slang, emoji, pertanyaan, contoh pesan; contoh yang terdeteksi sensitif tidak disimpan). Setiap `persona.selfLearn.reflectEvery` pesan (default 60), LLM merenungkan statistik itu dan menulis catatan gaya grup yang disimpan permanen dan dipakai pada balasan berikutnya. Profil member diisi lewat ekstraksi terstruktur berbasis bukti (`SemanticExtractor` → `adaptive_knowledge` → konsolidasi `member_profile`), dengan provenance, confidence, dan validasi kutipan pesan sumber. Jadi Celia makin mengenal kebiasaan tiap grup seiring waktu, bukan hanya dari 20 pesan terakhir.
 
 Belajar persona dari ekspor chat:
 
@@ -477,7 +487,9 @@ Efeknya nyata ke perilaku:
 - Reaksi negatif berulang ke pesan Celia juga menurunkan mood; permintaan maaf atau sikap baik memulihkannya pelan-pelan.
 - `lupakan chat ini` menghapus mood chat itu juga; `status` menampilkan mood saat ini.
 
-Implementasi: `src/mood.js` (deteksi perlakuan, decay, prompt), dipakai di `src/index.js`, `src/discuss.js`, dan `src/persona.js`.
+Sejak Phase 5, `MoodEngine.noteExperience()` juga memperbarui mood dari hasil refleksi: kesalahan yang terverifikasi menurunkan mood, interaksi sukses menaikkan sedikit, sedangkan kegagalan provider dan feedback negatif tanpa verifikasi tidak dianggap kesalahan Celia. Ini representasi simulasi keadaan emosional, bukan klaim kesadaran subjektif.
+
+Implementasi: `src/mood.js` (deteksi perlakuan, decay, prompt, `noteExperience`), dipakai di `src/index.js`, `src/discuss.js`, dan `src/persona.js`.
 
 ---
 
@@ -492,7 +504,7 @@ Fase 1 (persistent memory), Fase 2 (social intelligence), Fase 3 (cognitive engi
 - **Retrieval** (`src/memory/retrieval.js`): mengambil pesan terbaru + episode relevan dengan filter `chatJid`, peserta, tipe, dan rentang waktu; skor deterministik (relevansi teks, waktu, importance, confidence), limit hasil, dan terisolasi antarchat/antaranggota. Tidak memakai embedding/vector database. `Discussion` sudah memakainya saat menyusun balasan (`recallEpisodes`): episode relevan untuk chat tsb dan melibatkan pengirim disisipkan ke prompt lewat `formatEpisodePrompt`, lengkap dengan tanggal, confidence, dan catatan bahwa episode bukan kepastian.
 - **Siklus hidup**: `clearMemory()`, `clearChatData()`, `pruneOldMemory()`, dan pemangkasan riwayat `appendMemory()` menghapus episode yatim dan memperbarui `source_memory_ids`; junction table memakai foreign key `ON DELETE CASCADE`.
 - Setiap pesan yang diproses disimpan ke `chat_memory` (maksimal 200 baris per chat). Saat restart, riwayat dimuat kembali otomatis.
-- Konteks yang dikirim ke LLM: transkrip terbaru + konteks realtime + catatan media. Gunakan `lupakan chat ini` dari owner untuk menghapus memori, episode, relasi sosial, pola interaksi, batasan, kesinambungan, ringkasan, profil, gaya, feedback, pengingat, dan mood chat tersebut — termasuk konteks working memory di RAM.
+- Konteks yang dikirim ke LLM: transkrip terbaru + konteks realtime + catatan media. Gunakan `lupakan chat ini` dari owner untuk menghapus memori, episode, tujuan, keputusan/refleksi kognitif, pengetahuan adaptif, strategi, inisiatif, relasi sosial, pola interaksi, batasan, kesinambungan, ringkasan, profil, gaya, feedback, pengingat, dan mood chat tersebut — termasuk konteks working memory di RAM.
 
 ---
 
@@ -641,7 +653,7 @@ Total 49 tool untuk owner di grup; 33 untuk admin grup; 19 untuk member biasa di
 - **Debounce**: pesan beruntun dari pengirim yang sama digabung (2,5 detik, maksimal 6 detik) lalu dibalas sekali.
 - **Ringkasan konteks bergulir**: percakapan lama diringkas LLM tiap 40 pesan dan disimpan di `chat_summary`, jadi konteks panjang tidak hilang.
 - **Anti-ulang**: beberapa balasan terakhir Celia disertakan di prompt sebagai larangan gaya yang sama.
-- **Profil member**: tiap 40 pesan seorang member, LLM merangkum fakta tahan lama tentangnya di `member_profile`.
+- **Profil member**: tiap `profileEvery` pesan seorang member, `SemanticExtractor` mengekstrak fakta/preferensi terstruktur dengan bukti pesan sumber, lalu `KnowledgeConsolidator` menulis fakta berconfidence cukup ke `member_profile`. Semua bukti dan provenance tetap di `adaptive_knowledge`.
 - **Feedback reaksi**: reaksi ke pesan Celia disimpan di `chat_feedback`; reaksi negatif berulang membuat Celia mengurangi stiker/emoji dan memendekkan gaya.
 - **Mood**: perlakukan lawan bicara (pujian, makian, reaksi) menaikkan/menurunkan mood Celia; lihat bagian [Mood Celia](#mood-celia).
 - **Koreksi**: kalau member mengirim "eh maksudnya..." saat Celia masih menyusun jawaban, pesan itu dicatat sebagai koreksi dan tidak memicu balasan dobel.
@@ -649,7 +661,7 @@ Total 49 tool untuk owner di grup; 33 untuk admin grup; 19 untuk member biasa di
 - **Media yang di-quote**: gambar, stiker, dan voice note yang dibalas (bukan hanya pesan langsung) ikut dibaca.
 - **Pengingat**: tulis `ingetin aku jam 19.30 buat kerja` atau `ingatkan aku 10 menit lagi minum obat`. Di DM siapa pun boleh; di grup hanya owner/admin grup. Pengingat dikirim otomatis oleh penjadwal yang cek tiap 15 detik.
 - **Tindak lanjut proaktif**: pertanyaan grup yang tidak dijawab siapa pun dan tidak memicu Celia akan dipertimbangkan ulang setelah 3 menit (maks 2/jam per chat).
-- **Pemeliharaan memori**: memori, ringkasan, dan profil lebih dari 90 hari dibersihkan otomatis tiap jam; pengiriman ulang pesan dengan ID WhatsApp yang sama tidak dicatat dua kali.
+- **Pemeliharaan memori**: memori, ringkasan, dan profil lebih dari 90 hari dibersihkan otomatis tiap jam; pengetahuan adaptif non-aktif (expired/superseded) lebih dari `persona.learning.retentionDays` dibersihkan tick otonom tiap 5 menit; pengiriman ulang pesan dengan ID WhatsApp yang sama tidak dicatat dua kali.
 
 ## Kontrol owner tanpa perintah
 
@@ -661,7 +673,7 @@ lanjut                   aktifkan lagi
 mode dry-run|approve|auto
 stiker on|off           kirim stiker tiap balasan
 otonomi on|off           ikut obrolan grup secara otonom
-lupakan chat ini         hapus memori, episode, ringkasan, profil, gaya, feedback, pengingat, mood chat ini (termasuk di RAM)
+lupakan chat ini         hapus memori, episode, tujuan, keputusan/refleksi kognitif, pengetahuan adaptif, strategi, inisiatif, ringkasan, profil, gaya, feedback, pengingat, mood chat ini (termasuk konteks di RAM)
 status                    ringkasan status + token hari ini
 bantuan                   daftar perintah
 ```
@@ -672,7 +684,7 @@ Perintah ini hanya dikenali dari pengirim yang terverifikasi sebagai owner (buka
 
 - Setiap panggilan LLM mencatat `prompt_tokens`/`completion_tokens` ke tabel `llm_usage` per hari dan per chat.
 - Saat pemakaian mencapai `llm.budgetWarnRatio` dan saat habis, owner mendapat DM (di-throttle 10 menit).
-- Saat budget global habis: balasan dihentikan kecuali pesan owner; moderasi LLM, refleksi, ringkasan, dan profil berhenti.
+- Saat budget global habis: balasan dihentikan kecuali pesan owner; moderasi LLM, refleksi gaya berbasis LLM, ringkasan, dan ekstraksi profil berhenti. Reflection/self-governance deterministik tetap bisa berjalan tanpa panggilan LLM.
 - Saat budget grup habis: balasan di grup itu berhenti, grup lain tetap jalan.
 
 ## Moderasi grup
@@ -735,7 +747,7 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 - **Timeout**: default 60 detik (`llm.timeoutMs`).
 - **Batas konkurensi**: default 2 request bersamaan; sisanya antre.
 - **Adaptasi provider**: jika provider menolak `temperature` (sebagian model reasoning hanya menerima 1), request diulang tanpa parameter itu dan diingat untuk seterusnya.
-- **Single-flight per chat**: satu permintaan per chat agar tidak dobel balasan.
+- **Antrean per chat**: maksimal 2 permintaan per chat (satu berjalan + satu menunggu) agar tidak dobel balasan.
 
 ---
 
@@ -764,7 +776,7 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 | `member_relationships` | Relasi antaranggota per chat: tipe, sumber, bukti, confidence, importance, conflict |
 | `episode_members` | Relasi episode ↔ anggota (FK cascade ke episode) |
 | `interaction_patterns` | Pola komunikasi & topik per chat+anggota dengan hitungan/importance |
-| `member_boundaries` | Batasan/preferensi eksplisit per chat+anggota |
+| `member_boundaries` | Batasan/preferensi eksplisit per chat+anggota + provenance, confidence, evidence, expiry |
 | `conversation_continuity` | Topik aktif/sebelumnya dan waktu interaksi per chat+anggota |
 | `goals` | Tujuan percakapan/sementara/jangka panjang per chat+anggota, status, expiry, episode |
 | `cognitive_decisions` | Ringkasan keputusan kognitif (intent, aksi, keyakinan, alasan, rencana ringkas) — tanpa CoT mentah |
@@ -848,7 +860,7 @@ Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim p
 | Gejala | Penyebab umum | Solusi |
 |---|---|---|
 | `fetch failed` / timeout LLM | Jaringan putus, provider lambat | Sudah ada retry; cek log cause, naikkan `llm.timeoutMs`, pastikan endpoint bisa diakses |
-| Bot tidak membalas di grup | Tidak di-mention, cooldown, otonomi dibatasi, atau `[SKIP]` | Mention nama/JID-nya, balas pesannya, cek log `[putuskan]` dan `[llm]` |
+| Bot tidak membalas di grup | Tidak di-mention, cooldown, otonomi dibatasi, keputusan kognitif `defer`, pesan ambigu, atau `[SKIP]` | Mention nama/JID-nya, balas pesannya, cek log `[putuskan]`, `[kognitif]`, dan `[llm]` |
 | Bot tidak membalas DM | `ownerOnlyDMs` aktif dan pengirim bukan owner | Ubah `persona.ownerOnlyDMs` |
 | Tidak ada teguran padahal melanggar | Bot bukan admin | Jadikan admin; metadata cache 60 detik |
 | Kick tidak jalan | Mode bukan `auto`, atau bot bukan admin, atau target admin/whitelist | Cek log `[moderasi]`/`[dry-run]`, ubah `mode`, cek `!` guardrail |
@@ -857,6 +869,8 @@ Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim p
 | Voice note tidak dibaca | `TRANSCRIBE_*` kosong | Isi endpoint transkripsi |
 | Sesi logout | Unlink dari HP | Hapus `data/zapo.sqlite`, pairing ulang |
 | Grup diabaikan | `groups.accessMode` = `allowlist` tetapi JID grup tidak ada di `groups.allowList`, atau chat ada di `groups.blockList` | Tambahkan JID ke `allowList`, ubah `accessMode` ke `invited`, atau hapus dari `blockList` |
+| Inisiatif sosial tidak terkirim | `persona.initiative.enabled: false`, jam tenang, batas harian/jeda, belum dibalas, batasan anggota, atau `accessMode`/`blockList` | Cek konfigurasi `persona.initiative.*`, `groups.*`, `social_initiatives`, dan log `[inisiatif]` |
+| Profil/preferensi member tidak berubah | `profilesEnabled`/`learning.enabled` mati, LLM nonaktif, bukti kutipan tidak valid, atau job sedang backoff | Cek log `[belajar]`/`[profil]`, tabel `learning_state` (`last_error`, `retry_after`), dan `adaptive_knowledge` |
 
 Debug cepat: jalankan dengan log lengkap di terminal, semua tahap pesan tercetak (`[masuk]`, `[putuskan]`, `[llm]`, `[tool]`, `[kirim]`, `[stiker]`).
 
@@ -868,16 +882,17 @@ Debug cepat: jalankan dengan log lengkap di terminal, semua tahap pesan tercetak
 - Aksi admin butuh bot sebagai admin; beberapa grup memakai skema ID LID yang bisa mempersulit deteksi bila metadata tidak tersedia.
 - Video dan dokumen belum dianalisis isinya.
 - Transkripsi voice note butuh endpoint eksternal.
-- Konteks otonomi disimpan di memori (bukan database) dan reset saat restart; memori chat & data sosial bersifat persisten di SQLite.
-- Ekstraksi relasi/topik sosial masih berbasis pola kalimat terbatas (belum memakai LLM untuk mengekstrak relasi atau episode); API modul siap dipakai untuk ekstraksi lanjutan.
+- Penghitung/guard in-flight (mis. `lastAttemptAt`, debounce, timer follow-up) masih di memori dan reset saat restart; memori chat, sosial, kognitif, adaptive, goals, strategi, dan log inisiatif persisten di SQLite.
+- Ekstraksi semantik fakta/preferensi sudah memakai LLM terstruktur (`SemanticExtractor`); ekstraksi relasi/topik sosial dan episode masih heuristik berbasis pola kalimat, dengan API modul siap dipakai untuk ekstraksi lanjutan.
 - Reasoning kognitif memakai satu panggilan LLM terstruktur per balasan (plus panggilan balasan); biaya token tambahan dapat dimatikan lewat `persona.cognitive.enabled: false`.
 - Reflection bersifat deterministik berbasis sinyal hasil eksekusi; belum ada evaluator LLM terpisah untuk menilai kualitas semantik balasan, dan `correction_unaddressed`/`style_mismatch` bergantung pada sinyal outcome yang diberikan pemanggil.
 - Deteksi informasi sensitif/kredensial/injection berbasis pola regex + prompt + validasi bukti; tidak ada jaminan 100% untuk semua variasi bahasa.
-- Scheduler pembelajaran dipicu oleh pesan masuk (bukan loop periodik); job yang gagal akan dicoba lagi pada pesan berikutnya setelah backoff. Batas ekstraksi memakai LLM yang sama dengan konfigurasi utama.
+- Job ekstraksi/ringkasan dipicu oleh pesan masuk (bukan loop per pesan); tick otonom 5 menit hanya menjalankan review self-governance, expiry/pemangkasan, dan inisiatif sosial. Job yang gagal dicoba ulang setelah backoff. Batas ekstraksi memakai LLM yang sama dengan konfigurasi utama.
 - Ekstraksi episode/relasi masih melalui API modul (belum ada extractor LLM otomatis).
 - Nada sosial, deteksi sarkasme, dan penilaian keamanan berbasis heuristik teks yang konservatif; tidak klaim pemahaman psikologis sempurna.
 - Inisiatif sosial dipicu timer 5 menit + state SQLite (bukan proses selalu-hidup); hanya berjalan saat proses bot hidup dan lolos seluruh batas.
 - Strategi self-governance dievaluasi dari refleksi deterministik; belum ada evaluator LLM terpisah untuk menilai kualitas semantik balasan.
+- Perubahan `groups.accessMode: "invited"` dan inisiatif sosial belum diuji live di WhatsApp pada repo ini; verifikasi dilakukan lewat unit/integration test dengan fake provider dan SQLite.
 - Belum ada dashboard web; semuanya lewat terminal dan WhatsApp.
 
 ---
