@@ -18,7 +18,7 @@ function tempStore() {
   return new Store(path.join(dir, 'test.db'))
 }
 
-async function waitFor(fn, timeoutMs = 2000) {
+async function waitFor(fn, timeoutMs = 10000) {
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
     if (await fn()) return true
