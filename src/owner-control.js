@@ -74,7 +74,8 @@ export async function runOwnerCommand({
   moderator,
   discussion,
   groupSettings,
-  budget
+  budget,
+  mood = null
 }) {
   const { command, value } = parsed
   const settings = groupSettings?.get?.(chatJid) || null
@@ -124,9 +125,10 @@ export async function runOwnerCommand({
 
     case 'forget': {
       const result = store.clearChatData?.(chatJid) || {}
+      mood?.reset?.(chatJid)
       discussion?.resetContext?.(chatJid)
       const total = Object.values(result).reduce((sum, n) => sum + Number(n || 0), 0)
-      return `Oke, aku lupakan chat ini ya. ${total} data (memori, ringkasan, profil, gaya, feedback, pengingat) dihapus.`
+      return `Oke, aku lupakan chat ini ya. ${total} data (memori, ringkasan, profil, gaya, feedback, pengingat, mood) dihapus.`
     }
 
     case 'status': {
@@ -144,6 +146,10 @@ export async function runOwnerCommand({
       ]
       if (usage) {
         lines.push(`Token hari ini: ${usage.total.toLocaleString('id-ID')} (${usage.calls} panggilan LLM)`)
+      }
+      if (mood?.get) {
+        const currentMood = mood.get(chatJid)
+        lines.push(`Mood Celia${isGroup ? ' di grup ini' : ''}: ${currentMood.label} (${currentMood.score}/100)`)
       }
       if (groupSettings?.list) {
         const count = groupSettings.list().length

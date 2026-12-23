@@ -8,7 +8,7 @@ Celia adalah agen AI yang hidup di akun WhatsApp Anda. Dia bisa ikut ngobrol den
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 135 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 141 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -27,6 +27,7 @@ Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**
 - [Konfigurasi](#konfigurasi)
 - [Pairing dan sesi](#pairing-dan-sesi)
 - [Persona](#persona)
+- [Mood Celia](#mood-celia)
 - [Memori dan konteks](#memori-dan-konteks)
 - [Media: gambar, voice note, dokumen](#media-gambar-voice-note-dokumen)
 - [Stiker anime](#stiker-anime)
@@ -48,14 +49,14 @@ Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**
 
 | Kategori | Kemampuan |
 |---|---|
-| **Persona** | Meniru gaya menulis pemilik akun; punya karakter sendiri (feminin, penasaran, empatik, suka kaomoji dan stiker anime) |
+| **Persona** | Meniru gaya menulis pemilik akun; punya karakter sendiri (feminin, penasaran, empatik, suka kaomoji dan stiker anime), anti gaya chatbot |
 | **Diskusi** | Membalas DM, merespons mention, membalas orang yang meng-quote pesannya, ikut obrolan grup secara otonom dengan keputusan `[SKIP]` |
 | **Moderasi** | Sistem strike: deteksi link, kata kasar, flood, + penilaian konteks LLM; peringatan lalu kick |
 | **Admin grup** | Kick, promote/demote, tambah member, setujui/tolak permintaan gabung, ubah subjek/deskripsi, kunci grup, atur pesan hilang, kelola undangan |
 | **Agent tools** | 49 tool di atas socket zapo: pesan, reaksi, poll, stiker, profil, privasi, blokir, pengaturan chat, grup, dan lainnya |
 | **Media** | Vision gambar, transkripsi voice note (opsional), deteksi video/dokumen |
 | **Memori** | Riwayat percakapan per chat disimpan di SQLite dan dimuat lagi setelah restart |
-| **Ekspresi** | Emoji, kaomoji, multi-bubble reply, stiker anime otomatis (bisa diatur) |
+| **Ekspresi** | Emoji, kaomoji, multi-bubble reply, stiker anime otomatis (bisa diatur), mood yang naik/turun sesuai perlakukan orang |
 | **Realtime** | Mengetahui siapa sedang mengetik/merekam, jumlah online, anggota join/keluar/promote |
 | **Operasional** | Reconnect otomatis, retry LLM, batas konkurensi, log proses, audit log aksi admin |
 
@@ -195,7 +196,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   135 unit test (node:test)
+├── test/                   141 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -369,6 +370,27 @@ Ekspor chat: WhatsApp > buka chat > titik tiga > Lainnya > Ekspor chat > Tanpa m
 
 ---
 
+## Mood Celia
+
+Celia punya skor mood `0-100` per chat (disimpan di tabel `chat_mood`, default netral `55`), bukan sekadar gaya tulisan:
+
+- **Naik** saat dipuji, diucapkan terima kasih, dimintai maaf, diperhatikan, atau diberi reaksi positif ke pesannya.
+- **Turun** saat dihina, diremehkan (misal disebut bot/chatbot), disuruh diam/diabaikan, atau diberi reaksi negatif.
+- Di grup, hanya pesan yang jelas ditujukan ke Celia (mention, balasan ke pesannya, atau menyebut namanya) yang dihitung; di DM semua pesan dihitung.
+- Mood meluncur kembali ke netral perlahan (1 poin per 20 menit) supaya tidak dendam selamanya.
+- Lima level: `ceria banget` (≥80), `senang` (≥66), `biasa aja` (≥45), `jengkel` (≥26), `kesal` (<26).
+
+Efeknya nyata ke perilaku:
+
+- Prompt sistem menyertakan mood saat ini + arahan nada; saat mood rendah Celia menjawab lebih singkat, datar, dan tanpa emoji/kaomoji, tapi tetap sopan dan tidak membalas menghina.
+- Saat mood di bawah netral, stiker otomatis diblokir dan Celia tidak ikut obrolan grup secara otonom (masih membalas kalau di-mention/dibalas).
+- Reaksi negatif berulang ke pesan Celia juga menurunkan mood; permintaan maaf atau sikap baik memulihkannya pelan-pelan.
+- `lupakan chat ini` menghapus mood chat itu juga; `status` menampilkan mood saat ini.
+
+Implementasi: `src/mood.js` (deteksi perlakuan, decay, prompt), dipakai di `src/index.js`, `src/discuss.js`, dan `src/persona.js`.
+
+---
+
 ## Memori dan konteks
 
 - Setiap pesan yang diproses disimpan ke tabel `chat_memory` (maksimal 200 baris per chat).
@@ -439,6 +461,7 @@ Total 49 tool untuk owner di grup; 33 untuk admin grup; 19 untuk member biasa di
 - **Anti-ulang**: beberapa balasan terakhir Celia disertakan di prompt sebagai larangan gaya yang sama.
 - **Profil member**: tiap 40 pesan seorang member, LLM merangkum fakta tahan lama tentangnya di `member_profile`.
 - **Feedback reaksi**: reaksi ke pesan Celia disimpan di `chat_feedback`; reaksi negatif berulang membuat Celia mengurangi stiker/emoji dan memendekkan gaya.
+- **Mood**: perlakukan lawan bicara (pujian, makian, reaksi) menaikkan/menurunkan mood Celia; lihat bagian [Mood Celia](#mood-celia).
 - **Koreksi**: kalau member mengirim "eh maksudnya..." saat Celia masih menyusun jawaban, pesan itu dicatat sebagai koreksi dan tidak memicu balasan dobel.
 - **Tag emosi stiker**: `npm run tag-stickers` menilai tiap stiker dengan vision dan menyimpan label emosi, sehingga stiker yang dikirim cocok dengan emosinya.
 - **Media yang di-quote**: gambar, stiker, dan voice note yang dibalas (bukan hanya pesan langsung) ikut dibaca.
@@ -456,7 +479,7 @@ lanjut                   aktifkan lagi
 mode dry-run|approve|auto
 stiker on|off           kirim stiker tiap balasan
 otonomi on|off           ikut obrolan grup secara otonom
-lupakan chat ini         hapus memori, ringkasan, profil, gaya, feedback, pengingat chat ini
+lupakan chat ini         hapus memori, ringkasan, profil, gaya, feedback, pengingat, mood chat ini
 status                    ringkasan status + token hari ini
 bantuan                   daftar perintah
 ```
@@ -514,7 +537,7 @@ Disarankan: `dry-run` → amati log → `auto` dengan `groups.allowList` dan `wh
 3. Grup ada di `autoChatGroups` (peluang `replyChance`).
 4. Otonomi: pesan terasa menarik (panjang ≥8 karakter, bukan basa-basi, ada `?`, keyword, atau cukup panjang), lalu LLM memutuskan dan boleh menolak dengan `[SKIP]`.
 
-Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `maxRepliesPerHour` balasan.
+Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `maxRepliesPerHour` balasan. Saat mood Celia di bawah netral (`jengkel`/`kesal`), otonomi dan tindak lanjut proaktif dimatikan sementara; dia tetap membalas mention dan balasan ke pesannya.
 
 **Event realtime** (`src/realtime.js`): `chatstate` (sedang mengetik/merekam), `presence` (jumlah online), `group` (join/keluar/promote/subjek), `call`. Informasi ini disisipkan ke prompt sehingga Celia tahu suasana chat saat itu.
 
@@ -552,6 +575,7 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 | `llm_usage` | Pemakaian token LLM per hari dan per chat |
 | `reminders` | Pengingat dari percakapan |
 | `chat_feedback` | Hitungan reaksi positif/negatif per chat |
+| `chat_mood` | Skor mood Celia per chat + alasan terakhir + waktu update |
 
 `data/zapo.sqlite` menyimpan sesi WhatsApp (auth, signal keys, app state). Jangan pernah membagikan kedua file ini.
 
@@ -578,7 +602,7 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 npm test
 ```
 
-135 unit test (`node --test`) mencakup:
+141 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -592,6 +616,7 @@ npm test
 - resolusi timezone dari kode negara
 - pengaturan per grup, budget token global/grup + alert, pengingat, kontrol owner bahasa natural
 - kepekaan situasi (waktu lokal, suasana chat, pertanyaan belum dijawab, ambient realtime)
+- mood Celia: deteksi pujian/hinaan, reaksi, drift ke netral, persistensi SQLite, prompt mood, blokir stiker/otonomi saat mood rendah
 - tool baca: `daftar_anggota` khusus owner/admin, `cek_strike` diri sendiri untuk member, `info_akun` khusus owner, audit `[baca]`
 - pemeliharaan memori dan pembersihan data per chat
 - pemuatan persona/karakter dan penyusunan system prompt

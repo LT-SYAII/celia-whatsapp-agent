@@ -119,6 +119,13 @@ CREATE TABLE IF NOT EXISTS chat_feedback (
   last_emoji TEXT,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS chat_mood (
+  chat_jid TEXT PRIMARY KEY,
+  score INTEGER NOT NULL DEFAULT 55,
+  last_reason TEXT,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
 `
 
 export class Store {
@@ -530,6 +537,29 @@ export class Store {
     return this.getFeedback(chatJid)
   }
 
+  // ---------- mood ----------
+
+  getMood(chatJid) {
+    return this.db.prepare('SELECT * FROM chat_mood WHERE chat_jid = ?').get(chatJid)
+  }
+
+  setMood({ chatJid, score, reason = null, at = nowSec() }) {
+    this.db
+      .prepare(
+        `INSERT INTO chat_mood (chat_jid, score, last_reason, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(chat_jid) DO UPDATE SET
+           score = excluded.score,
+           last_reason = excluded.last_reason,
+           updated_at = excluded.updated_at`
+      )
+      .run(chatJid, score, reason, at)
+    return this.getMood(chatJid)
+  }
+
+  clearMood(chatJid) {
+    return Number(this.db.prepare('DELETE FROM chat_mood WHERE chat_jid = ?').run(chatJid).changes)
+  }
+
   // ---------- pemeliharaan memori ----------
 
   pruneOldMemory(cutoffSec) {
@@ -560,7 +590,8 @@ export class Store {
       profiles: Number(db.prepare('DELETE FROM member_profile WHERE chat_jid = ?').run(chatJid).changes),
       style: Number(db.prepare('DELETE FROM chat_style WHERE chat_jid = ?').run(chatJid).changes),
       feedback: Number(db.prepare('DELETE FROM chat_feedback WHERE chat_jid = ?').run(chatJid).changes),
-      reminders: Number(db.prepare('DELETE FROM reminders WHERE chat_jid = ?').run(chatJid).changes)
+      reminders: Number(db.prepare('DELETE FROM reminders WHERE chat_jid = ?').run(chatJid).changes),
+      mood: Number(db.prepare('DELETE FROM chat_mood WHERE chat_jid = ?').run(chatJid).changes)
     }
   }
 }

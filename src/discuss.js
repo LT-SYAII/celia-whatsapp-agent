@@ -32,12 +32,13 @@ export function isInterestingMessage(text, keywords = []) {
  * balasan persona, dengan tool calling bila tool tersedia.
  */
 export class Discussion {
-  constructor({ config, llm, persona, wa, store = null }) {
+  constructor({ config, llm, persona, wa, store = null, mood = null }) {
     this.config = config
     this.llm = llm
     this.persona = persona
     this.wa = wa
     this.store = store
+    this.mood = mood
     this.contexts = new Map()
     this.loaded = new Set()
     this.botSentIds = new Set()
@@ -159,6 +160,13 @@ export class Discussion {
     }
     const f = this.#feedback(chatJid)
     log(`[feedback] ${chatJid}: ${positive ? 'positif' : 'negatif'} ${emoji} (${f?.positif || 0}/${f?.negatif || 0})`)
+
+    const moodChange = this.mood?.noteReaction?.({ chatJid, positive, emoji })
+    if (moodChange?.changed) {
+      log(
+        `[mood] ${chatJid}: ${moodChange.state.label} (${moodChange.state.score}) - ${moodChange.reason}`
+      )
+    }
   }
 
   #feedback(chatJid) {
@@ -222,6 +230,9 @@ export class Discussion {
     // walau cooldown grup sedang aktif.
     if (repliedToBot || (quotedParticipant && this.wa.isBot(quotedParticipant))) return true
     if (mentioned) return true
+
+    // Saat mood sedang jengkel/kesal, Celia tidak proaktif ikut obrolan grup.
+    if (this.mood?.allowsAutonomy?.(chatJid) === false) return false
 
     if (
       this.config.persona.groupCooldownSec &&
@@ -330,6 +341,7 @@ export class Discussion {
     const memberProfile = senderJid ? this.store?.getMemberProfile?.(chatJid, senderJid) : null
     const feedback = this.#feedback(chatJid)
     const feedbackMood = this.feedbackMood(chatJid)
+    const moodPrompt = this.mood?.formatPrompt?.(chatJid) || ''
     const recentSent = this.recentSent.get(chatJid) || []
     const usageContext = { chatJid, purpose: 'reply' }
 
@@ -375,7 +387,7 @@ export class Discussion {
         content: buildSystemPrompt({
           persona: this.persona,
           config: this.config,
-          chat: { groupName, situation }
+          chat: { groupName, situation, mood: moodPrompt }
         })
       },
       {

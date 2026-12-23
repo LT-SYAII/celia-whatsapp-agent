@@ -35,13 +35,16 @@ test('buildSystemPrompt menyertakan karakter, profil, dan aturan identitas', () 
   const prompt = buildSystemPrompt({
     persona: { profile: 'santai', character: 'feminin dan penasaran', examples: ['iya nih'] },
     config,
-    chat: { groupName: 'Grup Uji' }
+    chat: { groupName: 'Grup Uji', mood: 'Skor mood: 66/100 (senang).' }
   })
 
   assert.match(prompt, /feminin dan penasaran/)
   assert.match(prompt, /Profil gaya menulis/)
   assert.match(prompt, /Jangan pernah menyebut dirimu AI/)
   assert.match(prompt, /alasan manusiawi/)
+  assert.match(prompt, /bukan customer service/)
   assert.match(prompt, /Grup Uji/)
   assert.match(prompt, /iya nih/)
+  assert.match(prompt, /## Mood Celia saat ini/)
+  assert.match(prompt, /66\/100 \(senang\)/)
 })

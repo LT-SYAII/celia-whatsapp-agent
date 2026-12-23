@@ -36,7 +36,12 @@ function makeEnv() {
   const discussion = { resetContext: (jid) => clears.push(`ctx:${jid}`) }
   const moderator = { store: { listPending: () => [] } }
   const budget = { usageToday: () => ({ total: 1234, calls: 5 }) }
-  return { config, store, groupSettings, discussion, moderator, budget, kv, clears, group }
+  const moodResets = []
+  const mood = {
+    get: () => ({ score: 39, level: 'jengkel', label: 'jengkel' }),
+    reset: (jid) => moodResets.push(jid)
+  }
+  return { config, store, groupSettings, discussion, moderator, budget, mood, kv, clears, group, moodResets }
 }
 
 test('parseOwnerCommand mengenali perintah owner bahasa natural', () => {
@@ -103,6 +108,7 @@ test('forget menghapus data chat dan konteks', async () => {
   })
   assert.match(reply, /lupakan/i)
   assert.deepEqual(env.clears, ['1@g.us', 'ctx:1@g.us'])
+  assert.deepEqual(env.moodResets, ['1@g.us'])
 })
 
 test('status menampilkan token hari ini dan budget', async () => {
@@ -115,5 +121,6 @@ test('status menampilkan token hari ini dan budget', async () => {
   })
   assert.match(reply, /Status Celia/)
   assert.match(reply, /Token hari ini: 1\.234/)
+  assert.match(reply, /Mood Celia di grup ini: jengkel \(39\/100\)/)
   assert.match(reply, /Timezone: Asia\/Jakarta/)
 })

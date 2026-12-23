@@ -18,6 +18,7 @@ import { BudgetGuard } from './budget.js'
 import { ReminderService } from './reminders.js'
 import { parseOwnerCommand, runOwnerCommand } from './owner-control.js'
 import { analyzeSituation, formatSituation } from './situation.js'
+import { MoodEngine } from './mood.js'
 import { canUseGroupAdminTools, resolveRequesterRole } from './authz.js'
 import {
   detectReplyToBot,
@@ -47,6 +48,7 @@ if (savedGlobalMode && ['dry-run', 'approve', 'auto'].includes(savedGlobalMode))
 }
 
 const groupSettings = new GroupSettings({ store, config })
+const mood = new MoodEngine({ store })
 const realtime = new RealtimeHub()
 const stickerLibrary = new StickerLibrary({
   token: config.telegram.token,
@@ -207,6 +209,7 @@ function scheduleFollowUp({ chatJid, payload, settings }) {
 
   const times = recentFollowUps(chatJid)
   if (times.length >= config.persona.followUpMaxPerHour) return
+  if (mood.allowsAutonomy(chatJid) === false) return
 
   const timer = setTimeout(async () => {
     followUps.delete(chatJid)
@@ -221,6 +224,7 @@ function scheduleFollowUp({ chatJid, payload, settings }) {
 
     const currentSettings = groupSettings.get(chatJid)
     if (!currentSettings?.autonomy?.enabled) return
+    if (mood.allowsAutonomy(chatJid) === false) return
 
     const budgetCheck = budget.check({ chatJid, priority: false, purpose: 'reply' })
     if (!budgetCheck.allowed) return
@@ -368,16 +372,19 @@ async function respond(batch) {
   }
 
   // Stiker selalu dikirim SETELAH teks, tidak pernah sendiri.
+  // Saat mood Celia sedang jengkel/kesal, stiker tidak dikirim.
   let sticker = null
+  const moodAllowsSticker = mood.allowsSticker(chatJid)
   if (toolState.stickerRequested) {
-    sticker = stickerLibrary.pick(toolState.stickerEmotion || '')
+    sticker = moodAllowsSticker ? stickerLibrary.pick(toolState.stickerEmotion || '') : null
   } else if (
     shouldSendSticker({
       stickerOnEveryReply: settings.stickerOnEveryReply,
       stickerReplyToSticker: settings.stickerReplyToSticker,
       mediaKind: media?.kind
     }) &&
-    discussion.feedbackMood(chatJid) !== 'kurangi'
+    discussion.feedbackMood(chatJid) !== 'kurangi' &&
+    moodAllowsSticker
   ) {
     sticker = stickerLibrary.pick('')
   }
@@ -430,7 +437,7 @@ async function handleMessage(msg) {
     if (targetId && emoji && discussion.isBotSent(targetId) && !seenReactions.has(dedupeKey)) {
       seenReactions.add(dedupeKey)
       if (seenReactions.size > 500) seenReactions.delete(seenReactions.values().next().value)
-      const negative = ['👎', '😡', '🤮', '💩', '😤', '🙄'].some((e) => emoji.includes(e))
+      const negative = ['👎', '😡', '🤮', '💩', '😤', '🙄', '😒', '🤬'].some((e) => emoji.includes(e))
       discussion.noteReaction({ chatJid, positive: !negative, emoji, messageId: targetId })
     }
     return
@@ -492,7 +499,8 @@ async function handleMessage(msg) {
         moderator,
         discussion,
         groupSettings,
-        budget
+        budget,
+        mood
       })
       await wa.send(chatJid, { text: replyText, quote: msg }).catch((e) => warn('Gagal kirim balasan owner:', e.message))
       discussion.record(chatJid, { name: config.botName, text: replyText, senderJid: wa.botJid })
@@ -555,6 +563,17 @@ async function handleMessage(msg) {
     isBot: (jid) => wa.isBot(jid),
     isBotSent: (id) => discussion.isBotSent(id)
   })
+
+  // Mood Celia naik/turun sesuai cara lawan bicara memperlakukannya.
+  if (text) {
+    const directedAtBot = !isGroup || mentioned || repliedToBot
+    const moodChange = mood.noteTreatment({ chatJid, text, directedAtBot })
+    if (moodChange.changed) {
+      log(
+        `[mood] ${chatJid}: ${moodChange.state.label} (${moodChange.state.score}) - ${moodChange.reason}`
+      )
+    }
+  }
 
   const settings = isGroup ? groupSettings.get(chatJid) : null
   const key = `${chatJid}:${senderJid}`
@@ -653,7 +672,7 @@ async function setupConnection() {
   })
 
   wa = new WA(connection.client)
-  discussion = new Discussion({ config, llm, persona, wa, store })
+  discussion = new Discussion({ config, llm, persona, wa, store, mood })
   wa.onSent = (sent) => discussion.markBotSent(sent?.id)
   moderator = new Moderator({
     config,
