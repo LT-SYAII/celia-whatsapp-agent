@@ -51,6 +51,15 @@ export function pickStickerFromIndex(index, emotion, random = Math.random) {
   return all[Math.floor(random() * all.length)]
 }
 
+/** Putuskan apakah perlu mengirim stiker: selalu (uji) atau saat lawan kirim stiker. */
+export function shouldSendSticker({
+  stickerOnEveryReply = false,
+  stickerReplyToSticker = true,
+  mediaKind = null
+} = {}) {
+  return Boolean(stickerOnEveryReply || (stickerReplyToSticker && mediaKind === 'sticker'))
+}
+
 /**
  * Koleksi stiker WebP yang diunduh dari Telegram dan dikonversi ke format
  * stiker WhatsApp (512x512, WebP < 100KB) memakai ffmpeg.

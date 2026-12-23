@@ -40,6 +40,7 @@ Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**
 - [Troubleshooting](#troubleshooting)
 - [Batasan yang diketahui](#batasan-yang-diketahui)
 - [Ide pengembangan](#ide-pengembangan)
+- [Lisensi](#lisensi)
 
 ---
 
@@ -584,3 +585,9 @@ Debug cepat: jalankan dengan log lengkap di terminal, semua tahap pesan tercetak
 - Dukungan multi-nomor/multi-sesi.
 - Analisis dokumen PDF dan video.
 - E2E test dengan `@zapo-js/fake-server`.
+
+---
+
+## Lisensi
+
+MIT - lihat [LICENSE](./LICENSE). Copyright (c) 2026 LT-SYAII.

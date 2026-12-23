@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Celia - AI agent for WhatsApp: persona chat + group moderation",
+  "license": "MIT",
   "engines": {
     "node": ">=22"
   },

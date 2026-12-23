@@ -23,6 +23,7 @@ const DEFAULTS = {
     multiBubble: true,
     maxBubbles: 2,
     stickerOnEveryReply: false,
+    stickerReplyToSticker: true,
     debounceMs: 2500,
     debounceMaxWaitMs: 6000,
     summaryEnabled: true,

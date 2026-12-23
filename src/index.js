@@ -11,7 +11,7 @@ import { createWhatsAppConnection } from './whatsapp.js'
 import { detectMedia, toImageDataUrl, transcribeAudio } from './media.js'
 import { buildAgentTools } from './tools.js'
 import { RealtimeHub } from './realtime.js'
-import { StickerLibrary } from './stickers.js'
+import { StickerLibrary, shouldSendSticker } from './stickers.js'
 import { resolveTimezone } from './timezone.js'
 import {
   detectReplyToBot,
@@ -226,8 +226,16 @@ async function respond(batch) {
     await wa.send(chatJid, { text: bubble, quote: index === 0 ? event : null })
   }
 
-  // Untuk memastikan jalur stiker benar-benar jalan di WhatsApp.
-  if (config.persona.stickerOnEveryReply && stickerLibrary.enabled) {
+  // Kirim stiker: selalu (mode uji) atau saat lawan bicara mengirim stiker,
+  // supaya percakapan tidak berhenti.
+  if (
+    shouldSendSticker({
+      stickerOnEveryReply: config.persona.stickerOnEveryReply,
+      stickerReplyToSticker: config.persona.stickerReplyToSticker,
+      mediaKind: media?.kind
+    }) &&
+    stickerLibrary.enabled
+  ) {
     const sticker = stickerLibrary.pick('')
     if (sticker) {
       try {

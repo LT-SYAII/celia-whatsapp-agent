@@ -16,6 +16,7 @@
     "multiBubble": true,
     "maxBubbles": 2,
     "stickerOnEveryReply": true,
+    "stickerReplyToSticker": true,
     "debounceMs": 2500,
     "debounceMaxWaitMs": 6000,
     "summaryEnabled": true,
