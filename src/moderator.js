@@ -204,6 +204,22 @@ export class Moderator {
   }
 
   /**
+   * Target yang tidak boleh ditindak lewat jalur apa pun (termasuk execute langsung).
+   * @returns {string|null} alasan penolakan
+   */
+  targetGuard(groupJid, memberJid) {
+    if (this.wa.isBot(memberJid)) return 'tidak bisa menindak akun bot sendiri.'
+    if ((this.config.ownerNumbers || []).some((number) => sameUser(memberJid, number))) {
+      return 'target adalah owner bot.'
+    }
+    const settings = this.settingsFor(groupJid)
+    if ((settings.whitelist || []).some((number) => sameUser(memberJid, number))) {
+      return 'target ada di whitelist moderasi.'
+    }
+    return null
+  }
+
+  /**
    * Jalankan aksi destruktif sesuai mode: dry-run (log saja),
    * approve (minta persetujuan owner), atau auto (langsung).
    */
@@ -215,7 +231,8 @@ export class Moderator {
     requestedBy = 'celia',
     source = 'agent'
   }) {
-    if (this.wa.isBot(memberJid)) return { ok: false, message: 'Tidak bisa menindak diri sendiri.' }
+    const targetError = this.targetGuard(groupJid, memberJid)
+    if (targetError) return { ok: false, message: `GAGAL: ${targetError}` }
 
     const auth = await this.authorizeRequester({ groupJid, requestedBy, source })
     if (!auth.ok) {
@@ -223,11 +240,12 @@ export class Moderator {
     }
 
     const mode = this.getMode(groupJid)
+    const auditActor = source === 'auto' ? 'celia' : requestedBy || 'unknown'
 
     if (mode === 'dry-run') {
       this.store.audit({
         groupJid,
-        actor: 'celia',
+        actor: auditActor,
         action: `would-${action}`,
         target: memberJid,
         detail: reason
@@ -247,7 +265,7 @@ export class Moderator {
       const id = this.store.createPending({ groupJid, memberJid, action, reason })
       this.store.audit({
         groupJid,
-        actor: 'celia',
+        actor: auditActor,
         action: `request-${action}`,
         target: memberJid,
         detail: `#${id} ${reason}`
@@ -277,9 +295,48 @@ export class Moderator {
     pendingId = null,
     source = 'agent'
   }) {
+    const targetError = this.targetGuard(groupJid, memberJid)
+    if (targetError) return { ok: false, message: `GAGAL: ${targetError}` }
+
     const auth = await this.authorizeRequester({ groupJid, requestedBy, source })
     if (!auth.ok) {
       return this.#denyRequest({ groupJid, memberJid, action, reason, requestedBy, role: auth.role })
+    }
+
+    const auditActor = source === 'auto' ? 'celia' : requestedBy || 'unknown'
+    const mode = this.getMode(groupJid)
+    if (mode !== 'auto') {
+      this.store.audit({
+        groupJid,
+        actor: auditActor,
+        action: `denied-${action}`,
+        target: memberJid,
+        detail: `eksekusi langsung ditolak: mode moderasi "${mode}" (butuh alur persetujuan)`
+      })
+      return {
+        ok: false,
+        message: `GAGAL: mode moderasi "${mode}" tidak mengizinkan eksekusi langsung.`
+      }
+    }
+
+    if (pendingId != null) {
+      const pending = this.store.getPending?.(pendingId)
+      if (
+        !pending ||
+        pending.status !== 'pending' ||
+        pending.group_jid !== groupJid ||
+        pending.member_jid !== memberJid ||
+        pending.action !== action
+      ) {
+        this.store.audit({
+          groupJid,
+          actor: auditActor,
+          action: `denied-${action}`,
+          target: memberJid,
+          detail: `pending action #${pendingId} tidak valid atau sudah selesai`
+        })
+        return { ok: false, message: 'GAGAL: permintaan persetujuan tidak valid.' }
+      }
     }
 
     const cfg = this.config.moderation

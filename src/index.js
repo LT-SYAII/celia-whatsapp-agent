@@ -20,7 +20,7 @@ import { parseOwnerCommand, runOwnerCommand } from './owner-control.js'
 import { analyzeSituation, formatSituation } from './situation.js'
 import { MoodEngine } from './mood.js'
 import { EpisodicMemory } from './memory/episodic.js'
-import { canUseGroupAdminTools, resolveRequesterRole } from './authz.js'
+import { canUseGroupAdminTools, isGroupAllowed, resolveRequesterRole } from './authz.js'
 import {
   detectReplyToBot,
   extractText,
@@ -420,8 +420,8 @@ async function handleMessage(msg) {
   if (!chatJid || chatJid === 'status@broadcast') return
 
   const isGroup = Boolean(msg.key.isGroup)
-  if (isGroup && allowedGroups.size && !allowedGroups.has(chatJid)) {
-    log(`[lewati] grup ${chatJid} tidak ada di allowList`)
+  if (isGroup && !isGroupAllowed(chatJid, allowedGroups)) {
+    log(`[lewati] grup ${chatJid} tidak ada di allowList (fail-closed)`)
     return
   }
 

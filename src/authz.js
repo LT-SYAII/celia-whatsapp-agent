@@ -38,6 +38,22 @@ export function canUseGroupAdminTools(role, setting = 'owner+admin') {
   return role === 'owner' || role === 'admin'
 }
 
+/**
+ * Group allowlist bersifat fail-closed: grup hanya diproses jika JID-nya
+ * tercantum eksplisit di allowList. Daftar kosong berarti tidak ada grup
+ * yang diizinkan (bukan "semua grup").
+ * @param {string} chatJid
+ * @param {Iterable<string>} allowList
+ * @returns {boolean}
+ */
+export function isGroupAllowed(chatJid, allowList = []) {
+  const target = normalizeJid(chatJid)
+  if (!target) return false
+  const allowed = [...(allowList || [])].map((jid) => normalizeJid(jid)).filter(Boolean)
+  if (!allowed.length) return false
+  return allowed.includes(target)
+}
+
 export function describeRole(role) {
   if (role === 'owner') return 'owner'
   if (role === 'admin') return 'admin grup'
