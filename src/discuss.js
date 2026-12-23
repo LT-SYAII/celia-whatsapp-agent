@@ -1,7 +1,7 @@
 import { buildSystemPrompt } from './persona.js'
 import { log } from './log.js'
 import { normalizeJid, rand } from './util.js'
-import { analyzeStyle, formatStyleHint } from './style.js'
+import { analyzeStyle, formatStyleHint, pickStyleExamples } from './style.js'
 import { runAgent } from './agent.js'
 
 /**
@@ -187,7 +187,8 @@ export class Discussion {
     mediaNote = '',
     ambient = '',
     allowSkip = false,
-    isReplyToBot = false
+    isReplyToBot = false,
+    quotedText = ''
   }) {
     this.#hydrate(chatJid)
     const entries = this.contexts.get(chatJid) || []
@@ -195,11 +196,19 @@ export class Discussion {
 
     const transcript = entries.map((e) => `${e.name}: ${e.text}`).join('\n').slice(-6000)
     const styleEntries = entries.filter((entry) => entry.name !== this.config.botName).slice(-20)
-    const styleHint = formatStyleHint(analyzeStyle(styleEntries))
+    const styleHint = formatStyleHint(
+      analyzeStyle(styleEntries),
+      pickStyleExamples(styleEntries.slice(-25), 5)
+    )
     const promptText = [
       `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
       transcript,
       styleHint,
+      quotedText ? `\n[Pesan yang dibalas]: "${quotedText}"` : '',
+      quotedText
+        ? 'Jawab pesan yang dibalas itu, nyambung dengan pesan terakhir. Jangan bahas topik lain.'
+        : '',
+      'Fokus ke pesan terakhir. Jangan mengarang topik, nama, atau detail yang tidak ada di transkrip.',
       ambient ? `\n${ambient}` : '',
       mediaNote ? `\nCatatan media: ${mediaNote}` : '',
       '',

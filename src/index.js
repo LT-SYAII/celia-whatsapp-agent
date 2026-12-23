@@ -92,6 +92,9 @@ async function handleMessage(msg) {
   const ctxInfo = getContextInfo(msg.message)
   const mentionedJid = (ctxInfo?.mentionedJid || []).map(normalizeJid).filter(Boolean)
   const quotedParticipant = normalizeJid(ctxInfo?.participant)
+  const quotedText = ctxInfo?.quotedMessage
+    ? extractText(ctxInfo.quotedMessage).trim().slice(0, 300)
+    : ''
   const senderName = msg.pushName || jidToPhone(senderJid)
 
   log(
@@ -212,7 +215,8 @@ async function handleMessage(msg) {
       mediaNote,
       ambient: realtime.ambient(chatJid),
       allowSkip,
-      isReplyToBot: repliedToBot
+      isReplyToBot: repliedToBot,
+      quotedText
     })
     if (!reply) {
       await wa.stopTyping(chatJid)

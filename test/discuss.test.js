@@ -125,12 +125,14 @@ test('generateReply menyisipkan hint gaya chat ke prompt', async () => {
   const reply = await discussion.generateReply({
     chatJid: '1203@g.us',
     senderName: 'Andi',
-    isReplyToBot: true
+    isReplyToBot: true,
+    quotedText: 'pesan lama yang dibalas'
   })
   assert.equal(reply, 'iya nih')
   assert.match(captured[1].content, /Gaya chat/)
   assert.match(captured[1].content, /Nada: santai/)
   assert.match(captured[1].content, /balasan untuk pesanmu sendiri/)
+  assert.match(captured[1].content, /\[Pesan yang dibalas\]: "pesan lama yang dibalas"/)
 })
 
 

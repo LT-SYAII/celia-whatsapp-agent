@@ -119,8 +119,25 @@ export function analyzeStyle(entries = []) {
   }
 }
 
+/** Ambil beberapa contoh pesan pendek member untuk ditiru panjang & nadanya. */
+export function pickStyleExamples(entries = [], limit = 5) {
+  const seen = new Set()
+  const out = []
+  for (const entry of entries) {
+    const text = String(entry?.text ?? '').trim()
+    if (!text || text.startsWith('[')) continue
+    if (text.length > 120) continue
+    const key = text.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(text)
+    if (out.length >= limit) break
+  }
+  return out
+}
+
 /** Ubah hasil analisis menjadi instruksi singkat untuk prompt LLM. */
-export function formatStyleHint(profile) {
+export function formatStyleHint(profile, examples = []) {
   if (!profile || profile.sampleSize < 2) {
     return '[Gaya chat] Belum banyak sampel. Ikuti nada lawan bicara, tetap santai dan singkat.'
   }
@@ -139,9 +156,27 @@ export function formatStyleHint(profile) {
     `- Slang yang dipakai: ${profile.slang.length ? profile.slang.join(', ') : 'tidak ada'}`,
     `- Emoji: ${profile.emojiRate > 0.4 ? 'sering' : profile.emojiRate > 0.15 ? 'sesekali' : 'jarang'}`,
     `- Nada: ${profile.tone}`,
-    `- ${Math.round(profile.questionRate * 100)}% pesan berupa pertanyaan`
+    `- ${Math.round(profile.questionRate * 100)}% pesan berupa pertanyaan`,
+    `- Panjang balasanmu: ${
+      profile.medianLength <= 25
+        ? 'maksimal satu kalimat pendek'
+        : profile.medianLength <= 60
+          ? 'maksimal dua kalimat pendek'
+          : 'boleh dua-tiga kalimat'
+    }`
   ]
 
+  if (examples.length) {
+    lines.push(
+      `- Contoh pesan member (tiru panjang & nadanya, jangan salin isinya): ${examples
+        .map((example) => `"${example}"`)
+        .join('  ')}`
+    )
+  }
+
+  if (profile.emojiRate < 0.15) {
+    lines.push('- Chat ini jarang memakai emoji: hindari emoji dan kaomoji.')
+  }
   if (profile.tone === 'formal') {
     lines.push('- Chat ini formal: kurangi slang, emoji, kaomoji, dan stiker.')
   } else if (profile.tone === 'santai') {
