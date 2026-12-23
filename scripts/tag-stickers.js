@@ -11,7 +11,7 @@ const run = promisify(execFile)
 const LABELS = [...Object.keys(EMOTION_EMOJIS), 'netral']
 const indexPath = path.join(ROOT_DIR, 'data', 'stickers', 'index.json')
 const tmpDir = path.join('/tmp', 'opencode', 'sticker-tags')
-const batchSize = Math.max(1, Number(process.env.TAG_BATCH) || 8)
+const batchSize = Math.max(1, Number(process.env.TAG_BATCH) || 6)
 
 if (!fs.existsSync(indexPath)) {
   console.error('index.json stiker belum ada. Jalankan: npm run stickers')
@@ -98,7 +98,7 @@ for (let i = 0; i < pending.length; i += batchSize) {
           ]
         }
       ],
-      maxTokens: 300,
+      maxTokens: 1200,
       temperature: 0
     })
     done += applyLabels(chunk, parseLabels(out))
@@ -121,11 +121,12 @@ for (let i = 0; i < pending.length; i += batchSize) {
               ]
             }
           ],
-          maxTokens: 20,
+          maxTokens: 300,
           temperature: 0
         })
-        const label = String(out ?? '').toLowerCase().trim()
-        if (LABELS.includes(label)) {
+        const raw = String(out ?? '').toLowerCase()
+        const label = LABELS.find((candidate) => new RegExp(`\\b${candidate}\\b`).test(raw))
+        if (label) {
           entry.emotion = label
           done += 1
         }
