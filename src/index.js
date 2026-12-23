@@ -145,7 +145,7 @@ async function respond(batch) {
   let imageDataUrl = null
   let mediaNote = ''
 
-  if (media?.kind === 'image') {
+  if (media?.kind === 'image' || media?.kind === 'sticker') {
     if (config.llm.vision) {
       try {
         const bytes = await wa.downloadBytes(mediaEvent || event, {
@@ -153,10 +153,10 @@ async function respond(batch) {
         })
         imageDataUrl = toImageDataUrl(bytes, media.mimetype)
       } catch (e) {
-        mediaNote = `[gagal membaca gambar: ${e.message}]`
+        mediaNote = `[gagal membaca ${media.kind}: ${e.message}]`
       }
     } else {
-      mediaNote = '[gambar diterima, vision nonaktif]'
+      mediaNote = `[${media.kind} diterima, vision nonaktif]`
     }
   } else if (media?.kind === 'audio') {
     try {
@@ -350,7 +350,8 @@ async function handleMessage(msg) {
     quotedParticipant,
     repliedToBot,
     fromMe,
-    senderJid
+    senderJid,
+    hasMedia: Boolean(media)
   })
 
   if (!eligible && !activeBatch) return

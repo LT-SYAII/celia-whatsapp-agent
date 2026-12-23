@@ -126,6 +126,29 @@ test('prompt memakai ringkasan dan profil member dari store', async () => {
   assert.match(captured, /Profil Andi/)
 })
 
+test('media bisa memicu otonomi sesuai mediaChance', () => {
+  const discussion = makeDiscussion()
+  discussion.config.persona.autonomy = {
+    enabled: true,
+    minIntervalSec: 0,
+    maxRepliesPerHour: 5,
+    prefilter: true,
+    mediaChance: 1,
+    keywords: []
+  }
+  assert.equal(
+    discussion.shouldReply({ chatJid: 'g@g.us', isGroup: true, text: '', hasMedia: true }),
+    true
+  )
+
+  discussion.lastAttemptAt.clear()
+  discussion.config.persona.autonomy.mediaChance = 0
+  assert.equal(
+    discussion.shouldReply({ chatJid: 'g@g.us', isGroup: true, text: '', hasMedia: true }),
+    false
+  )
+})
+
 test('generateReply mengantrekan permintaan per chat secara berurutan', async () => {  const discussion = makeDiscussion()
   const order = []
   discussion.llm.chat = async () => {

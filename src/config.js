@@ -35,6 +35,7 @@ const DEFAULTS = {
       minIntervalSec: 45,
       maxRepliesPerHour: 12,
       prefilter: true,
+      mediaChance: 0.25,
       keywords: []
     },
     selfLearn: {

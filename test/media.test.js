@@ -7,6 +7,7 @@ test('detectMedia mengenali gambar, audio, video, dokumen', () => {
   assert.equal(detectMedia({ audioMessage: { mimetype: 'audio/ogg', ptt: true } }).kind, 'audio')
   assert.equal(detectMedia({ videoMessage: {} }).kind, 'video')
   assert.equal(detectMedia({ documentMessage: { fileName: 'a.pdf' } }).kind, 'document')
+  assert.equal(detectMedia({ stickerMessage: { isAnimated: false } }).kind, 'sticker')
   assert.equal(detectMedia({ conversation: 'halo' }), null)
 })
 

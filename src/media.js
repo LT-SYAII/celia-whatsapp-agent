@@ -26,6 +26,13 @@ export function detectMedia(message) {
       caption: m.videoMessage.caption || ''
     }
   }
+  if (m.stickerMessage) {
+    return {
+      kind: 'sticker',
+      mimetype: 'image/webp',
+      isAnimated: Boolean(m.stickerMessage.isAnimated)
+    }
+  }
   if (m.documentMessage) {
     return {
       kind: 'document',

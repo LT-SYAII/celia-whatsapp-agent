@@ -161,7 +161,7 @@ export class Discussion {
     return (this.replyTimes.get(chatJid) || []).filter((at) => now - at < 60 * 60 * 1000)
   }
 
-  shouldReply({ chatJid, isGroup, text = '', mentioned = false, quotedParticipant = null, repliedToBot = false, fromMe = false, senderJid = null }) {
+  shouldReply({ chatJid, isGroup, text = '', mentioned = false, quotedParticipant = null, repliedToBot = false, fromMe = false, senderJid = null, hasMedia = false }) {
     if (fromMe) return false
     if (!this.config.persona.enabled || !this.llm.enabled) return false
 
@@ -193,7 +193,11 @@ export class Discussion {
     if (!autonomy?.enabled) return false
     if (now - (this.lastAttemptAt.get(chatJid) || 0) < autonomy.minIntervalSec * 1000) return false
     if (this.#recentReplies(chatJid, now).length >= autonomy.maxRepliesPerHour) return false
-    if (autonomy.prefilter && !isInterestingMessage(text, autonomy.keywords)) return false
+    if (autonomy.prefilter) {
+      const interesting = isInterestingMessage(text, autonomy.keywords)
+      const mediaAllows = hasMedia && Math.random() < (autonomy.mediaChance ?? 0.25)
+      if (!interesting && !mediaAllows) return false
+    }
 
     this.lastAttemptAt.set(chatJid, now)
     return true
