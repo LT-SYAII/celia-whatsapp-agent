@@ -9,11 +9,15 @@ Celia adalah agen AI yang hidup di akun WhatsApp Anda. Dia bisa ikut ngobrol den
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
 > **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 93 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+>
+> 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
 ---
 
 ## Daftar Isi
 
+- [Visi: Celia seperti manusia asli](#visi-celia-seperti-manusia-asli)
+- [Peringatan biaya: token & credit](#peringatan-biaya-token--credit)
 - [Fitur](#fitur)
 - [Peringatan penting](#peringatan-penting)
 - [Arsitektur](#arsitektur)
@@ -63,6 +67,55 @@ Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**
 - Kick/promote dan perubahan grup hanya berfungsi bila akun bot **admin** di grup tersebut.
 - Celia bisa meniru gaya menulis Anda; percakapan dan reputasi grup tetap tanggung jawab Anda. Pertimbangkan memberi tahu member bahwa akun memakai asisten otomatis.
 - Aksi `auto` (kick, ubah grup) dijalankan tanpa konfirmasi. Mulai dari `dry-run`, lihat log beberapa hari, baru naikkan.
+
+---
+
+## Visi: Celia seperti manusia asli
+
+Tujuan proyek ini: Celia terasa seperti manusia yang benar-benar ikut ngobrol, bukan bot yang menjawab satu pesan dengan satu paragraf rapi.
+
+Prinsip yang dipakai:
+
+1. **Ritme, bukan refleks.** Pesan beruntun digabung (debounce), ada jeda "mengetik" acak, pesan dibaca dulu, balasan dipecah jadi beberapa bubble pendek.
+2. **Ikut register, bukan ikut template.** Setiap chat dianalisis panjang pesan, slang, emoji, kapital, dan formalitasnya. Contoh pesan member asli ikut dimasukkan ke prompt. Di grup meme Celia boleh satu baris; di chat serius dia menjawab lebih lengkap.
+3. **Punya memori sosial.** Riwayat chat, ringkasan bergulir, profil member, catatan gaya grup, dan umpan balik reaksi membuat Celia makin mengenal lawan bicara seiring waktu.
+4. **Punya ekspresi.** Emoji secukupnya, kaomoji sesekali, reaksi, stiker anime yang dipilih sesuai emosi, dan multi-bubble.
+5. **Tahu kapan harus diam.** Di grup, Celia boleh menilai pesan tidak relevan lalu memilih `[SKIP]` daripada memaksakan jawaban.
+6. **Sadar konteks.** Pesan yang di-quote ikut masuk prompt, ada info realtime siapa mengetik/online, perubahan grup, dan waktu lokal sesuai timezone nomor bot.
+7. **Manusiawi saat mentok.** Alih-alih "Maaf, saya tidak bisa", Celia memakai alasan ringan yang wajar, tetapi tidak pernah mengaku sudah melakukan sesuatu yang belum, dan tidak menjanjikan uang atau pertemuan.
+
+Yang belum membuatnya benar-benar manusia: tidak ada kesadaran, pengalaman pribadi, atau tubuh. Kualitas "manusiawi"-nya bergantung pada model, prompt, dan konteks yang tersedia, dan sebaiknya dinilai sambil membaca log percakapan.
+
+## Peringatan biaya: token & credit
+
+Celia dirancang jalan 24 jam, jadi biaya LLM tidak berhenti saat Anda tidur.
+
+**Yang mengonsumsi token:**
+
+| Sumber | Kapan | Besaran |
+|---|---|---|
+| Moderasi LLM | tiap pesan grup yang ditandai (atau semua, jika `llmJudge: "all"`) | 1 panggilan + konteks 10 pesan |
+| Balasan persona | tiap DM, mention, balasan ke Celia, atau obrolan otonom | 1 panggilan per balasan |
+| Loop tool | saat model memanggil tool | 1 panggilan tambahan per langkah, maksimal `llm.maxToolSteps` (4) |
+| Vision | setiap gambar yang diproses | token gambar + teks |
+| Transkripsi | setiap voice note (jika `TRANSCRIBE_*` diisi) | biaya endpoint transkripsi |
+| Pembelajaran | refleksi gaya tiap 60 pesan, ringkasan tiap 40, profil member tiap 40 pesan/member | panggilan LLM di background |
+| Tagging stiker | sekali saat `npm run tag-stickers` | beberapa gambar per panggilan, 120 stiker |
+
+**Contoh kasar** (ilustrasi, bukan prediksi): satu grup ramai 500 pesan/hari, Celia membalas ~100 kali, prompt rata-rata 3.000 token input + 300 output → ~330.000 token/hari → ~10 juta token/bulan hanya untuk balasan, belum moderasi dan pembelajaran. Lima grup aktif mengalikan angka itu. Harga per token tergantung provider.
+
+**Cara menekan biaya:**
+
+- Pasang **spending limit** di dashboard provider. Ini pertahanan utama.
+- Batasi grup lewat `groups.allowList`, atau turunkan `persona.autonomy.maxRepliesPerHour` dan naikkan `minIntervalSec`.
+- `moderation.llmJudge: "off"` mematikan penilai LLM (aturan link/kata kasar/flood tetap jalan).
+- `persona.enabled: false` mematikan obrolan; `selfLearn.enabled`, `summaryEnabled`, `profilesEnabled` mematikan pembelajaran background.
+- `llm.vision: false` melewati gambar; `llm.maxTokens` dan `llm.maxToolSteps` lebih kecil menghemat output.
+- `persona.stickerOnEveryReply: false` setelah pengujian stiker.
+- Pantau log `[llm] ... (prompt/completion token)` yang dicetak tiap request.
+- Model reasoning bisa memakai ratusan token reasoning per panggilan. Memakai model lebih murah untuk tugas background akan sangat menghemat (belum dipisah per tugas di kode).
+
+**Menjalankan 24/7:** jalankan di `tmux`/`screen` atau systemd agar tetap hidup, arahkan log ke file dengan rotasi (`npm start 2>&1 | tee -a data/celia.log`), dan sisakan ruang disk untuk `data/zapo.sqlite`, `data/celia.db`, serta `data/stickers/`.
 
 ---
 
