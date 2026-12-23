@@ -23,6 +23,12 @@ const DEFAULTS = {
     multiBubble: true,
     maxBubbles: 2,
     stickerOnEveryReply: false,
+    debounceMs: 2500,
+    debounceMaxWaitMs: 6000,
+    summaryEnabled: true,
+    summarizeEvery: 40,
+    profilesEnabled: true,
+    profileEvery: 40,
     ownerOnlyDMs: false,
     autonomy: {
       enabled: true,

@@ -142,6 +142,11 @@ export function mentionTag(jid) {
   return `@${jidToPhone(jid)}`
 }
 
+/** Pesan terlihat seperti koreksi/ralat dari pesan sebelumnya. */
+export function looksLikeCorrection(text = '') {
+  return /^(eh+|maksud(ku|nya)?|ralat|koreksi|salah|bukan itu|typo|edit)\b/i.test(String(text).trim())
+}
+
 /**
  * Pecah balasan panjang menjadi beberapa bubble pendek ala manusia.
  * @returns {string[]}

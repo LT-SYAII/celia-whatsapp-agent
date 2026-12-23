@@ -68,6 +68,22 @@ CREATE TABLE IF NOT EXISTS chat_style (
   notes_at INTEGER,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS chat_summary (
+  chat_jid TEXT PRIMARY KEY,
+  summary TEXT NOT NULL,
+  last_memory_id INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS member_profile (
+  chat_jid TEXT NOT NULL,
+  member_jid TEXT NOT NULL,
+  name TEXT,
+  facts TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (chat_jid, member_jid)
+);
 `
 
 export class Store {
@@ -217,9 +233,22 @@ export class Store {
 
   recentMemory(chatJid, limit = 40) {
     const rows = this.db
-      .prepare('SELECT role, name, content, created_at FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT ?')
+      .prepare('SELECT id, role, name, content, created_at FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT ?')
       .all(chatJid, limit)
     return rows.reverse()
+  }
+
+  memoryAfter(chatJid, afterId = 0, limit = 60) {
+    return this.db
+      .prepare(
+        'SELECT id, role, name, content, created_at FROM chat_memory WHERE chat_jid = ? AND id > ? ORDER BY id ASC LIMIT ?'
+      )
+      .all(chatJid, afterId, limit)
+  }
+
+  latestMemoryId(chatJid) {
+    const row = this.db.prepare('SELECT MAX(id) AS id FROM chat_memory WHERE chat_jid = ?').get(chatJid)
+    return Number(row?.id || 0)
   }
 
   clearMemory(chatJid) {
@@ -310,5 +339,37 @@ export class Store {
     this.db
       .prepare('UPDATE chat_style SET notes = ?, notes_samples = ?, notes_at = ? WHERE chat_jid = ?')
       .run(notes, samples ?? 0, at, chatJid)
+  }
+
+  // ---------- ringkasan konteks ----------
+
+  getSummary(chatJid) {
+    return this.db.prepare('SELECT * FROM chat_summary WHERE chat_jid = ?').get(chatJid)
+  }
+
+  setSummary(chatJid, summary, lastMemoryId, at = nowSec()) {
+    this.db
+      .prepare(
+        `INSERT INTO chat_summary (chat_jid, summary, last_memory_id, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(chat_jid) DO UPDATE SET summary = excluded.summary, last_memory_id = excluded.last_memory_id, updated_at = excluded.updated_at`
+      )
+      .run(chatJid, summary, lastMemoryId, at)
+  }
+
+  // ---------- profil member ----------
+
+  getMemberProfile(chatJid, memberJid) {
+    return this.db
+      .prepare('SELECT * FROM member_profile WHERE chat_jid = ? AND member_jid = ?')
+      .get(chatJid, memberJid)
+  }
+
+  setMemberProfile({ chatJid, memberJid, name = null, facts, at = nowSec() }) {
+    this.db
+      .prepare(
+        `INSERT INTO member_profile (chat_jid, member_jid, name, facts, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(chat_jid, member_jid) DO UPDATE SET name = excluded.name, facts = excluded.facts, updated_at = excluded.updated_at`
+      )
+      .run(chatJid, memberJid, name, facts, at)
   }
 }

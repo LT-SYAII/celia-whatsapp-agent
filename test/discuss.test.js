@@ -74,6 +74,58 @@ test('balasan panjang tidak dipotong di 800 karakter', async () => {
   assert.equal(reply.length, long.length)
 })
 
+test('prompt berikutnya menghindari gaya yang baru dipakai', async () => {
+  const discussion = makeDiscussion()
+  const prompts = []
+  const replies = ['wkwk iya nih', 'santai aja']
+  discussion.llm.chat = async (options) => {
+    prompts.push(options.messages[1].content)
+    return replies.shift()
+  }
+  discussion.record('1203@g.us', {
+    name: 'Andi',
+    text: 'halo',
+    senderJid: '6281111111111@s.whatsapp.net'
+  })
+
+  await discussion.generateReply({ chatJid: '1203@g.us', senderName: 'Andi' })
+  await discussion.generateReply({ chatJid: '1203@g.us', senderName: 'Andi' })
+
+  assert.match(prompts[1], /Jangan ulang gaya ini/)
+  assert.match(prompts[1], /wkwk iya nih/)
+})
+
+test('prompt memakai ringkasan dan profil member dari store', async () => {
+  const store = {
+    recentMemory: () => [],
+    appendMemory: () => {},
+    recordStyleSample: () => {},
+    getStyleRow: () => null,
+    getSummary: () => ({ summary: 'mereka bahas anime' }),
+    getMemberProfile: () => ({ facts: 'suka anime' })
+  }
+  const discussion = makeDiscussion({ store })
+  let captured = null
+  discussion.llm.chat = async (options) => {
+    captured = options.messages[1].content
+    return 'oh gitu'
+  }
+  discussion.record('1203@g.us', {
+    name: 'Andi',
+    text: 'anime apa yang bagus?',
+    senderJid: '6281111111111@s.whatsapp.net'
+  })
+
+  await discussion.generateReply({
+    chatJid: '1203@g.us',
+    senderName: 'Andi',
+    senderJid: '6281111111111@s.whatsapp.net'
+  })
+
+  assert.match(captured, /Ringkasan percakapan sebelumnya/)
+  assert.match(captured, /Profil Andi/)
+})
+
 test('generateReply mengantrekan permintaan per chat secara berurutan', async () => {  const discussion = makeDiscussion()
   const order = []
   discussion.llm.chat = async () => {

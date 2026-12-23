@@ -13,7 +13,16 @@ import { buildAgentTools } from './tools.js'
 import { RealtimeHub } from './realtime.js'
 import { StickerLibrary } from './stickers.js'
 import { resolveTimezone } from './timezone.js'
-import { detectReplyToBot, extractText, jidToPhone, normalizeJid, sleep, splitBubbles } from './util.js'
+import {
+  detectReplyToBot,
+  extractText,
+  jidToPhone,
+  looksLikeCorrection,
+  normalizeJid,
+  sleep,
+  splitBubbles,
+  unwrapMessage
+} from './util.js'
 import { error, log, warn } from './log.js'
 
 const config = loadConfig()
@@ -69,6 +78,175 @@ function resolveSenderJid(event, metadata) {
   return candidates[0] || normalizeJid(key.remoteJid) || null
 }
 
+// ---------- debounce pesan beruntun ----------
+
+const replyBatches = new Map()
+
+function flushBatch(key) {
+  const batch = replyBatches.get(key)
+  if (!batch) return
+  replyBatches.delete(key)
+  clearTimeout(batch.timer)
+  void respond(batch)
+}
+
+function scheduleBatch(key, payload) {
+  if (config.persona.readReceipts && payload.event) {
+    void wa.readReceipt(payload.event).catch(() => {})
+  }
+
+  const existing = replyBatches.get(key)
+  if (existing) {
+    existing.text = [existing.text, payload.text].filter(Boolean).join('\n')
+    existing.mentioned = existing.mentioned || payload.mentioned
+    existing.repliedToBot = existing.repliedToBot || payload.repliedToBot
+    existing.quotedText = payload.quotedText || existing.quotedText
+    existing.event = payload.event
+    existing.metadata = payload.metadata || existing.metadata
+    if (payload.media) {
+      existing.media = payload.media
+      existing.mediaEvent = payload.event
+    }
+    clearTimeout(existing.timer)
+    const wait =
+      Date.now() - existing.firstAt >= config.persona.debounceMaxWaitMs
+        ? 0
+        : config.persona.debounceMs
+    existing.timer = setTimeout(() => flushBatch(key), wait)
+    return
+  }
+
+  const batch = {
+    ...payload,
+    firstAt: Date.now(),
+    timer: setTimeout(() => flushBatch(key), config.persona.debounceMs)
+  }
+  replyBatches.set(key, batch)
+}
+
+// ---------- kirim balasan ----------
+
+async function respond(batch) {
+  const {
+    chatJid,
+    senderJid,
+    senderName,
+    metadata,
+    text,
+    media,
+    mediaEvent,
+    event,
+    mentioned,
+    repliedToBot,
+    quotedText
+  } = batch
+  const isGroup = Boolean(event?.key?.isGroup)
+
+  let imageDataUrl = null
+  let mediaNote = ''
+
+  if (media?.kind === 'image') {
+    if (config.llm.vision) {
+      try {
+        const bytes = await wa.downloadBytes(mediaEvent || event, {
+          maxBytes: config.llm.maxMediaBytes
+        })
+        imageDataUrl = toImageDataUrl(bytes, media.mimetype)
+      } catch (e) {
+        mediaNote = `[gagal membaca gambar: ${e.message}]`
+      }
+    } else {
+      mediaNote = '[gambar diterima, vision nonaktif]'
+    }
+  } else if (media?.kind === 'audio') {
+    try {
+      const bytes = await wa.downloadBytes(mediaEvent || event, {
+        maxBytes: config.llm.maxMediaBytes
+      })
+      const transcript = await transcribeAudio(bytes, {
+        baseUrl: config.llm.transcribeBaseUrl,
+        apiKey: config.llm.transcribeApiKey,
+        model: config.llm.transcribeModel,
+        mimetype: media.mimetype
+      })
+      mediaNote = transcript
+        ? `[voice note] ${transcript}`
+        : '[voice note diterima; transkripsi belum dikonfigurasi]'
+    } catch (e) {
+      mediaNote = `[gagal membaca voice note: ${e.message}]`
+    }
+  } else if (media) {
+    mediaNote = `[${media.kind} diterima, belum bisa diproses]`
+  }
+
+  // Tampilkan "mengetik" selama Celia menyusun balasan, seperti manusia.
+  await wa.startTyping(chatJid)
+
+  const tools = buildAgentTools({
+    wa,
+    moderator,
+    store,
+    config,
+    chatJid,
+    senderJid,
+    isGroup,
+    metadata,
+    event,
+    stickerLibrary
+  })
+
+  const allowSkip = isGroup && !mentioned && !repliedToBot && !text.includes('?')
+
+  const reply = await discussion.generateReply({
+    chatJid,
+    groupName: metadata?.subject,
+    senderName,
+    senderJid,
+    tools,
+    imageDataUrl,
+    mediaNote,
+    ambient: realtime.ambient(chatJid),
+    allowSkip,
+    isReplyToBot: repliedToBot,
+    quotedText
+  })
+
+  if (!reply) {
+    await wa.stopTyping(chatJid)
+    return
+  }
+
+  const bubbles = config.persona.multiBubble
+    ? splitBubbles(reply, config.persona.maxBubbles)
+    : [reply]
+
+  for (const [index, bubble] of bubbles.entries()) {
+    if (index > 0) await wa.startTyping(chatJid)
+    await sleep(discussion.humanDelay(bubble))
+    await wa.send(chatJid, { text: bubble, quote: index === 0 ? event : null })
+  }
+
+  // Untuk memastikan jalur stiker benar-benar jalan di WhatsApp.
+  if (config.persona.stickerOnEveryReply && stickerLibrary.enabled) {
+    const sticker = stickerLibrary.pick('')
+    if (sticker) {
+      try {
+        await wa.sticker(chatJid, sticker.file)
+      } catch (e) {
+        error(`Gagal mengirim stiker (${sticker.file}):`, e.message)
+      }
+    }
+  }
+
+  discussion.record(chatJid, {
+    name: config.botName,
+    text: reply,
+    senderJid: wa.botJid
+  })
+}
+
+// ---------- router pesan masuk ----------
+
 async function handleMessage(msg) {
   if (!msg?.message || !msg.key?.remoteJid || !wa || !discussion) return
   if (msg.key.isNewsletter || msg.key.isBroadcast) return
@@ -83,6 +261,20 @@ async function handleMessage(msg) {
   }
 
   const fromMe = Boolean(msg.key.fromMe)
+  const unwrapped = unwrapMessage(msg.message)
+
+  // Reaksi ke pesan Celia → umpan balik untuk penyesuaian gaya.
+  const reaction = unwrapped?.reactionMessage
+  if (reaction && !fromMe) {
+    const targetId = reaction.key?.id
+    if (targetId && discussion.isBotSent(targetId)) {
+      const emoji = String(reaction.text || '')
+      const negative = ['👎', '😡', '🤮', '💩', '😤', '🙄'].some((e) => emoji.includes(e))
+      discussion.noteReaction({ chatJid, positive: Boolean(emoji) && !negative })
+    }
+    return
+  }
+
   const text = extractText(msg.message).trim()
   const media = detectMedia(msg.message)
   if (!text && !media) return
@@ -118,6 +310,7 @@ async function handleMessage(msg) {
 
   if (fromMe) return
 
+  // Moderasi berjalan per pesan, tidak di-debounce.
   if (isGroup) {
     await moderator.onGroupMessage({
       groupJid: chatJid,
@@ -130,12 +323,16 @@ async function handleMessage(msg) {
     })
   }
 
+  // Koreksi saat Celia masih menyusun balasan: catat saja, jangan balas dobel.
+  if (text && looksLikeCorrection(text) && discussion.isBusy(chatJid)) {
+    log(`[koreksi] ${chatJid}: ${text.slice(0, 120)}`)
+    return
+  }
+
   const mentioned =
     mentionedJid.some((jid) => wa.isBot(jid)) ||
     text.toLowerCase().includes(config.botName.toLowerCase())
 
-  // Pesan ini membalas pesan Celia? Khusus grup; cek JID pengirim quote
-  // atau id pesan yang pernah dikirim sesi ini.
   const repliedToBot = detectReplyToBot({
     isGroup,
     contextInfo: ctxInfo,
@@ -143,117 +340,34 @@ async function handleMessage(msg) {
     isBotSent: (id) => discussion.isBotSent(id)
   })
 
-  if (
-    discussion.shouldReply({
-      chatJid,
-      isGroup,
-      text,
-      mentioned,
-      quotedParticipant,
-      repliedToBot,
-      fromMe,
-      senderJid
-    })
-  ) {
-    log(`[putuskan] ikut obrolan di ${chatJid}`)
-    let imageDataUrl = null
-    let mediaNote = ''
+  const key = `${chatJid}:${senderJid}`
+  const activeBatch = replyBatches.has(key)
+  const eligible = discussion.shouldReply({
+    chatJid,
+    isGroup,
+    text,
+    mentioned,
+    quotedParticipant,
+    repliedToBot,
+    fromMe,
+    senderJid
+  })
 
-    if (media?.kind === 'image') {
-      if (config.llm.vision) {
-        try {
-          const bytes = await wa.downloadBytes(msg, { maxBytes: config.llm.maxMediaBytes })
-          imageDataUrl = toImageDataUrl(bytes, media.mimetype)
-        } catch (e) {
-          mediaNote = `[gagal membaca gambar: ${e.message}]`
-        }
-      } else {
-        mediaNote = '[gambar diterima, vision nonaktif]'
-      }
-    } else if (media?.kind === 'audio') {
-      try {
-        const bytes = await wa.downloadBytes(msg, { maxBytes: config.llm.maxMediaBytes })
-        const transcript = await transcribeAudio(bytes, {
-          baseUrl: config.llm.transcribeBaseUrl,
-          apiKey: config.llm.transcribeApiKey,
-          model: config.llm.transcribeModel,
-          mimetype: media.mimetype
-        })
-        mediaNote = transcript
-          ? `[voice note] ${transcript}`
-          : '[voice note diterima; transkripsi belum dikonfigurasi]'
-      } catch (e) {
-        mediaNote = `[gagal membaca voice note: ${e.message}]`
-      }
-    } else if (media) {
-      mediaNote = `[${media.kind} diterima, belum bisa diproses]`
-    }
+  if (!eligible && !activeBatch) return
 
-    if (config.persona.readReceipts) await wa.readReceipt(msg).catch(() => {})
-
-    // Tampilkan "mengetik" selama Celia menyusun balasan, seperti manusia.
-    await wa.startTyping(chatJid)
-
-    const tools = buildAgentTools({
-      wa,
-      moderator,
-      store,
-      config,
-      chatJid,
-      senderJid,
-      isGroup,
-      metadata,
-      event: msg,
-      stickerLibrary
-    })
-
-    const allowSkip = isGroup && !mentioned && !repliedToBot && !text.includes('?')
-
-    const reply = await discussion.generateReply({
-      chatJid,
-      groupName: metadata?.subject,
-      senderName,
-      tools,
-      imageDataUrl,
-      mediaNote,
-      ambient: realtime.ambient(chatJid),
-      allowSkip,
-      isReplyToBot: repliedToBot,
-      quotedText
-    })
-    if (!reply) {
-      await wa.stopTyping(chatJid)
-      return
-    }
-
-    const bubbles = config.persona.multiBubble
-      ? splitBubbles(reply, config.persona.maxBubbles)
-      : [reply]
-
-    for (const [index, bubble] of bubbles.entries()) {
-      if (index > 0) await wa.startTyping(chatJid)
-      await sleep(discussion.humanDelay(bubble))
-      await wa.send(chatJid, { text: bubble, quote: index === 0 ? msg : null })
-    }
-
-    // Untuk memastikan jalur stiker benar-benar jalan di WhatsApp.
-    if (config.persona.stickerOnEveryReply && stickerLibrary.enabled) {
-      const sticker = stickerLibrary.pick('')
-      if (sticker) {
-        try {
-          await wa.sticker(chatJid, sticker.file)
-        } catch (e) {
-          error(`Gagal mengirim stiker (${sticker.file}):`, e.message)
-        }
-      }
-    }
-
-    discussion.record(chatJid, {
-      name: config.botName,
-      text: reply,
-      senderJid: wa.botJid
-    })
-  }
+  log(`[putuskan] ikut obrolan di ${chatJid}${activeBatch ? ' (gabung batch)' : ''}`)
+  scheduleBatch(key, {
+    chatJid,
+    senderJid,
+    senderName,
+    metadata,
+    text,
+    media,
+    event: msg,
+    mentioned,
+    repliedToBot,
+    quotedText
+  })
 }
 
 function scheduleReconnect() {
@@ -331,7 +445,9 @@ async function main() {
     warn('LLM belum dikonfigurasi (LLM_API_KEY / LLM_MODEL). Balasan persona nonaktif; moderasi aturan tetap jalan.')
   }
   log(`Mode moderasi: ${config.mode}`)
-  log(`Timezone: ${config.timezone} (${config.pairingPhone ? `dari nomor +${config.pairingPhone}` : 'dari sistem'})`)
+  log(
+    `Timezone: ${config.timezone} (${config.pairingPhone ? `dari nomor +${config.pairingPhone}` : 'dari sistem'})`
+  )
 
   if (stickerLibrary.enabled) {
     stickerLibrary
@@ -356,6 +472,8 @@ process.on('unhandledRejection', (reason) => error('Unhandled rejection:', reaso
 process.on('SIGINT', async () => {
   stopping = true
   if (reconnectTimer) clearTimeout(reconnectTimer)
+  for (const batch of replyBatches.values()) clearTimeout(batch.timer)
+  replyBatches.clear()
   log('Berhenti...')
   await connection?.disconnect?.().catch(() => {})
   store.close()

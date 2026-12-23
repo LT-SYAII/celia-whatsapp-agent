@@ -11,6 +11,7 @@
     "start": "node --env-file-if-exists=.env src/index.js",
     "learn": "node scripts/learn-persona.js",
     "stickers": "node --env-file-if-exists=.env scripts/sync-stickers.js",
+    "tag-stickers": "node --env-file-if-exists=.env scripts/tag-stickers.js",
     "test": "node --test test/"
   },
   "dependencies": {

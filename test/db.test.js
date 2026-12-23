@@ -61,6 +61,39 @@ test('pembelajaran gaya chat teragregasi di chat_style', () => {
   }
 })
 
+test('memoryAfter mengambil pesan setelah id tertentu', () => {
+  const store = tempDb()
+  try {
+    for (let i = 0; i < 5; i += 1) {
+      store.appendMemory({ chatJid: 'c', role: 'user', name: 'A', content: `m${i}`, keep: 100 })
+    }
+    const rows = store.memoryAfter('c', 2, 10)
+    assert.deepEqual(rows.map((r) => r.content), ['m2', 'm3', 'm4'])
+    assert.equal(store.latestMemoryId('c'), 5)
+  } finally {
+    store.close()
+  }
+})
+
+test('ringkasan konteks dan profil member tersimpan', () => {
+  const store = tempDb()
+  try {
+    assert.equal(store.getSummary('g@g.us'), undefined)
+    store.setSummary('g@g.us', 'topik A', 10)
+    assert.equal(store.getSummary('g@g.us').summary, 'topik A')
+    assert.equal(store.getSummary('g@g.us').last_memory_id, 10)
+
+    const member = '6281111111111@s.whatsapp.net'
+    assert.equal(store.getMemberProfile('g@g.us', member), undefined)
+    store.setMemberProfile({ chatJid: 'g@g.us', memberJid: member, name: 'Andi', facts: 'suka anime' })
+    assert.equal(store.getMemberProfile('g@g.us', member).facts, 'suka anime')
+    store.setMemberProfile({ chatJid: 'g@g.us', memberJid: member, name: 'Andi', facts: 'suka anime dan bola' })
+    assert.equal(store.getMemberProfile('g@g.us', member).facts, 'suka anime dan bola')
+  } finally {
+    store.close()
+  }
+})
+
 test('strike aktif, kedaluwarsa, dan dihapus', () => {  const store = tempDb()
   try {
     const group = '1203@g.us'

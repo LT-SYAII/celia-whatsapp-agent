@@ -1,6 +1,6 @@
 import { buildSystemPrompt } from './persona.js'
 import { log } from './log.js'
-import { normalizeJid, rand } from './util.js'
+import { jidToPhone, normalizeJid, rand } from './util.js'
 import { analyzeStyle, formatStyleHint, pickStyleExamples, profileFromRow, sampleFeatures } from './style.js'
 import { runAgent } from './agent.js'
 
@@ -47,6 +47,11 @@ export class Discussion {
     this.chains = new Map()
     this.pending = new Map()
     this.reflecting = new Set()
+    this.summarizing = new Set()
+    this.profiling = new Set()
+    this.memberCounts = new Map()
+    this.messageCounts = new Map()
+    this.recentSent = new Map()
   }
 
   /** Muat riwayat dari SQLite sekali per chat (bertahan setelah restart). */
@@ -89,6 +94,20 @@ export class Discussion {
           features: sampleFeatures(entry.text),
           example: entry.text
         })
+
+        const cfg = this.config.persona
+        const total = (this.messageCounts.get(chatJid) || 0) + 1
+        this.messageCounts.set(chatJid, total)
+        if (cfg.summaryEnabled && total % (cfg.summarizeEvery || 40) === 0) {
+          this.#maybeSummarize(chatJid)
+        }
+
+        const memberKey = `${chatJid}:${entry.senderJid}`
+        const memberCount = (this.memberCounts.get(memberKey) || 0) + 1
+        this.memberCounts.set(memberKey, memberCount)
+        if (cfg.profilesEnabled && memberCount % (cfg.profileEvery || 40) === 0) {
+          this.#maybeProfile(chatJid, entry.senderJid, entry.name)
+        }
       }
     }
   }
@@ -109,6 +128,33 @@ export class Discussion {
 
   isBotSent(id) {
     return this.botSentIds.has(id)
+  }
+
+  isBusy(chatJid) {
+    return (this.pending.get(chatJid) || 0) > 0 || this.chains.has(chatJid)
+  }
+
+  /**
+   * Umpan balik dari reaksi member ke pesan Celia.
+   * Disimpan per chat dan dipakai untuk menyesuaikan gaya.
+   */
+  noteReaction({ chatJid, positive }) {
+    if (!this.store?.getKV) return
+    const current = this.#feedback(chatJid) || { positif: 0, negatif: 0 }
+    if (positive) current.positif += 1
+    else current.negatif += 1
+    this.store.setKV(`feedback:${chatJid}`, JSON.stringify(current))
+    log(`[feedback] ${chatJid}: ${positive ? 'positif' : 'negatif'} (${current.positif}/${current.negatif})`)
+  }
+
+  #feedback(chatJid) {
+    try {
+      const data = JSON.parse(this.store?.getKV?.(`feedback:${chatJid}`) || '{}')
+      if (!data.positif && !data.negatif) return null
+      return { positif: data.positif || 0, negatif: data.negatif || 0 }
+    } catch {
+      return null
+    }
   }
 
   #recentReplies(chatJid, now = Date.now()) {
@@ -164,6 +210,12 @@ export class Discussion {
     const times = this.#recentReplies(chatJid)
     times.push(Date.now())
     this.replyTimes.set(chatJid, times)
+
+    const sent = this.recentSent.get(chatJid) || []
+    sent.push(reply.replace(/\s+/g, ' ').slice(0, 120))
+    while (sent.length > 8) sent.shift()
+    this.recentSent.set(chatJid, sent)
+
     log(`[llm] ${chatJid}: balasan ${reply.length} karakter`)
     return reply.slice(0, 8000)
   }
@@ -206,7 +258,8 @@ export class Discussion {
     ambient = '',
     allowSkip = false,
     isReplyToBot = false,
-    quotedText = ''
+    quotedText = '',
+    senderJid = null
   }) {
     this.#hydrate(chatJid)
     const entries = this.contexts.get(chatJid) || []
@@ -222,15 +275,32 @@ export class Discussion {
       : pickStyleExamples(styleEntries.slice(-25), 5)
     const styleHint = formatStyleHint(profile, examples.slice(-5), styleRow?.notes || '')
     this.#maybeReflect(chatJid)
+
+    const summary = this.store?.getSummary?.(chatJid)?.summary || ''
+    const memberProfile = senderJid ? this.store?.getMemberProfile?.(chatJid, senderJid) : null
+    const feedback = this.#feedback(chatJid)
+    const recentSent = this.recentSent.get(chatJid) || []
+
     const promptText = [
       `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
       transcript,
+      summary ? `\n[Ringkasan percakapan sebelumnya]: ${summary}` : '',
       styleHint,
+      memberProfile?.facts ? `\n[Profil ${senderName}]: ${memberProfile.facts}` : '',
+      feedback
+        ? `\n[Reaksi member ke pesanmu]: ${feedback.positif} positif, ${feedback.negatif} negatif${
+            feedback.negatif > feedback.positif ? ' - kurangi gaya yang barusan dipakai' : ''
+          }.`
+        : '',
+      recentSent.length
+        ? `\n[Jangan ulang gaya ini]: ${recentSent.map((s) => `"${s}"`).join(' ')}`
+        : '',
       quotedText ? `\n[Pesan yang dibalas]: "${quotedText}"` : '',
       quotedText
         ? 'Jawab pesan yang dibalas itu, nyambung dengan pesan terakhir. Jangan bahas topik lain.'
         : '',
       'Fokus ke pesan terakhir. Jangan mengarang topik, nama, atau detail yang tidak ada di transkrip.',
+      'Kalau pesan terakhir adalah koreksi/ralat dari pesan sebelumnya, jawab versi yang benar saja, jangan mengulang yang salah.',
       ambient ? `\n${ambient}` : '',
       mediaNote ? `\nCatatan media: ${mediaNote}` : '',
       '',
@@ -332,6 +402,94 @@ export class Discussion {
       })
       .catch((e) => log('Gagal belajar gaya chat:', e.message))
       .finally(() => this.reflecting.delete(chatJid))
+  }
+
+  #maybeSummarize(chatJid) {
+    const cfg = this.config.persona
+    if (!cfg.summaryEnabled || !this.llm.enabled || !this.store) return
+    if (this.summarizing.has(chatJid)) return
+
+    const existing = this.store.getSummary(chatJid)
+    const rows = this.store.memoryAfter(chatJid, Number(existing?.last_memory_id || 0), cfg.summarizeEvery * 2)
+    if (rows.length < (cfg.summarizeEvery || 40)) return
+
+    this.summarizing.add(chatJid)
+    const transcript = rows.map((r) => `${r.name || r.role}: ${r.content}`).join('\n').slice(-6000)
+
+    this.llm
+      .chat({
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Kamu merangkum percakapan grup WhatsApp. Tulis ringkasan padat maksimal 120 kata: topik, orang, kejadian, dan hal yang masih berlanjut. Bahasa Indonesia, tanpa markdown.'
+          },
+          {
+            role: 'user',
+            content: `${existing?.summary ? `Ringkasan sebelumnya:\n${existing.summary}\n\n` : ''}Percakapan baru:\n${transcript}`
+          }
+        ],
+        maxTokens: 250,
+        temperature: 0.2
+      })
+      .then((summary) => {
+        if (!summary) return
+        const lastMemoryId = rows.at(-1).id
+        this.store.setSummary(chatJid, summary.trim().slice(0, 800), lastMemoryId)
+        log(`[ringkasan] ${chatJid} diperbarui sampai pesan #${lastMemoryId}`)
+      })
+      .catch((e) => log('Gagal membuat ringkasan:', e.message))
+      .finally(() => this.summarizing.delete(chatJid))
+  }
+
+  #maybeProfile(chatJid, memberJid, memberName) {
+    const cfg = this.config.persona
+    if (!cfg.profilesEnabled || !this.llm.enabled || !this.store) return
+
+    const key = `${chatJid}:${memberJid}`
+    if (this.profiling.has(key)) return
+
+    const samples = (this.contexts.get(chatJid) || [])
+      .filter((entry) => entry.senderJid === memberJid && entry.name !== this.config.botName)
+      .slice(-20)
+    if (samples.length < 5) return
+
+    const existing = this.store.getMemberProfile(chatJid, memberJid)?.facts || ''
+    this.profiling.add(key)
+
+    this.llm
+      .chat({
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Kamu mencatat profil singkat anggota grup dari pesan-pesannya. Tulis 1-2 kalimat fakta yang tahan lama (minat, pekerjaan, sifat, kebiasaan bicara). Abaikan basa-basi. Bahasa Indonesia, tanpa markdown. Kalau tidak ada info berguna, balas "-".'
+          },
+          {
+            role: 'user',
+            content: `Nama: ${memberName || memberJid}\nProfil sebelumnya: ${existing || '-'}\nPesan terbaru:\n${samples
+              .map((sample) => `- ${sample.text}`)
+              .join('\n')
+              .slice(-3000)}`
+          }
+        ],
+        maxTokens: 150,
+        temperature: 0.2
+      })
+      .then((facts) => {
+        const clean = String(facts || '').trim()
+        if (clean && clean !== '-') {
+          this.store.setMemberProfile({
+            chatJid,
+            memberJid,
+            name: memberName || null,
+            facts: clean.slice(0, 300)
+          })
+          log(`[profil] ${jidToPhone(memberJid)} diperbarui`)
+        }
+      })
+      .catch((e) => log('Gagal memperbarui profil member:', e.message))
+      .finally(() => this.profiling.delete(key))
   }
 
   humanDelay(reply) {

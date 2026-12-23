@@ -29,10 +29,18 @@ export function emojiForEmotion(emotion) {
   return null
 }
 
-/** Pilih satu stiker dari index: utamakan emosi yang cocok, fallback acak. */
+/** Pilih satu stiker dari index: utamakan tag emosi, lalu emoji, fallback acak. */
 export function pickStickerFromIndex(index, emotion, random = Math.random) {
   const all = index?.all || []
   if (!all.length) return null
+
+  const key = String(emotion ?? '').toLowerCase().trim()
+  if (key) {
+    const tagged = all.filter(
+      (entry) => entry.emotion && (entry.emotion === key || key.includes(entry.emotion))
+    )
+    if (tagged.length) return tagged[Math.floor(random() * tagged.length)]
+  }
 
   const emojis = emojiForEmotion(emotion)
   if (emojis) {

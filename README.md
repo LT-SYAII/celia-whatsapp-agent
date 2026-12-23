@@ -8,7 +8,7 @@ Celia adalah agen AI yang hidup di akun WhatsApp Anda. Dia bisa ikut ngobrol den
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 69 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 93 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 
 ---
 
@@ -141,7 +141,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   69 unit test (node:test)
+├── test/                   93 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -225,6 +225,12 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.multiBubble` | `true` | Pecah balasan panjang jadi beberapa bubble |
 | `persona.maxBubbles` | `2` | Maksimal bubble per balasan |
 | `persona.stickerOnEveryReply` | `true` | Kirim stiker setiap balasan (untuk menguji) |
+| `persona.debounceMs` | `2500` | Jeda penggabungan pesan beruntun |
+| `persona.debounceMaxWaitMs` | `6000` | Batas maksimal menunggu sebelum membalas |
+| `persona.summaryEnabled` | `true` | Ringkasan konteks bergulir |
+| `persona.summarizeEvery` | `40` | Pesan baru sebelum ringkasan diperbarui |
+| `persona.profilesEnabled` | `true` | Profil member dari pesan-pesannya |
+| `persona.profileEvery` | `40` | Pesan per member sebelum profil diperbarui |
 | `persona.ownerOnlyDMs` | `false` | Batasi DM hanya owner |
 | `persona.autonomy.enabled` | `true` | Ikut obrolan grup secara otonom |
 | `persona.autonomy.minIntervalSec` | `120` | Jeda minimal antar pertimbangan per grup |
@@ -361,6 +367,16 @@ Total 49 tool untuk owner di grup; 32 untuk member grup; 31 untuk owner di DM; 1
 
 ---
 
+## Fitur obrolan lanjutan
+
+- **Debounce**: pesan beruntun dari pengirim yang sama digabung (2,5 detik, maksimal 6 detik) lalu dibalas sekali.
+- **Ringkasan konteks bergulir**: percakapan lama diringkas LLM tiap 40 pesan dan disimpan di `chat_summary`, jadi konteks panjang tidak hilang.
+- **Anti-ulang**: beberapa balasan terakhir Celia disertakan di prompt sebagai larangan gaya yang sama.
+- **Profil member**: tiap 40 pesan seorang member, LLM merangkum fakta tahan lama tentangnya di `member_profile`.
+- **Feedback reaksi**: reaksi ke pesan Celia dihitung positif/negatif dan memengaruhi arahan gaya.
+- **Koreksi**: kalau member mengirim "eh maksudnya..." saat Celia masih menyusun jawaban, pesan itu dicatat sebagai koreksi dan tidak memicu balasan dobel.
+- **Tag emosi stiker**: `npm run tag-stickers` menilai tiap stiker dengan vision dan menyimpan label emosi, sehingga stiker yang dikirim cocok dengan emosinya.
+
 ## Moderasi grup
 
 Setiap pelanggaran menambah poin strike (kedaluwarsa setelah `strikeExpiryDays`):
@@ -459,7 +475,7 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 npm test
 ```
 
-69 unit test (`node --test`) mencakup:
+93 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -467,6 +483,9 @@ npm test
 - wrapper WA (kirim, quote, mention, stiker, poll, reaksi)
 - klien LLM: retry jaringan, retry 5xx, tidak retry 400, timeout, penolakan temperature, pembatas konkurensi
 - picker emosi stiker dan hub realtime
+- pembelajaran gaya chat (agregat `chat_style`, profil dari DB, catatan refleksi)
+- ringkasan konteks, profil member, anti-ulang prompt, dan deteksi koreksi
+- resolusi timezone dari kode negara
 - pemuatan persona/karakter dan penyusunan system prompt
 
 Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim pesan, kick, stiker) - butuh akun dan grup nyata.

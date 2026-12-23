@@ -5,6 +5,7 @@ import {
   detectReplyToBot,
   extractText,
   jidToPhone,
+  looksLikeCorrection,
   normalizeJid,
   normalizePhone,
   parseJsonLoose,
@@ -67,8 +68,7 @@ test('extractText membuka pesan ephemeral dan caption media', () => {
   assert.equal(extractText({ stickerMessage: {} }), '')
 })
 
-test('detectReplyToBot hanya berlaku di grup dan mengenali participant/id', () => {
-  const contextInfo = { participant: '999@lid', stanzaId: 'MSG-1' }
+test('detectReplyToBot hanya berlaku di grup dan mengenali participant/id', () => {  const contextInfo = { participant: '999@lid', stanzaId: 'MSG-1' }
   const isBot = (jid) => jid === '999@lid'
   const isBotSent = (id) => id === 'MSG-1'
 
@@ -104,6 +104,13 @@ test('splitBubbles membagi balasan panjang maksimal 2 bubble', () => {
   assert.equal(bubbles.join(' ').replace(/\s+/g, ' '), long)
 
   assert.equal(splitBubbles('a. b. c. d.', 3, 2).length, 3)
+})
+
+test('looksLikeCorrection mendeteksi ralat', () => {
+  assert.equal(looksLikeCorrection('eh maksudnya jam 3'), true)
+  assert.equal(looksLikeCorrection('maksudnya bukan gitu'), true)
+  assert.equal(looksLikeCorrection('ralat ya'), true)
+  assert.equal(looksLikeCorrection('halo semua'), false)
 })
 
 test('parseExport membaca format iOS dan Android', () => {
