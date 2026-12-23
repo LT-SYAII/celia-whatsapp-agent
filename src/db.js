@@ -954,6 +954,271 @@ export class Store {
     )
   }
 
+  // ---------- cognitive engine: goals ----------
+
+  insertGoal({
+    chatJid,
+    memberJid = null,
+    goalType = 'conversation',
+    description,
+    status = 'active',
+    episodeId = null,
+    dedupeKey,
+    expiresAt,
+    at = nowSec()
+  }) {
+    const result = this.db
+      .prepare(
+        `INSERT INTO goals
+          (chat_jid, member_jid, goal_type, description, status, episode_id, dedupe_key, created_at, updated_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        chatJid,
+        memberJid,
+        goalType,
+        description,
+        status,
+        episodeId,
+        dedupeKey,
+        at,
+        at,
+        expiresAt
+      )
+    return this.getGoal(Number(result.lastInsertRowid))
+  }
+
+  getGoal(id) {
+    return this.db.prepare('SELECT * FROM goals WHERE id = ?').get(id)
+  }
+
+  findGoalByDedupe(chatJid, dedupeKey) {
+    return this.db
+      .prepare('SELECT * FROM goals WHERE chat_jid = ? AND dedupe_key = ?')
+      .get(chatJid, dedupeKey)
+  }
+
+  updateGoal(id, patch = {}) {
+    const columns = {
+      description: 'description',
+      status: 'status',
+      episode_id: 'episode_id',
+      expires_at: 'expires_at',
+      completed_at: 'completed_at',
+      cancelled_at: 'cancelled_at',
+      updated_at: 'updated_at'
+    }
+    const sets = []
+    const values = []
+    for (const [key, column] of Object.entries(columns)) {
+      if (Object.prototype.hasOwnProperty.call(patch, key)) {
+        sets.push(`${column} = ?`)
+        values.push(patch[key])
+      }
+    }
+    if (!sets.length) return 0
+    return Number(
+      this.db
+        .prepare(`UPDATE goals SET ${sets.join(', ')} WHERE id = ?`)
+        .run(...values, id).changes
+    )
+  }
+
+  listGoals({
+    chatJid,
+    memberJid = null,
+    includeShared = false,
+    status = null,
+    limit = 50
+  } = {}) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listGoals')
+    const where = ['chat_jid = ?']
+    const params = [chatJid]
+    if (memberJid) {
+      where.push(includeShared ? '(member_jid = ? OR member_jid IS NULL)' : 'member_jid = ?')
+      params.push(memberJid)
+    }
+    if (status) {
+      where.push('status = ?')
+      params.push(status)
+    }
+    const max = Math.max(1, Math.min(500, Number(limit) || 50))
+    return this.db
+      .prepare(
+        `SELECT * FROM goals WHERE ${where.join(' AND ')}
+         ORDER BY updated_at DESC, id DESC LIMIT ?`
+      )
+      .all(...params, max)
+  }
+
+  expireGoals(at = nowSec()) {
+    return Number(
+      this.db
+        .prepare("UPDATE goals SET status = 'expired', updated_at = ? WHERE status = 'active' AND expires_at <= ?")
+        .run(at, at).changes
+    )
+  }
+
+  deleteGoal(id) {
+    return Number(this.db.prepare('DELETE FROM goals WHERE id = ?').run(id).changes)
+  }
+
+  deleteGoalsForChat(chatJid) {
+    return Number(this.db.prepare('DELETE FROM goals WHERE chat_jid = ?').run(chatJid).changes)
+  }
+
+  // ---------- cognitive engine: decisions ----------
+
+  insertCognitiveDecision({
+    chatJid,
+    memberJid = null,
+    intent,
+    action,
+    confidence = 0.5,
+    reason = null,
+    requiresApproval = false,
+    toolName = null,
+    planJson = null,
+    createdAt = nowSec()
+  }) {
+    const result = this.db
+      .prepare(
+        `INSERT INTO cognitive_decisions
+          (chat_jid, member_jid, intent, action, confidence, reason, requires_approval, tool_name, plan_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        chatJid,
+        memberJid,
+        intent,
+        action,
+        confidence,
+        reason,
+        requiresApproval ? 1 : 0,
+        toolName,
+        planJson,
+        createdAt
+      )
+    return this.getCognitiveDecision(Number(result.lastInsertRowid))
+  }
+
+  getCognitiveDecision(id) {
+    return this.db.prepare('SELECT * FROM cognitive_decisions WHERE id = ?').get(id)
+  }
+
+  listCognitiveDecisions({ chatJid, memberJid = null, limit = 50 } = {}) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listCognitiveDecisions')
+    const where = ['chat_jid = ?']
+    const params = [chatJid]
+    if (memberJid) {
+      where.push('member_jid = ?')
+      params.push(memberJid)
+    }
+    const max = Math.max(1, Math.min(500, Number(limit) || 50))
+    return this.db
+      .prepare(
+        `SELECT * FROM cognitive_decisions WHERE ${where.join(' AND ')}
+         ORDER BY created_at DESC, id DESC LIMIT ?`
+      )
+      .all(...params, max)
+  }
+
+  deleteCognitiveDecisionsForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM cognitive_decisions WHERE chat_jid = ?').run(chatJid).changes
+    )
+  }
+
+  // ---------- cognitive engine: reflections ----------
+
+  #hydrateReflection(row) {
+    if (!row) return undefined
+    let issues = []
+    try {
+      const parsed = JSON.parse(row.issues || '[]')
+      if (Array.isArray(parsed)) issues = parsed.map((item) => String(item))
+    } catch {
+      issues = []
+    }
+    let episodesUsed = []
+    try {
+      const parsed = JSON.parse(row.episodes_used || '[]')
+      if (Array.isArray(parsed)) episodesUsed = parsed.map((item) => Number(item)).filter(Number.isFinite)
+    } catch {
+      episodesUsed = []
+    }
+    return { ...row, issues, episodes_used: episodesUsed }
+  }
+
+  insertReflection({
+    chatJid,
+    memberJid = null,
+    decisionId = null,
+    goalId = null,
+    action,
+    success = false,
+    issues = [],
+    summary,
+    episodesUsed = [],
+    confidenceBefore = null,
+    confidenceAfter = null,
+    at = nowSec()
+  }) {
+    const result = this.db
+      .prepare(
+        `INSERT INTO reflections
+          (chat_jid, member_jid, decision_id, goal_id, action, success, issues, summary, episodes_used, confidence_before, confidence_after, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        chatJid,
+        memberJid,
+        decisionId,
+        goalId,
+        action,
+        success ? 1 : 0,
+        JSON.stringify([...new Set((issues || []).map((item) => String(item)))]),
+        String(summary ?? '').slice(0, 500),
+        JSON.stringify(
+          [...new Set((episodesUsed || []).map((item) => Number(item)).filter(Number.isFinite))]
+        ),
+        confidenceBefore,
+        confidenceAfter,
+        at
+      )
+    return this.getReflection(Number(result.lastInsertRowid))
+  }
+
+  getReflection(id) {
+    return this.#hydrateReflection(
+      this.db.prepare('SELECT * FROM reflections WHERE id = ?').get(id)
+    )
+  }
+
+  listReflections({ chatJid, memberJid = null, limit = 20 } = {}) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listReflections')
+    const where = ['chat_jid = ?']
+    const params = [chatJid]
+    if (memberJid) {
+      where.push('member_jid = ?')
+      params.push(memberJid)
+    }
+    const max = Math.max(1, Math.min(500, Number(limit) || 20))
+    return this.db
+      .prepare(
+        `SELECT * FROM reflections WHERE ${where.join(' AND ')}
+         ORDER BY created_at DESC, id DESC LIMIT ?`
+      )
+      .all(...params, max)
+      .map((row) => this.#hydrateReflection(row))
+  }
+
+  deleteReflectionsForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM reflections WHERE chat_jid = ?').run(chatJid).changes
+    )
+  }
+
   // ---------- pembelajaran gaya chat ----------
 
   getStyleRow(chatJid) {
@@ -1276,6 +1541,13 @@ export class Store {
       const result = {
         memory,
         episodes: chatEpisodeIds.length + removedOrphans,
+        goals: Number(db.prepare('DELETE FROM goals WHERE chat_jid = ?').run(chatJid).changes),
+        reflections: Number(
+          db.prepare('DELETE FROM reflections WHERE chat_jid = ?').run(chatJid).changes
+        ),
+        decisions: Number(
+          db.prepare('DELETE FROM cognitive_decisions WHERE chat_jid = ?').run(chatJid).changes
+        ),
         relationships: Number(
           db.prepare('DELETE FROM member_relationships WHERE chat_jid = ?').run(chatJid).changes
         ),

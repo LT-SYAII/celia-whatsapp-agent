@@ -242,3 +242,52 @@ test('retrieve mengembalikan pesan dan episode dengan batas terpisah', () => {
     store.close()
   }
 })
+
+test('retrieveForMember melewati episode yang ditandai tidak relevan', () => {
+  const store = tempStore()
+  try {
+    const { workingMemory, episodic, retrieval } = makeSystem(store)
+    workingMemory.append('g@g.us', { name: 'Andi', text: 'anime satu', senderJid: '111@s' })
+    workingMemory.append('g@g.us', { name: 'Andi', text: 'anime dua', senderJid: '111@s' })
+    const memories = store.recentMemory('g@g.us', 10)
+    const first = episodic.create({
+      chatJid: 'g@g.us',
+      eventType: 'minat',
+      topic: 'anime',
+      description: 'episode pertama',
+      participants: ['111@s'],
+      occurredAt: 1000,
+      sourceMemoryIds: [memories[0].id]
+    })
+    const second = episodic.create({
+      chatJid: 'g@g.us',
+      eventType: 'minat',
+      topic: 'anime',
+      description: 'episode kedua',
+      participants: ['111@s'],
+      occurredAt: 2000,
+      sourceMemoryIds: [memories[1].id]
+    })
+
+    const all = retrieval.retrieveForMember({
+      chatJid: 'g@g.us',
+      memberJid: '111@s',
+      query: 'anime',
+      messageLimit: 0,
+      episodeLimit: 5
+    })
+    assert.deepEqual(new Set(all.episodes.map((episode) => episode.id)), new Set([first.id, second.id]))
+
+    const avoided = retrieval.retrieveForMember({
+      chatJid: 'g@g.us',
+      memberJid: '111@s',
+      query: 'anime',
+      messageLimit: 0,
+      episodeLimit: 5,
+      avoidEpisodeIds: [first.id]
+    })
+    assert.deepEqual(avoided.episodes.map((episode) => episode.id), [second.id])
+  } finally {
+    store.close()
+  }
+})

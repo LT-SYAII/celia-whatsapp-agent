@@ -6,7 +6,7 @@
  * user_version tidak dinaikkan.
  */
 
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
 
 export const BASELINE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS strikes (
@@ -252,6 +252,60 @@ CREATE TABLE IF NOT EXISTS conversation_continuity (
 CREATE INDEX IF NOT EXISTS idx_continuity_chat_updated ON conversation_continuity(chat_jid, updated_at DESC);
 `
 
+export const COGNITIVE_SCHEMA_V5 = `
+CREATE TABLE IF NOT EXISTS goals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  member_jid TEXT,
+  goal_type TEXT NOT NULL CHECK (goal_type IN ('conversation', 'temporary', 'long_term')),
+  description TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'cancelled', 'expired', 'irrelevant')),
+  episode_id INTEGER REFERENCES episodic_memory(id) ON DELETE SET NULL,
+  dedupe_key TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  completed_at INTEGER,
+  cancelled_at INTEGER,
+  UNIQUE (chat_jid, dedupe_key)
+);
+CREATE INDEX IF NOT EXISTS idx_goals_chat_member_status ON goals(chat_jid, member_jid, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_goals_expiry ON goals(status, expires_at);
+
+CREATE TABLE IF NOT EXISTS cognitive_decisions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  member_jid TEXT,
+  intent TEXT NOT NULL,
+  action TEXT NOT NULL,
+  confidence REAL NOT NULL DEFAULT 0.5 CHECK (confidence >= 0 AND confidence <= 1),
+  reason TEXT,
+  requires_approval INTEGER NOT NULL DEFAULT 0,
+  tool_name TEXT,
+  plan_json TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cognitive_decisions_chat ON cognitive_decisions(chat_jid, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS reflections (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  member_jid TEXT,
+  decision_id INTEGER REFERENCES cognitive_decisions(id) ON DELETE SET NULL,
+  goal_id INTEGER REFERENCES goals(id) ON DELETE SET NULL,
+  action TEXT NOT NULL,
+  success INTEGER NOT NULL DEFAULT 0,
+  issues TEXT NOT NULL DEFAULT '[]',
+  summary TEXT NOT NULL,
+  episodes_used TEXT NOT NULL DEFAULT '[]',
+  confidence_before REAL,
+  confidence_after REAL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reflections_chat_member ON reflections(chat_jid, member_jid, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reflections_issues ON reflections(chat_jid, issues);
+`
+
 function hasColumn(db, table, column) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all()
   return columns.some((entry) => entry.name === column)
@@ -292,6 +346,13 @@ export const MIGRATIONS = [
     name: 'social_intelligence',
     up(db) {
       db.exec(SOCIAL_SCHEMA_V4)
+    }
+  },
+  {
+    version: 5,
+    name: 'cognitive_engine',
+    up(db) {
+      db.exec(COGNITIVE_SCHEMA_V5)
     }
   }
 ]

@@ -141,11 +141,36 @@ function formatCountList(items, formatter) {
   return items.map(formatter).join(', ')
 }
 
+/** Format batasan eksplisit satu anggota untuk prompt. */
+export function formatBoundariesPrompt(
+  boundaries = [],
+  { memberName = 'anggota ini', maxItems = 5 } = {}
+) {
+  const limit = Math.max(1, Number(maxItems) || 5)
+  const list = (boundaries || []).slice(0, limit)
+  if (!list.length) return ''
+  const lines = [`[Batasan eksplisit dari ${memberName} - WAJIB dipatuhi]`]
+  for (const boundary of list) {
+    if (boundary.action === 'prefer') {
+      lines.push(`- Preferensi: ${boundary.subject}`)
+    } else if (boundary.boundary_type === 'topic') {
+      lines.push(`- Jangan bahas topik: ${boundary.subject}`)
+    } else {
+      lines.push(`- Hentikan/hindari: ${boundary.subject}`)
+    }
+  }
+  lines.push('Batasan eksplisit mengalahkan pola kebiasaan atau asumsi lain.')
+  return lines.join('\n')
+}
+
 /**
  * Format konteks sosial hasil retrieval menjadi teks prompt yang ringkas.
  * Hanya bagian yang ada datanya yang ditampilkan.
  */
-export function formatSocialPrompt(result, { maxItems = 5, memberNames = {} } = {}) {
+export function formatSocialPrompt(
+  result,
+  { maxItems = 5, memberNames = {}, includeBoundaries = true } = {}
+) {
   if (!result) return ''
   const limit = Math.max(1, Number(maxItems) || 5)
   const labels = {}
@@ -159,19 +184,12 @@ export function formatSocialPrompt(result, { maxItems = 5, memberNames = {} } = 
   const name = result.memberName || labelFor(memberIdentity) || 'anggota ini'
   const lines = []
 
-  const boundaries = (result.boundaries || []).slice(0, limit)
-  if (boundaries.length) {
-    lines.push(`[Batasan eksplisit dari ${name} - WAJIB dipatuhi]`)
-    for (const boundary of boundaries) {
-      if (boundary.action === 'prefer') {
-        lines.push(`- Preferensi: ${boundary.subject}`)
-      } else if (boundary.boundary_type === 'topic') {
-        lines.push(`- Jangan bahas topik: ${boundary.subject}`)
-      } else {
-        lines.push(`- Hentikan/hindari: ${boundary.subject}`)
-      }
-    }
-    lines.push('Batasan eksplisit mengalahkan pola kebiasaan atau asumsi lain.')
+  if (includeBoundaries) {
+    const boundaryPrompt = formatBoundariesPrompt(result.boundaries || [], {
+      memberName: name,
+      maxItems: limit
+    })
+    if (boundaryPrompt) lines.push(boundaryPrompt)
   }
 
   const relationships = (result.relationships || []).slice(0, limit)

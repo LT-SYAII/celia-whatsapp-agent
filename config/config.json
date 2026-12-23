@@ -5,7 +5,8 @@
   "timezone": "",
   "persona": {
     "enabled": true,
-    "identity": "mimic",
+    "vision": "humanlike",
+    "identity": "character",
     "ownerName": "",
     "replyChance": 0.35,
     "autoChatGroups": [],
@@ -15,6 +16,20 @@
     "memoryRecallEpisodes": 3,
     "socialEnabled": true,
     "socialMaxItems": 5,
+    "cognitive": {
+      "enabled": true,
+      "maxReasoningIterations": 2,
+      "maxPlanSteps": 5,
+      "timeoutMs": 15000,
+      "maxTokens": 350,
+      "temperature": 0.2,
+      "minConfidence": 0.35,
+      "goalTtlSec": {
+        "conversation": 21600,
+        "temporary": 86400,
+        "long_term": 2592000
+      }
+    },
     "replyDelayMs": [1200, 3500],
     "groupCooldownSec": 8,
     "readReceipts": true,
@@ -36,6 +51,7 @@
     "ownerOnlyDMs": false,
     "autonomy": {
       "enabled": true,
+      "level": "high",
       "minIntervalSec": 45,
       "maxRepliesPerHour": 12,
       "prefilter": true,
@@ -93,6 +109,8 @@
     "retryDelayMs": 1500,
     "maxConcurrent": 2,
     "maxToolSteps": 4,
+    "maxToolCalls": 8,
+    "toolTimeoutMs": 15000,
     "dailyTokenBudget": 3000000,
     "groupDailyTokenBudget": 1000000,
     "budgetWarnRatio": 0.8,

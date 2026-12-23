@@ -337,6 +337,16 @@ async function respond(batch) {
     })
   )
 
+  const senderRole = isGroup
+    ? resolveRequesterRole({ metadata, senderJid, ownerNumbers: config.ownerNumbers })
+    : isOwnerJid(senderJid)
+      ? 'owner'
+      : 'member'
+  const canUseAdminTools = canUseGroupAdminTools(
+    senderRole,
+    settings?.groupAdminTools ?? config.moderation.groupAdminTools
+  )
+
   const reply = await discussion.generateReply({
     chatJid,
     groupName: metadata?.subject,
@@ -349,7 +359,13 @@ async function respond(batch) {
     allowSkip,
     isReplyToBot: repliedToBot,
     quotedText,
-    situation
+    situation,
+    isGroup,
+    mentioned,
+    repliedToBot,
+    senderRole,
+    canUseAdminTools,
+    mode: settings?.mode || config.mode
   })
 
   if (!reply) {

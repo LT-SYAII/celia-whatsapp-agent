@@ -7,7 +7,14 @@ import { WorkingMemory } from './memory/working.js'
 import { EpisodicMemory } from './memory/episodic.js'
 import { MemoryRetrieval, formatEpisodePrompt } from './memory/retrieval.js'
 import { scoreImportance } from './memory/importance.js'
-import { createSocialModules, formatSocialPrompt, noteSocialMessage } from './social/context.js'
+import {
+  createSocialModules,
+  formatSocialPrompt,
+  noteSocialMessage
+} from './social/context.js'
+import { CharacterIdentity } from './cognitive/character.js'
+import { CognitiveEngine } from './cognitive/core.js'
+import { isHighRiskTool, isReadInfoTool } from './cognitive/policy.js'
 
 function parseList(value) {
   try {
@@ -47,7 +54,8 @@ export class Discussion {
     workingMemory = null,
     episodic = null,
     retrieval = null,
-    social = null
+    social = null,
+    cognitive = null
   }) {
     this.config = config
     this.llm = llm
@@ -92,6 +100,17 @@ export class Discussion {
         boundaries: this.social?.boundaries || null,
         continuity: this.social?.continuity || null
       })
+    this.character = new CharacterIdentity({ name: config.botName, config })
+    this.cognitive =
+      cognitive ||
+      (config.persona?.cognitive?.enabled === true
+        ? new CognitiveEngine({
+            llm: this.llm,
+            config: this.config,
+            store: this.store,
+            character: this.character
+          })
+        : null)
     this.botSentIds = new Set()
     this.lastReplyAt = new Map()
     this.lastAttemptAt = new Map()
@@ -392,7 +411,13 @@ export class Discussion {
     isReplyToBot = false,
     quotedText = '',
     senderJid = null,
-    situation = ''
+    situation = '',
+    isGroup = false,
+    mentioned = false,
+    repliedToBot = false,
+    senderRole = 'member',
+    canUseAdminTools = false,
+    mode = null
   }) {
     const entries = this.workingMemory.entries(chatJid)
     if (!entries.length && !imageDataUrl && !mediaNote) return null
@@ -420,6 +445,12 @@ export class Discussion {
     const recallQuery = [lastHuman?.text, quotedText].filter(Boolean).join(' ').slice(0, 1000)
     const recallEnabled = this.config.persona?.memoryRecallEnabled !== false
     const maxEpisodes = this.config.persona?.memoryRecallEpisodes || 3
+    const avoidEpisodeIds =
+      this.cognitive?.reflection?.contextIrrelevantEpisodeIds?.({
+        chatJid,
+        memberJid: senderJid,
+        limit: 50
+      }) || []
     const memoryResult = this.memoryRetrieval?.retrieveForMember
       ? this.memoryRetrieval.retrieveForMember({
           chatJid,
@@ -429,7 +460,8 @@ export class Discussion {
           quotedText,
           messageLimit: 0,
           episodeLimit: recallEnabled ? maxEpisodes : 0,
-          maxItems: this.config.persona?.socialMaxItems || 5
+          maxItems: this.config.persona?.socialMaxItems || 5,
+          avoidEpisodeIds
         })
       : {
           episodes: recallEnabled
@@ -445,58 +477,141 @@ export class Discussion {
       maxItems: maxEpisodes,
       timezone: this.config.timezone
     })
-    const socialPrompt =
-      this.config.persona?.socialEnabled === false
-        ? ''
-        : (() => {
-            const memberNames = {}
-            for (const entry of entries) {
-              if (entry.senderJid && entry.name) memberNames[entry.senderJid] = entry.name
-            }
-            if (senderJid && senderName) memberNames[senderJid] = senderName
-            return formatSocialPrompt(memoryResult, {
-              maxItems: this.config.persona?.socialMaxItems || 5,
+    const socialMaxItems = this.config.persona?.socialMaxItems || 5
+    const memberNames = {}
+    for (const entry of entries) {
+      if (entry.senderJid && entry.name) memberNames[entry.senderJid] = entry.name
+    }
+    if (senderJid && senderName) memberNames[senderJid] = senderName
+
+    const effectiveMode = mode || this.config.mode || 'dry-run'
+    const cognitive = this.cognitive
+      ? await this.cognitive.analyze({
+          chatJid,
+          groupName: groupName || '',
+          senderJid,
+          senderName,
+          text: lastHuman?.text || '',
+          quotedText,
+          entries,
+          memoryResult,
+          toolNames: tools.map((tool) => tool.schema?.function?.name).filter(Boolean),
+          mode: effectiveMode,
+          canUseAdminTools,
+          isOwner: senderRole === 'owner',
+          isGroup,
+          mentioned,
+          repliedToBot,
+          searchAvailable: tools.some((tool) => isReadInfoTool(tool.schema?.function?.name)),
+          usageContext
+        })
+      : null
+
+    if (cognitive?.decision?.action === 'defer') {
+      log(`[kognitif] ${chatJid}: balasan ditunda - ${cognitive.decision.reason}`)
+      return null
+    }
+
+    let promptText
+    if (cognitive) {
+      const socialPromptNoBoundaries =
+        this.config.persona?.socialEnabled === false
+          ? ''
+          : formatSocialPrompt(memoryResult, {
+              maxItems: socialMaxItems,
+              memberNames,
+              includeBoundaries: false
+            })
+      const activeGoals = this.cognitive.goals
+        ? this.cognitive.goals.activeFor({
+            chatJid,
+            memberJid: senderJid,
+            at: this.cognitive.now(),
+            limit: 5
+          })
+        : cognitive.activeGoals || []
+      const goalsPrompt = this.cognitive.formatActiveGoals(activeGoals, {
+        maxItems: 5,
+        timezone: this.config.timezone || 'Asia/Jakarta'
+      })
+      const characterPrompt = this.cognitive.buildCharacterPrompt({
+        text: recallQuery,
+        isGroup,
+        mood: moodPrompt,
+        boundaries: memoryResult.boundaries || []
+      })
+      const planPrompt = this.cognitive.formatPlan(cognitive.plan)
+      promptText = this.cognitive.contextBuilder.build({
+        senderName,
+        groupName: groupName || '',
+        transcript,
+        summary,
+        quotedText,
+        ambient,
+        mediaNote,
+        styleHint,
+        memberProfile,
+        feedback,
+        feedbackMood,
+        recentSent,
+        boundaries: memoryResult.boundaries || [],
+        socialPrompt: socialPromptNoBoundaries,
+        episodePrompt,
+        goalsPrompt,
+        characterPrompt,
+        decision: cognitive.decision,
+        planPrompt,
+        allowSkip,
+        isReplyToBot,
+        maxItems: socialMaxItems,
+        maxChars: this.config.persona?.maxContextChars
+      }).prompt
+    } else {
+      const socialPrompt =
+        this.config.persona?.socialEnabled === false
+          ? ''
+          : formatSocialPrompt(memoryResult, {
+              maxItems: socialMaxItems,
               memberNames
             })
-          })()
-
-    const promptText = [
-      `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
-      transcript,
-      summary ? `\n[Ringkasan percakapan sebelumnya]: ${summary}` : '',
-      socialPrompt ? `\n${socialPrompt}` : '',
-      episodePrompt ? `\n${episodePrompt}` : '',
-      styleHint,
-      memberProfile?.facts ? `\n[Profil ${senderName}]: ${memberProfile.facts}` : '',
-      feedback
-        ? `\n[Reaksi member ke pesanmu]: ${feedback.positif} positif, ${feedback.negatif} negatif${
-            feedbackMood === 'kurangi'
-              ? ' - reaksi negatif mendominasi: kurangi stiker, emoji, dan gaya berlebihan, lebih singkat dan sopan'
-              : ''
-          }.`
-        : '',
-      recentSent.length
-        ? `\n[Jangan ulang gaya ini]: ${recentSent.map((s) => `"${s}"`).join(' ')}`
-        : '',
-      quotedText ? `\n[Pesan yang dibalas]: "${quotedText}"` : '',
-      quotedText
-        ? 'Jawab pesan yang dibalas itu, nyambung dengan pesan terakhir. Jangan bahas topik lain.'
-        : '',
-      'Fokus ke pesan terakhir. Jangan mengarang topik, nama, atau detail yang tidak ada di transkrip.',
-      'Kalau pesan terakhir adalah koreksi/ralat dari pesan sebelumnya, jawab versi yang benar saja, jangan mengulang yang salah.',
-      ambient ? `\n${ambient}` : '',
-      mediaNote ? `\nCatatan media: ${mediaNote}` : '',
-      '',
-      `Balas sebagai Celia untuk pesan terakhir dari ${senderName}. Keluarkan hanya teks balasannya, tanpa nama pengirim. Untuk obrolan biasa cukup singkat; kalau perlu penjelasan, jawab lengkap sampai selesai.`,
-      isReplyToBot
-        ? 'Ini balasan untuk pesanmu sendiri: jawab langsung, lanjutkan obrolan, jangan menyapa ulang atau mengulang pertanyaannya.'
-        : '',
-      allowSkip
-        ? 'Kalau pesan ini JELAS tidak relevan untukmu (spam, basa-basi kosong, bukan untukmu), jawab persis: [SKIP]. Selain itu, ikutlah nimbrung.'
-        : ''
-    ]
-      .filter(Boolean)
-      .join('\n')
+      promptText = [
+        `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
+        transcript,
+        summary ? `\n[Ringkasan percakapan sebelumnya]: ${summary}` : '',
+        socialPrompt ? `\n${socialPrompt}` : '',
+        episodePrompt ? `\n${episodePrompt}` : '',
+        styleHint,
+        memberProfile?.facts ? `\n[Profil ${senderName}]: ${memberProfile.facts}` : '',
+        feedback
+          ? `\n[Reaksi member ke pesanmu]: ${feedback.positif} positif, ${feedback.negatif} negatif${
+              feedbackMood === 'kurangi'
+                ? ' - reaksi negatif mendominasi: kurangi stiker, emoji, dan gaya berlebihan, lebih singkat dan sopan'
+                : ''
+            }.`
+          : '',
+        recentSent.length
+          ? `\n[Jangan ulang gaya ini]: ${recentSent.map((s) => `"${s}"`).join(' ')}`
+          : '',
+        quotedText ? `\n[Pesan yang dibalas]: "${quotedText}"` : '',
+        quotedText
+          ? 'Jawab pesan yang dibalas itu, nyambung dengan pesan terakhir. Jangan bahas topik lain.'
+          : '',
+        'Fokus ke pesan terakhir. Jangan mengarang topik, nama, atau detail yang tidak ada di transkrip.',
+        'Kalau pesan terakhir adalah koreksi/ralat dari pesan sebelumnya, jawab versi yang benar saja, jangan mengulang yang salah.',
+        ambient ? `\n${ambient}` : '',
+        mediaNote ? `\nCatatan media: ${mediaNote}` : '',
+        '',
+        `Balas sebagai Celia untuk pesan terakhir dari ${senderName}. Keluarkan hanya teks balasannya, tanpa nama pengirim. Untuk obrolan biasa cukup singkat; kalau perlu penjelasan, jawab lengkap sampai selesai.`,
+        isReplyToBot
+          ? 'Ini balasan untuk pesanmu sendiri: jawab langsung, lanjutkan obrolan, jangan menyapa ulang atau mengulang pertanyaannya.'
+          : '',
+        allowSkip
+          ? 'Kalau pesan ini JELAS tidak relevan untukmu (spam, basa-basi kosong, bukan untukmu), jawab persis: [SKIP]. Selain itu, ikutlah nimbrung.'
+          : ''
+      ]
+        .filter(Boolean)
+        .join('\n')
+    }
 
     const messages = [
       {
@@ -520,19 +635,47 @@ export class Discussion {
 
     this.lastReplyAt.set(chatJid, Date.now())
 
+    let effectiveTools = tools
+    if (cognitive) {
+      if (['refuse', 'clarify'].includes(cognitive.decision.action)) {
+        effectiveTools = []
+      } else if (cognitive.decision.action === 'request_approval') {
+        effectiveTools = tools.filter(
+          (tool) => !isHighRiskTool(tool.schema?.function?.name)
+        )
+      }
+    }
+
     try {
-      const useAgent = tools.length > 0
+      const useAgent = effectiveTools.length > 0
       const result = useAgent
         ? await runAgent({
             llm: this.llm,
             messages,
-            tools,
+            tools: effectiveTools,
             maxSteps: this.config.llm.maxToolSteps,
+            maxToolCalls: this.config.llm.maxToolCalls ?? 8,
+            toolTimeoutMs: this.config.llm.toolTimeoutMs ?? 15000,
             usageContext
           })
-        : { text: await this.llm.chat({ messages, usageContext }) }
+        : { text: await this.llm.chat({ messages, usageContext }), toolNames: [] }
 
-      return this.#finalizeReply(chatJid, result.text)
+      const finalized = this.#finalizeReply(chatJid, result.text)
+      const isSkip = /^\[SKIP\]$/i.test(String(result.text ?? '').trim())
+      if (cognitive && !isSkip) {
+        this.cognitive.reflect({
+          cognition: cognitive,
+          reply: finalized,
+          error: null,
+          providerFailed: false,
+          toolNames: result.toolNames || [],
+          memoryResult,
+          outcome: { success: Boolean(finalized) },
+          chatJid,
+          memberJid: senderJid
+        })
+      }
+      return finalized
     } catch (e) {
       // Provider tanpa dukungan vision: ulang tanpa gambar.
       if (imageDataUrl && /image|vision|media|content/i.test(e.message)) {
@@ -545,13 +688,50 @@ export class Discussion {
             }
           ]
           const out = await this.llm.chat({ messages: fallbackMessages, usageContext })
-          return this.#finalizeReply(chatJid, out)
+          const finalized = this.#finalizeReply(chatJid, out)
+          if (cognitive) {
+            this.cognitive.reflect({
+              cognition: cognitive,
+              reply: finalized,
+              error: null,
+              providerFailed: false,
+              memoryResult,
+              outcome: { success: Boolean(finalized) },
+              chatJid,
+              memberJid: senderJid
+            })
+          }
+          return finalized
         } catch (fallbackError) {
           log('LLM gagal membuat balasan:', fallbackError.message)
+          if (cognitive) {
+            this.cognitive.reflect({
+              cognition: cognitive,
+              reply: null,
+              error: fallbackError,
+              providerFailed: true,
+              memoryResult,
+              outcome: { success: false },
+              chatJid,
+              memberJid: senderJid
+            })
+          }
           return null
         }
       }
       log('LLM gagal membuat balasan:', e.message)
+      if (cognitive) {
+        this.cognitive.reflect({
+          cognition: cognitive,
+          reply: null,
+          error: e,
+          providerFailed: true,
+          memoryResult,
+          outcome: { success: false },
+          chatJid,
+          memberJid: senderJid
+        })
+      }
       return null
     }
   }

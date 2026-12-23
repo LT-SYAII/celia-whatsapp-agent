@@ -189,6 +189,44 @@ export function resolveMentionJids(text, knownJids = []) {
   return [...result]
 }
 
+/**
+ * Batasi sebuah promise dengan timeout. Timer di-unref agar tidak menahan proses.
+ * @template T
+ * @param {Promise<T>|T} promise
+ * @param {number} ms
+ * @param {string} label
+ * @returns {Promise<T>}
+ */
+export function withTimeout(promise, ms, label = 'operasi') {
+  const timeout = Number(ms)
+  if (!Number.isFinite(timeout) || timeout <= 0) return Promise.resolve(promise)
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      const error = new Error(`${label} timeout setelah ${timeout}ms`)
+      error.name = 'TimeoutError'
+      reject(error)
+    }, timeout)
+    timer.unref?.()
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
+}
+
 /** Pesan terlihat seperti koreksi/ralat dari pesan sebelumnya. */
 export function looksLikeCorrection(text = '') {
   return /^(eh+|maksud(ku|nya)?|ralat|koreksi|salah|bukan itu|typo|edit)\b/i.test(String(text).trim())

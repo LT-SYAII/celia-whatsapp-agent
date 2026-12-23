@@ -41,7 +41,10 @@ test('migrasi database baru membuat skema versi terbaru', () => {
       'episode_members',
       'interaction_patterns',
       'member_boundaries',
-      'conversation_continuity'
+      'conversation_continuity',
+      'goals',
+      'cognitive_decisions',
+      'reflections'
     ]) {
       assert.ok(tables.has(table), `tabel ${table} harus ada`)
     }
@@ -67,6 +70,11 @@ test('migrasi database baru membuat skema versi terbaru', () => {
     assert.ok(indexes.has('idx_interactions_chat_member'))
     assert.ok(indexes.has('idx_boundaries_chat_member'))
     assert.ok(indexes.has('idx_continuity_chat_updated'))
+    assert.ok(indexes.has('idx_goals_chat_member_status'))
+    assert.ok(indexes.has('idx_goals_expiry'))
+    assert.ok(indexes.has('idx_cognitive_decisions_chat'))
+    assert.ok(indexes.has('idx_reflections_chat_member'))
+    assert.ok(indexes.has('idx_reflections_issues'))
   } finally {
     db.close()
   }
@@ -184,6 +192,50 @@ test('migration gagal di-rollback dan user_version tidak naik', () => {
     )
   } finally {
     db.close()
+  }
+})
+
+test('database Phase 2 (versi 4) naik ke versi terbaru tanpa kehilangan data sosial', () => {
+  const file = tempFile()
+  const phase2 = [
+    MIGRATIONS.find((migration) => migration.version === 1),
+    MIGRATIONS.find((migration) => migration.version === 2),
+    MIGRATIONS.find((migration) => migration.version === 3),
+    MIGRATIONS.find((migration) => migration.version === 4)
+  ]
+  const db = new DatabaseSync(file)
+  try {
+    assert.equal(runMigrations(db, { migrations: phase2 }), 4)
+    db.exec(`
+      INSERT INTO member_relationships
+        (chat_jid, member_a, member_b, relation_type, description, source, evidence_count, confidence, importance, first_seen_at, last_seen_at, updated_at)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', '628222@s.whatsapp.net', 'teman', 'teman dekat', 'explicit', 1, 0.7, 0.5, 100, 100, 100);
+      INSERT INTO interaction_patterns
+        (chat_jid, member_jid, pattern_type, topic, description, count, confidence, importance, first_seen_at, last_seen_at, updated_at)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', 'humor', '', 'bercanda', 2, 0.45, 0.4, 100, 120, 120);
+      INSERT INTO member_boundaries
+        (chat_jid, member_jid, boundary_type, subject, action, detail, source, created_at, updated_at)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', 'topic', 'anime', 'avoid', 'jangan bahas', 'explicit', 100, 100);
+      INSERT INTO conversation_continuity
+        (chat_jid, member_jid, last_topic, previous_topic, last_topic_at, last_message_at, updated_at)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', 'film', 'anime', 200, 200, 200);
+    `)
+  } finally {
+    db.close()
+  }
+
+  const store = new Store(file)
+  try {
+    assert.equal(getSchemaVersion(store.db), SCHEMA_VERSION)
+    assert.equal(store.listRelationships({ chatJid: 'g@g.us' }).length, 1)
+    assert.equal(store.listInteractionPatterns({ chatJid: 'g@g.us' }).length, 1)
+    assert.equal(store.listBoundaries({ chatJid: 'g@g.us' }).length, 1)
+    assert.equal(store.getContinuity('g@g.us', '628111@s.whatsapp.net').last_topic, 'film')
+    assert.equal(store.listGoals({ chatJid: 'g@g.us' }).length, 0)
+    assert.equal(store.listCognitiveDecisions({ chatJid: 'g@g.us' }).length, 0)
+    assert.equal(store.listReflections({ chatJid: 'g@g.us' }).length, 0)
+  } finally {
+    store.close()
   }
 })
 

@@ -241,11 +241,17 @@ export class MemoryRetrieval {
     quotedText = '',
     messageLimit = 10,
     episodeLimit = 3,
-    maxItems = 5
+    maxItems = 5,
+    avoidEpisodeIds = []
   } = {}) {
     const jid = cleanText(chatJid)
     if (!jid) throw new Error('chatJid wajib diisi untuk retrieval')
     const member = cleanText(memberJid) || null
+    const avoidSet = new Set(
+      (Array.isArray(avoidEpisodeIds) ? avoidEpisodeIds : [])
+        .map((id) => Number(id))
+        .filter(Number.isInteger)
+    )
     const name = cleanText(memberName) || null
     const aliases = [...new Set([member, name].filter(Boolean))]
 
@@ -304,6 +310,7 @@ export class MemoryRetrieval {
       limit: episodeLimit
     }).filter(
       (episode) =>
+        !avoidSet.has(Number(episode.id)) &&
         !isTextBlockedByBoundaries(`${episode.topic || ''} ${episode.description || ''}`, boundaries)
     )
 
@@ -319,8 +326,7 @@ export class MemoryRetrieval {
         })
       : null
     if (continuity && boundaries.length) {
-      continuity.ongoingTopics = (continuity.ongoingTopics || []).filter(
-        (item) => !isTextBlockedByBoundaries(item.topic, boundaries)
+      continuity.ongoingTopics = (continuity.ongoingTopics || []).filter(        (item) => !isTextBlockedByBoundaries(item.topic, boundaries)
       )
       continuity.currentTopics = (continuity.currentTopics || []).filter(
         (topic) => !isTextBlockedByBoundaries(topic, boundaries)

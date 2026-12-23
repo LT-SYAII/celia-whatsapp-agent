@@ -12,7 +12,8 @@ const DEFAULTS = {
   timezone: '', // IANA timezone; kosong = otomatis dari kode negara nomor bot
   persona: {
     enabled: true,
-    identity: 'mimic', // mimic | assistant
+    vision: 'humanlike', // humanlike | default
+    identity: 'character', // character | mimic | assistant (mimic/assistant tetap didukung)
     ownerName: '',
     replyChance: 0.35,
     autoChatGroups: [],
@@ -22,6 +23,20 @@ const DEFAULTS = {
     memoryRecallEpisodes: 3,
     socialEnabled: true,
     socialMaxItems: 5,
+    cognitive: {
+      enabled: true,
+      maxReasoningIterations: 2,
+      maxPlanSteps: 5,
+      timeoutMs: 15000,
+      maxTokens: 350,
+      temperature: 0.2,
+      minConfidence: 0.35,
+      goalTtlSec: {
+        conversation: 21600,
+        temporary: 86400,
+        long_term: 2592000
+      }
+    },
     replyDelayMs: [1200, 3500],
     groupCooldownSec: 8,
     readReceipts: true,
@@ -43,6 +58,7 @@ const DEFAULTS = {
     ownerOnlyDMs: false,
     autonomy: {
       enabled: true,
+      level: 'high',
       minIntervalSec: 45,
       maxRepliesPerHour: 12,
       prefilter: true,
@@ -103,6 +119,8 @@ const DEFAULTS = {
     retryDelayMs: 1500,
     maxConcurrent: 2,
     maxToolSteps: 4,
+    maxToolCalls: 8,
+    toolTimeoutMs: 15000,
     dailyTokenBudget: 0,
     groupDailyTokenBudget: 0,
     budgetWarnRatio: 0.8,
