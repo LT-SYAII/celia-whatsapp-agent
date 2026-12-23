@@ -147,7 +147,7 @@ export class Discussion {
     times.push(Date.now())
     this.replyTimes.set(chatJid, times)
     log(`[llm] ${chatJid}: balasan ${reply.length} karakter`)
-    return reply.slice(0, 4000)
+    return reply.slice(0, 8000)
   }
 
   /**

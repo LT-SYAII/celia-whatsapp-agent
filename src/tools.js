@@ -154,12 +154,15 @@ export function buildAgentTools({
 
   add(
     'kirim_pesan_singkat',
-    'Kirim satu bubble pesan pendek tambahan, contoh "wkwk" atau "btw, nanti aku cek". Maksimal 2 per balasan; jangan berlebihan.',
-    { teks: str('Teks pendek, maksimal 160 karakter.') },
+    'Kirim satu bubble pesan pendek tambahan, contoh "wkwk" atau "btw, nanti aku cek". Maksimal 2 per balasan dan maksimal 300 karakter; jangan berlebihan.',
+    { teks: str('Teks pendek, maksimal 300 karakter.') },
     ['teks'],
     async ({ teks }) => {
-      const text = String(teks ?? '').trim().slice(0, 160)
+      const text = String(teks ?? '').trim()
       if (!text) return err('teks kosong.')
+      if (text.length > 300) {
+        return err('pesan tambahan maksimal 300 karakter; masukkan sisanya ke balasan utama.')
+      }
       const key = `extra:${chatJid}:${event?.key?.id ?? '-'}`
       const used = Number(store?.getKV?.(key) || 0)
       if (used >= 2) return err('batas pesan tambahan tercapai.')

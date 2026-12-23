@@ -64,14 +64,14 @@ const DEFAULTS = {
   },
   telegram: {
     token: '',
-    stickerSets: ['AnimeXOXO', 'marinkitagawas2', 'momoayasepack', 'cute_girls'],
-    maxPerSet: 40
+    stickerSets: ['marinkitagawas2'],
+    maxPerSet: 120
   },
   llm: {
     baseUrl: 'https://api.openai.com/v1',
     apiKey: '',
     model: '',
-    maxTokens: 800,
+    maxTokens: 2048,
     temperature: 0.8,
     timeoutMs: 60000,
     maxRetries: 2,
