@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./assets/logo.png" alt="Celia Logo">
+</p>
+
 # Celia - AI WhatsApp Agent
 
 Celia adalah agen AI yang hidup di akun WhatsApp Anda. Dia bisa ikut ngobrol dengan gaya bahasa yang meniru pemilik akun, mengirim stiker anime, memahami gambar dan voice note, mengingat percakapan, dan menjalankan tugas admin grup seperti menegur sampai mengeluarkan member yang melanggar.
