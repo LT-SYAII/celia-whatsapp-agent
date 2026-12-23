@@ -251,10 +251,17 @@ export class Store {
         .map((row) => Number(row.id))
       if (outdated.length) {
         const episodeIds = this.#episodeIdsForMemories(outdated)
-        this.#deleteEpisodeSourcesForMemories(outdated)
         const placeholders = outdated.map(() => '?').join(', ')
+        const topicIds = this.db
+          .prepare(
+            `SELECT DISTINCT topic_id FROM group_topic_sources WHERE memory_id IN (${placeholders})`
+          )
+          .all(...outdated)
+          .map((row) => Number(row.topic_id))
+        this.#deleteEpisodeSourcesForMemories(outdated)
         this.db.prepare(`DELETE FROM chat_memory WHERE id IN (${placeholders})`).run(...outdated)
         this.#syncEpisodes(episodeIds)
+        if (topicIds.length) this.#cleanupOrphanGroupTopics(topicIds)
       }
       this.db.exec('COMMIT')
     } catch (error) {
@@ -288,6 +295,16 @@ export class Store {
         'SELECT id, role, name, content, sender_jid, message_id, created_at FROM chat_memory WHERE chat_jid = ? AND id > ? ORDER BY id ASC LIMIT ?'
       )
       .all(chatJid, afterId, limit)
+  }
+
+  getMemoryById(id) {
+    const memoryId = Number(id)
+    if (!Number.isInteger(memoryId) || memoryId <= 0) return undefined
+    return this.db
+      .prepare(
+        'SELECT id, chat_jid, role, name, content, sender_jid, message_id, created_at FROM chat_memory WHERE id = ?'
+      )
+      .get(memoryId)
   }
 
   getMemoriesByIds(ids = []) {
@@ -379,10 +396,15 @@ export class Store {
       // yang menunjuk pesan chat ini dibersihkan juga.
       this.db.prepare('DELETE FROM episodic_memory WHERE chat_jid = ?').run(chatJid)
       this.#deleteEpisodeSourcesForMemories(memoryIds)
+      const topicIds = this.db
+        .prepare('SELECT id FROM group_topics WHERE chat_jid = ?')
+        .all(chatJid)
+        .map((row) => Number(row.id))
       const changes = Number(
         this.db.prepare('DELETE FROM chat_memory WHERE chat_jid = ?').run(chatJid).changes
       )
       this.#syncEpisodes([...episodeIds])
+      if (topicIds.length) this.#cleanupOrphanGroupTopics(topicIds)
       this.db.exec('COMMIT')
       return changes
     } catch (error) {
@@ -434,6 +456,28 @@ export class Store {
     } catch {
       // Transaksi mungkin sudah tidak aktif; error asli tetap dilempar.
     }
+  }
+
+  #cleanupOrphanGroupTopics(topicIds = null) {
+    const ids =
+      topicIds && topicIds.length
+        ? [...new Set(topicIds.map(Number).filter(Number.isInteger))]
+        : this.db
+            .prepare('SELECT id FROM group_topics')
+            .all()
+            .map((row) => Number(row.id))
+    let removed = 0
+    for (const id of ids) {
+      const hasSource = this.db
+        .prepare('SELECT 1 FROM group_topic_sources WHERE topic_id = ? LIMIT 1')
+        .get(id)
+      if (!hasSource) {
+        removed += Number(
+          this.db.prepare('DELETE FROM group_topics WHERE id = ?').run(id).changes
+        )
+      }
+    }
+    return removed
   }
 
   getEpisode(id) {
@@ -1322,11 +1366,19 @@ export class Store {
         return []
       }
     }
+    const sourceMessageIds = parseArray(row.source_message_ids).map((id) => Number(id))
+    const sourceRefs = parseArray(row.source_message_refs).map((ref) => String(ref))
+    const quotes = parseArray(row.evidence_quotes).map((quote) => String(quote))
     return {
       ...row,
-      source_message_ids: parseArray(row.source_message_ids).map((id) => Number(id)),
-      source_message_refs: parseArray(row.source_message_refs).map((ref) => String(ref)),
-      evidence_quotes: parseArray(row.evidence_quotes).map((quote) => String(quote))
+      source_message_ids: sourceMessageIds,
+      source_message_refs: sourceRefs,
+      evidence_quotes: quotes,
+      fact_type: row.kind,
+      subject: row.key,
+      source_message_id:
+        sourceRefs[0] || (sourceMessageIds.length ? String(sourceMessageIds[0]) : null),
+      source_quote: quotes[0] || null
     }
   }
 
@@ -1808,6 +1860,408 @@ export class Store {
     )
   }
 
+  // ---------- group social cognition: topics ----------
+
+  getGroupTopic(id) {
+    return this.db.prepare('SELECT * FROM group_topics WHERE id = ?').get(id)
+  }
+
+  getGroupTopicByKey(chatJid, topicKey) {
+    return this.db
+      .prepare('SELECT * FROM group_topics WHERE chat_jid = ? AND topic_key = ?')
+      .get(chatJid, topicKey)
+  }
+
+  insertGroupTopic({
+    chatJid,
+    topicKey,
+    name,
+    summary = null,
+    status = 'emerging',
+    confidence = 0.5,
+    firstSeenAt,
+    lastSeenAt,
+    closedAt = null,
+    statusReason = null,
+    at = nowSec()
+  }) {
+    const result = this.db
+      .prepare(
+        `INSERT INTO group_topics
+          (chat_jid, topic_key, name, summary, status, confidence, first_seen_at, last_seen_at, closed_at, status_reason, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        chatJid,
+        topicKey,
+        name,
+        summary,
+        status,
+        confidence,
+        firstSeenAt,
+        lastSeenAt,
+        closedAt,
+        statusReason,
+        at,
+        at
+      )
+    return this.getGroupTopic(Number(result.lastInsertRowid))
+  }
+
+  updateGroupTopic(id, patch = {}) {
+    const columns = {
+      name: 'name',
+      summary: 'summary',
+      status: 'status',
+      confidence: 'confidence',
+      first_seen_at: 'first_seen_at',
+      last_seen_at: 'last_seen_at',
+      closed_at: 'closed_at',
+      status_reason: 'status_reason',
+      updated_at: 'updated_at'
+    }
+    const sets = []
+    const values = []
+    for (const [key, column] of Object.entries(columns)) {
+      if (!Object.prototype.hasOwnProperty.call(patch, key)) continue
+      sets.push(`${column} = ?`)
+      values.push(patch[key])
+    }
+    if (!sets.length) return 0
+    return Number(
+      this.db
+        .prepare(`UPDATE group_topics SET ${sets.join(', ')} WHERE id = ?`)
+        .run(...values, id).changes
+    )
+  }
+
+  listGroupTopics({ chatJid, statuses = null, memberJid = null, limit = 50 } = {}) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listGroupTopics')
+    const where = ['t.chat_jid = ?']
+    const params = [chatJid]
+    if (Array.isArray(statuses) && statuses.length) {
+      where.push(`t.status IN (${statuses.map(() => '?').join(', ')})`)
+      params.push(...statuses)
+    }
+    if (memberJid) {
+      where.push(
+        'EXISTS (SELECT 1 FROM group_topic_participants p WHERE p.topic_id = t.id AND LOWER(p.member_jid) = LOWER(?))'
+      )
+      params.push(String(memberJid))
+    }
+    const max = Math.max(1, Math.min(500, Number(limit) || 50))
+    return this.db
+      .prepare(
+        `SELECT t.* FROM group_topics t WHERE ${where.join(' AND ')}
+         ORDER BY t.last_seen_at DESC, t.id DESC LIMIT ?`
+      )
+      .all(...params, max)
+  }
+
+  getGroupTopicParticipant(topicId, memberJid) {
+    return this.db
+      .prepare(
+        'SELECT * FROM group_topic_participants WHERE topic_id = ? AND LOWER(member_jid) = LOWER(?)'
+      )
+      .get(topicId, String(memberJid ?? ''))
+  }
+
+  addGroupTopicParticipant({
+    topicId,
+    memberJid,
+    memberName = null,
+    at = nowSec()
+  }) {
+    const existing = this.getGroupTopicParticipant(topicId, memberJid)
+    if (existing) {
+      this.db
+        .prepare(
+          `UPDATE group_topic_participants
+           SET member_name = COALESCE(?, member_name), last_seen_at = ?, message_count = message_count + 1
+           WHERE topic_id = ? AND member_jid = ?`
+        )
+        .run(memberName, at, topicId, existing.member_jid)
+      return this.getGroupTopicParticipant(topicId, memberJid)
+    }
+    this.db
+      .prepare(
+        `INSERT INTO group_topic_participants
+          (topic_id, member_jid, member_name, first_seen_at, last_seen_at, message_count)
+         VALUES (?, ?, ?, ?, ?, 1)`
+      )
+      .run(topicId, String(memberJid ?? ''), memberName, at, at)
+    return this.getGroupTopicParticipant(topicId, memberJid)
+  }
+
+  listGroupTopicParticipants(topicId) {
+    return this.db
+      .prepare(
+        `SELECT * FROM group_topic_participants WHERE topic_id = ?
+         ORDER BY message_count DESC, last_seen_at DESC, member_jid ASC`
+      )
+      .all(topicId)
+  }
+
+  addGroupTopicSource({ topicId, memoryId, messageId = null, at = nowSec() }) {
+    return Number(
+      this.db
+        .prepare(
+          'INSERT OR IGNORE INTO group_topic_sources (topic_id, memory_id, message_id, created_at) VALUES (?, ?, ?, ?)'
+        )
+        .run(topicId, memoryId, messageId, at).changes
+    )
+  }
+
+  listGroupTopicSources(topicId, limit = 20) {
+    const max = Math.max(1, Math.min(200, Number(limit) || 20))
+    return this.db
+      .prepare(
+        `SELECT ts.*, cm.role, cm.name, cm.content, cm.created_at AS memory_created_at
+         FROM group_topic_sources ts
+         LEFT JOIN chat_memory cm ON cm.id = ts.memory_id
+         WHERE ts.topic_id = ?
+         ORDER BY ts.created_at DESC, ts.memory_id DESC LIMIT ?`
+      )
+      .all(topicId, max)
+  }
+
+  deleteGroupTopicsForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM group_topics WHERE chat_jid = ?').run(chatJid).changes
+    )
+  }
+
+  // ---------- group social cognition: admin reports ----------
+
+  insertGroupReport({
+    chatJid,
+    sourceMemoryId = null,
+    sourceMessageId = null,
+    targetMemberJid,
+    violationType,
+    reason,
+    excerpt = null,
+    confidence = 0.7,
+    adminJids = [],
+    message = null,
+    status = 'sent',
+    at = nowSec()
+  }) {
+    const result = this.db
+      .prepare(
+        `INSERT INTO group_reports
+          (chat_jid, source_memory_id, source_message_id, target_member_jid, violation_type, reason, excerpt, confidence, admin_jids, message, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        chatJid,
+        sourceMemoryId,
+        sourceMessageId,
+        targetMemberJid,
+        violationType,
+        reason,
+        excerpt,
+        confidence,
+        JSON.stringify(adminJids || []),
+        message,
+        status,
+        at
+      )
+    return this.getGroupReport(Number(result.lastInsertRowid))
+  }
+
+  #hydrateGroupReport(row) {
+    if (!row) return undefined
+    let adminJids = []
+    try {
+      const parsed = JSON.parse(row.admin_jids || '[]')
+      if (Array.isArray(parsed)) adminJids = parsed.map((item) => String(item))
+    } catch {
+      adminJids = []
+    }
+    return { ...row, admin_jids: adminJids }
+  }
+
+  getGroupReport(id) {
+    return this.#hydrateGroupReport(
+      this.db.prepare('SELECT * FROM group_reports WHERE id = ?').get(id)
+    )
+  }
+
+  listGroupReports({
+    chatJid,
+    targetMemberJid = null,
+    statuses = null,
+    since = 0,
+    limit = 100
+  } = {}) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listGroupReports')
+    const where = ['chat_jid = ?', 'created_at >= ?']
+    const params = [chatJid, Number(since) || 0]
+    if (targetMemberJid) {
+      where.push('LOWER(target_member_jid) = LOWER(?)')
+      params.push(String(targetMemberJid))
+    }
+    if (Array.isArray(statuses) && statuses.length) {
+      where.push(`status IN (${statuses.map(() => '?').join(', ')})`)
+      params.push(...statuses)
+    }
+    const max = Math.max(1, Math.min(500, Number(limit) || 100))
+    return this.db
+      .prepare(
+        `SELECT * FROM group_reports WHERE ${where.join(' AND ')}
+         ORDER BY created_at DESC, id DESC LIMIT ?`
+      )
+      .all(...params, max)
+      .map((row) => this.#hydrateGroupReport(row))
+  }
+
+  updateGroupReport(id, patch = {}) {
+    const allowed = {
+      status: 'status',
+      message: 'message',
+      admin_jids: 'admin_jids'
+    }
+    const sets = []
+    const values = []
+    for (const [key, column] of Object.entries(allowed)) {
+      if (!Object.prototype.hasOwnProperty.call(patch, key)) continue
+      let value = patch[key]
+      if (key === 'admin_jids') value = JSON.stringify(value || [])
+      sets.push(`${column} = ?`)
+      values.push(value)
+    }
+    if (!sets.length) return 0
+    return Number(
+      this.db
+        .prepare(`UPDATE group_reports SET ${sets.join(', ')} WHERE id = ?`)
+        .run(...values, id).changes
+    )
+  }
+
+  deleteGroupReportsForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM group_reports WHERE chat_jid = ?').run(chatJid).changes
+    )
+  }
+
+  // ---------- group social cognition: social events ----------
+
+  findGroupSocialEvent({
+    chatJid,
+    eventType,
+    actorMemberJid,
+    targetMemberJid = null,
+    topic = null,
+    sourceMemoryId = null
+  }) {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM group_social_events
+         WHERE chat_jid = ? AND event_type = ? AND LOWER(actor_member_jid) = LOWER(?)
+           AND ((target_member_jid IS NULL AND ? IS NULL) OR LOWER(target_member_jid) = LOWER(?))
+           AND COALESCE(topic, '') = COALESCE(?, '')
+           AND COALESCE(source_memory_id, -1) = COALESCE(?, -1)
+         LIMIT 1`
+      )
+      .all(
+        chatJid,
+        eventType,
+        String(actorMemberJid ?? ''),
+        targetMemberJid,
+        String(targetMemberJid ?? ''),
+        topic,
+        sourceMemoryId
+      )
+    return rows[0]
+  }
+
+  insertGroupSocialEvent({
+    chatJid,
+    eventType,
+    actorMemberJid,
+    targetMemberJid = null,
+    topic = null,
+    description = null,
+    confidence = 0.6,
+    sourceMemoryId = null,
+    at = nowSec()
+  }) {
+    const result = this.db
+      .prepare(
+        `INSERT INTO group_social_events
+          (chat_jid, event_type, actor_member_jid, target_member_jid, topic, description, confidence, source_memory_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        chatJid,
+        eventType,
+        actorMemberJid,
+        targetMemberJid,
+        topic,
+        description,
+        confidence,
+        sourceMemoryId,
+        at
+      )
+    return this.db
+      .prepare('SELECT * FROM group_social_events WHERE id = ?')
+      .get(Number(result.lastInsertRowid))
+  }
+
+  getGroupSocialEvent(id) {
+    return this.db.prepare('SELECT * FROM group_social_events WHERE id = ?').get(id)
+  }
+
+  updateGroupSocialEvent(id, patch = {}) {
+    const allowed = { description: 'description', confidence: 'confidence' }
+    const sets = []
+    const values = []
+    for (const [key, column] of Object.entries(allowed)) {
+      if (!Object.prototype.hasOwnProperty.call(patch, key)) continue
+      sets.push(`${column} = ?`)
+      values.push(patch[key])
+    }
+    if (!sets.length) return 0
+    return Number(
+      this.db
+        .prepare(`UPDATE group_social_events SET ${sets.join(', ')} WHERE id = ?`)
+        .run(...values, id).changes
+    )
+  }
+
+  listGroupSocialEvents({
+    chatJid,
+    memberJid = null,
+    eventTypes = null,
+    limit = 100
+  } = {}) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listGroupSocialEvents')
+    const where = ['chat_jid = ?']
+    const params = [chatJid]
+    if (Array.isArray(eventTypes) && eventTypes.length) {
+      where.push(`event_type IN (${eventTypes.map(() => '?').join(', ')})`)
+      params.push(...eventTypes)
+    }
+    if (memberJid) {
+      where.push('(LOWER(actor_member_jid) = LOWER(?) OR LOWER(target_member_jid) = LOWER(?))')
+      params.push(String(memberJid), String(memberJid))
+    }
+    const max = Math.max(1, Math.min(500, Number(limit) || 100))
+    return this.db
+      .prepare(
+        `SELECT * FROM group_social_events WHERE ${where.join(' AND ')}
+         ORDER BY created_at DESC, id DESC LIMIT ?`
+      )
+      .all(...params, max)
+  }
+
+  deleteGroupSocialEventsForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM group_social_events WHERE chat_jid = ?').run(chatJid).changes
+    )
+  }
+
   // ---------- pembelajaran gaya chat ----------
 
   getStyleRow(chatJid) {
@@ -1931,6 +2385,29 @@ export class Store {
         .prepare('DELETE FROM member_profile WHERE chat_jid = ? AND member_jid = ?')
         .run(chatJid, memberJid).changes
     )
+  }
+
+  listMemberNames(chatJid) {
+    if (!chatJid) return []
+    return this.db
+      .prepare(
+        `SELECT sender_jid AS jid, name, MAX(id) AS last_id
+         FROM chat_memory
+         WHERE chat_jid = ? AND sender_jid IS NOT NULL AND role != 'assistant' AND name IS NOT NULL
+         GROUP BY sender_jid
+         ORDER BY last_id DESC LIMIT 100`
+      )
+      .all(chatJid)
+      .map((row) => ({ jid: row.jid, name: row.name }))
+  }
+
+  listMemberProfiles(chatJid) {
+    if (!chatJid) return []
+    return this.db
+      .prepare(
+        'SELECT member_jid, name, facts, updated_at FROM member_profile WHERE chat_jid = ? ORDER BY updated_at DESC LIMIT 100'
+      )
+      .all(chatJid)
   }
 
   // ---------- pengaturan per grup ----------
@@ -2081,6 +2558,15 @@ export class Store {
         )
         .all(cutoffSec)
         .map((row) => Number(row.id))
+      const topicIds = this.db
+        .prepare(
+          `SELECT DISTINCT ts.topic_id AS id
+           FROM group_topic_sources ts
+           JOIN chat_memory cm ON cm.id = ts.memory_id
+           WHERE cm.created_at < ?`
+        )
+        .all(cutoffSec)
+        .map((row) => Number(row.id))
       this.db
         .prepare('DELETE FROM episodic_sources WHERE memory_id IN (SELECT id FROM chat_memory WHERE created_at < ?)')
         .run(cutoffSec)
@@ -2088,6 +2574,7 @@ export class Store {
         this.db.prepare('DELETE FROM chat_memory WHERE created_at < ?').run(cutoffSec).changes
       )
       this.#syncEpisodes(episodeIds)
+      if (topicIds.length) this.#cleanupOrphanGroupTopics(topicIds)
       this.db.exec('COMMIT')
       return removed
     } catch (error) {
@@ -2156,6 +2643,15 @@ export class Store {
         ),
         initiatives: Number(
           db.prepare('DELETE FROM social_initiatives WHERE chat_jid = ?').run(chatJid).changes
+        ),
+        groupTopics: Number(
+          db.prepare('DELETE FROM group_topics WHERE chat_jid = ?').run(chatJid).changes
+        ),
+        groupReports: Number(
+          db.prepare('DELETE FROM group_reports WHERE chat_jid = ?').run(chatJid).changes
+        ),
+        groupSocialEvents: Number(
+          db.prepare('DELETE FROM group_social_events WHERE chat_jid = ?').run(chatJid).changes
         ),
         relationships: Number(
           db.prepare('DELETE FROM member_relationships WHERE chat_jid = ?').run(chatJid).changes

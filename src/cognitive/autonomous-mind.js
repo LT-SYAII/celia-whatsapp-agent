@@ -14,6 +14,7 @@
 import { nowSec } from '../util.js'
 import { log } from '../log.js'
 import { evaluateGroupAccess } from '../group-access.js'
+import { membersFromMetadata } from '../group/context.js'
 import { LEARNING_JOBS } from '../learning/scheduler.js'
 
 export class AutonomousMind {
@@ -129,9 +130,14 @@ export class AutonomousMind {
 
       const settings = isGroup ? this.groupSettings?.get?.(chatJid) : null
       const mode = settings?.mode || this.config.mode || 'dry-run'
+      const metadata = isGroup
+        ? await this.discussion.wa?.metadata?.(chatJid).catch(() => null)
+        : null
+      const groupMembers = isGroup ? membersFromMetadata(metadata) : []
+      const groupDescription = isGroup ? metadata?.desc || '' : ''
       const reply = await this.discussion.generateReply({
         chatJid,
-        groupName: undefined,
+        groupName: isGroup ? metadata?.subject || undefined : undefined,
         senderName: assessment.memberName || 'anggota',
         senderJid: assessment.memberJid,
         tools: [],
@@ -145,6 +151,9 @@ export class AutonomousMind {
         senderRole: 'member',
         canUseAdminTools: false,
         mode,
+        groupMembers,
+        groupDescription,
+        groupSettings: settings,
         initiative: assessment
       })
       if (!reply) {

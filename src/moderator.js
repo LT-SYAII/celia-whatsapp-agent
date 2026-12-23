@@ -10,13 +10,22 @@ const WARN_TEMPLATES = [
 ]
 
 export class Moderator {
-  constructor({ config, store, llm, wa, recentProvider = () => [], groupSettings = null }) {
+  constructor({
+    config,
+    store,
+    llm,
+    wa,
+    recentProvider = () => [],
+    groupSettings = null,
+    reporter = null
+  }) {
     this.config = config
     this.store = store
     this.llm = llm
     this.wa = wa
     this.groupSettings = groupSettings
     this.recentProvider = recentProvider
+    this.reporter = reporter
     this.flood = new FloodTracker({
       maxPerMinute: config.moderation.rules.maxMessagesPerMinute
     })
@@ -24,12 +33,26 @@ export class Moderator {
   }
 
   settingsFor(groupJid = null) {
-    if (this.groupSettings?.get) return this.groupSettings.get(groupJid)
+    if (this.groupSettings?.get) {
+      const settings = this.groupSettings.get(groupJid)
+      return {
+        ...settings,
+        mode: settings.mode ?? this.config.mode,
+        whitelist: settings.whitelist ?? this.config.moderation.whitelist,
+        badWords: settings.badWords ?? this.config.moderation.badWords,
+        groupAdminTools: settings.groupAdminTools ?? this.config.moderation.groupAdminTools,
+        rules: settings.rules ?? this.config.moderation.rules,
+        allowedLinkDomains:
+          settings.allowedLinkDomains ?? this.config.moderation.allowedLinkDomains
+      }
+    }
     return {
       mode: this.config.mode,
       whitelist: this.config.moderation.whitelist,
       badWords: this.config.moderation.badWords,
-      groupAdminTools: this.config.moderation.groupAdminTools
+      groupAdminTools: this.config.moderation.groupAdminTools,
+      rules: this.config.moderation.rules,
+      allowedLinkDomains: this.config.moderation.allowedLinkDomains
     }
   }
 
@@ -62,13 +85,15 @@ export class Moderator {
     }
 
     const floodCount = this.flood.hit(`${groupJid}:${senderJid}`)
-    const rule = ruleCheck(text, cfg.rules, settings.badWords, cfg.allowedLinkDomains)
+    const effectiveRules = settings.rules || cfg.rules
+    const allowedLinkDomains = settings.allowedLinkDomains ?? cfg.allowedLinkDomains
+    const rule = ruleCheck(text, effectiveRules, settings.badWords, allowedLinkDomains)
 
     let points = rule.points
     const reasons = [...rule.reasons]
 
-    if (cfg.rules.flood && floodCount > cfg.rules.maxMessagesPerMinute) {
-      points += cfg.rules.flood
+    if (effectiveRules.flood && floodCount > effectiveRules.maxMessagesPerMinute) {
+      points += effectiveRules.flood
       reasons.push(`flood (${floodCount} pesan dalam 1 menit)`)
     }
 
@@ -93,6 +118,30 @@ export class Moderator {
     }
 
     if (points <= 0) return
+
+    // Pelaporan otonom ke admin (hanya bila ada pelanggaran aturan yang
+    // terverifikasi dan lolos dedupe/cooldown). Ini hanya mengirim pesan
+    // laporan; tidak pernah mengeksekusi aksi administratif.
+    if (this.reporter) {
+      try {
+        const botIsAdmin = await this.wa.isBotAdmin(groupJid).catch(() => false)
+        await this.reporter.handleViolation({
+          chatJid: groupJid,
+          senderJid,
+          senderName,
+          text,
+          metadata,
+          settings,
+          botIsAdmin,
+          ruleResult: rule,
+          floodCount,
+          confidence: rule.points > 0 || floodCount > (effectiveRules.maxMessagesPerMinute || 0) ? 0.85 : 0.6,
+          messageId: quote?.key?.id || null
+        })
+      } catch (reportError) {
+        error('Gagal mengirim laporan admin:', reportError.message)
+      }
+    }
 
     // Sudah melewati ambang kick tapi aksi tidak akan dieksekusi otomatis
     // (dry-run/approve): berhenti menumpuk strike dan notifikasi.

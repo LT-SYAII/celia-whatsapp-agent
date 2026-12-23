@@ -20,7 +20,8 @@ import {
   cleanText,
   isSensitiveInfo,
   looksLikePromptInjection,
-  normalizeMember
+  normalizeMember,
+  tokenize
 } from '../social/text.js'
 import { scoreImportance } from '../memory/importance.js'
 import {
@@ -32,6 +33,12 @@ export const ADAPTIVE_KINDS = Object.freeze(['fact', 'preference', 'correction',
 
 export const PREFERENCE_MIN_CONFIDENCE = 0.6
 export const DEFAULT_PREFERENCE_TTL_SEC = 90 * 24 * 60 * 60
+
+export function isPreferenceKey(key) {
+  return /^(?:bahasa|formalitas|panjang_jawaban|panjang|gaya|gaya_interaksi|gaya_bahasa|koreksi_gaya|emoji|kaomoji|stiker|interaksi|singkat|detail)$/i.test(
+    cleanText(key)
+  )
+}
 
 function clampConfidence(value, fallback = 0.5) {
   const num = Number(value)
@@ -335,6 +342,80 @@ export class AdaptivePreferences {
     })
     const max = Math.max(1, Number(limit) || this.maxItems)
     return filtered.slice(0, max)
+  }
+
+  /**
+   * Cari pengetahuan aktif (fact/preference) satu chat, bisa lintas anggota.
+   * Dipakai untuk group-aware retrieval dengan atribusi pemilik sumber.
+   * Selalu dibatasi chat_jid; DM dan grup berbeda tidak pernah tercampur.
+   */
+  searchKnowledge({
+    chatJid,
+    query = '',
+    memberJid = null,
+    memberName = null,
+    limit = 5,
+    minConfidence = null,
+    at = this.now()
+  } = {}) {
+    const chat = cleanText(chatJid)
+    if (!chat) throw new Error('chatJid wajib diisi')
+    this.store.expireAdaptiveKnowledge?.(at)
+    const rows = this.store.listAdaptiveKnowledge({
+      chatJid: chat,
+      memberJid: memberJid ? normalizeMember(memberJid) : null,
+      kinds: ['fact', 'preference', 'correction'],
+      statuses: ['active'],
+      includeExpired: false,
+      now: at,
+      limit: 500
+    })
+    const threshold =
+      minConfidence == null
+        ? this.minConfidence
+        : clampConfidence(minConfidence, this.minConfidence)
+    const filtered = rows.filter(
+      (row) =>
+        Number(row.confidence) >= threshold &&
+        !(row.kind === 'correction' && isPreferenceKey(row.key))
+    )
+    const queryTokens = [...new Set(tokenize(query))]
+    const aliasTokens = memberName ? [...new Set(tokenize(memberName))] : []
+    const nowSec = Number(at)
+
+    const scored = filtered.map((row) => {
+      const haystack = `${row.key} ${row.value} ${(row.evidence_quotes || []).join(' ')} ${row.member_jid || ''}`
+      const hayTokens = new Set(tokenize(haystack))
+      const hits = queryTokens.filter((token) => hayTokens.has(token)).length
+      const relevance = queryTokens.length ? hits / queryTokens.length : 0
+      const aliasHit =
+        aliasTokens.length > 0 &&
+        aliasTokens.every((token) => haystack.toLowerCase().includes(token))
+          ? 1
+          : 0
+      const ageSec = Math.max(0, nowSec - Number(row.observed_at || 0))
+      const recency = 1 / (1 + ageSec / (30 * 86400))
+      const score =
+        Math.round(
+          (relevance * 10 +
+            aliasHit * 3 +
+            Number(row.confidence || 0) * 2 +
+            Number(row.importance || 0) +
+            recency) *
+            10000
+        ) / 10000
+      return { row, score }
+    })
+
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score
+      if (Number(b.row.updated_at) !== Number(a.row.updated_at)) {
+        return Number(b.row.updated_at) - Number(a.row.updated_at)
+      }
+      return Number(a.row.id) - Number(b.row.id)
+    })
+    const max = Math.max(1, Math.min(50, Number(limit) || 5))
+    return scored.slice(0, max).map((entry) => entry.row)
   }
 
   list({

@@ -1,6 +1,6 @@
 import { buildSystemPrompt } from './persona.js'
 import { log } from './log.js'
-import { normalizeJid, rand } from './util.js'
+import { jidToPhone, normalizeJid, rand } from './util.js'
 import { analyzeStyle, formatStyleHint, pickStyleExamples, profileFromRow, sampleFeatures } from './style.js'
 import { runAgent } from './agent.js'
 import { WorkingMemory } from './memory/working.js'
@@ -22,6 +22,9 @@ import { isSensitiveInfo } from './social/text.js'
 import { analyzeSocialTone, formatTonePrompt } from './social/tone.js'
 import { SocialInitiativeEngine } from './social/initiative.js'
 import { SelfGovernance } from './cognitive/self-governance.js'
+import { GroupTopicManager } from './group/topics.js'
+import { GroupSocialGraph } from './group/social-graph.js'
+import { GroupContextService, formatGroupContextPrompt } from './group/context.js'
 
 function parseList(value) {
   try {
@@ -65,7 +68,10 @@ export class Discussion {
     cognitive = null,
     learning = null,
     selfGovernance = null,
-    initiative = null
+    initiative = null,
+    groupTopics = null,
+    socialGraph = null,
+    groupContext = null
   }) {
     this.config = config
     this.llm = llm
@@ -100,6 +106,29 @@ export class Discussion {
             episodic: this.episodic,
             botName: config.botName
           }))
+    this.groupTopics =
+      groupTopics ||
+      (store &&
+      typeof store.getGroupTopicByKey === 'function' &&
+      typeof store.insertGroupTopic === 'function'
+        ? new GroupTopicManager({ store, config: this.config })
+        : null)
+    this.socialGraph =
+      socialGraph ||
+      (store && typeof store.insertGroupSocialEvent === 'function'
+        ? new GroupSocialGraph({ store, config: this.config })
+        : null)
+    this.groupContext =
+      groupContext ||
+      (this.groupTopics
+        ? new GroupContextService({
+            store,
+            config: this.config,
+            topics: this.groupTopics,
+            graph: this.socialGraph,
+            social: this.social
+          })
+        : null)
     this.learning =
       learning ||
       (config.persona?.learning?.enabled !== false && canUseLearningLayer(store)
@@ -150,7 +179,8 @@ export class Discussion {
             store,
             config: this.config,
             goals: this.cognitive?.goals || null,
-            social: this.social
+            social: this.social,
+            topics: this.groupTopics
           })
         : null)
     this.extractor =
@@ -208,6 +238,36 @@ export class Discussion {
     if (this.store && entry?.text) {
       // Belajar gaya dari setiap pesan member (bukan pesan bot).
       if (!this.wa.isBot(senderJid)) {
+        if (String(chatJid).endsWith('@g.us')) {
+          try {
+            const memoryId = this.store.latestMemoryId?.(chatJid) ?? null
+            const at = Math.floor(Date.now() / 1000)
+            this.groupTopics?.processMessage({
+              chatJid,
+              memberJid: senderJid,
+              memberName: entry.name || null,
+              text: entry.text,
+              memoryId,
+              messageId,
+              at
+            })
+            if (this.socialGraph) {
+              const knownMembers = this.workingMemory
+                .entries(chatJid)
+                .map((item) => ({ jid: item.senderJid, name: item.name }))
+              this.socialGraph.noteMessage({
+                chatJid,
+                senderJid,
+                text: entry.text,
+                knownMembers,
+                sourceMemoryId: memoryId,
+                at
+              })
+            }
+          } catch (e) {
+            log('Gagal memperbarui konteks grup:', e.message)
+          }
+        }
         this.store.recordStyleSample?.({
           chatJid,
           features: sampleFeatures(entry.text),
@@ -400,12 +460,13 @@ export class Discussion {
   }
 
   #finalizeReply(chatJid, raw) {
-    const reply = String(raw ?? '').replace(/^["']|["']$/g, '').trim()
+    let reply = String(raw ?? '').replace(/^["']|["']$/g, '').trim()
     if (!reply) return null
     if (/^\[SKIP\]$/i.test(reply)) {
       log(`[llm] ${chatJid}: memilih diam ([SKIP])`)
       return null
     }
+    reply = this.#sanitizeBlockedMentions({ chatJid, text: reply })
 
     const times = this.#recentReplies(chatJid)
     times.push(Date.now())
@@ -418,6 +479,47 @@ export class Discussion {
 
     log(`[llm] ${chatJid}: balasan ${reply.length} karakter`)
     return reply.slice(0, 8000)
+  }
+
+  /**
+   * Hapus handle @nomor untuk anggota yang secara eksplisit meminta tidak
+   * di-mention/di-tag. Teks pengganti memakai nama (tetap bisa dipahami),
+   * tetapi payload mentions tidak lagi menyertakan JID tersebut.
+   */
+  #sanitizeBlockedMentions({ chatJid, text }) {
+    if (!text || typeof this.social?.boundaries?.list !== 'function') return text
+    let blocked = []
+    try {
+      blocked = this.social.boundaries
+        .list({ chatJid, limit: 500 })
+        .filter(
+          (row) =>
+            row.action !== 'prefer' &&
+            /mention|tag/i.test(String(row.subject || '')) &&
+            row.member_jid
+        )
+    } catch {
+      return text
+    }
+    if (!blocked.length) return text
+    let output = text
+    const entries = this.workingMemory.entries(chatJid)
+    for (const row of blocked) {
+      const member = String(row.member_jid)
+      const phone = jidToPhone(member)
+      if (!phone) continue
+      const known = entries.find(
+        (entry) =>
+          entry.senderJid && String(entry.senderJid).toLowerCase() === member.toLowerCase()
+      )
+      const replacement = known?.name || phone
+      const pattern = new RegExp(`@\\s*${phone}(?:@[a-zA-Z.]+)?\\b`, 'gi')
+      if (pattern.test(output)) {
+        output = output.replace(pattern, replacement)
+        log(`[privasi] mention untuk ${member} dihapus sesuai batasan anggota`)
+      }
+    }
+    return output
   }
 
   /**
@@ -486,7 +588,10 @@ export class Discussion {
     senderRole = 'member',
     canUseAdminTools = false,
     mode = null,
-    initiative = null
+    initiative = null,
+    groupMembers = [],
+    groupDescription = '',
+    groupSettings = null
   }) {
     const entries = this.workingMemory.entries(chatJid)
     if (!entries.length && !imageDataUrl && !mediaNote) return null
@@ -565,6 +670,9 @@ export class Discussion {
     for (const entry of entries) {
       if (entry.senderJid && entry.name) memberNames[entry.senderJid] = entry.name
     }
+    for (const member of groupMembers || []) {
+      if (member?.jid && member?.name) memberNames[member.jid] = member.name
+    }
     if (senderJid && senderName) memberNames[senderJid] = senderName
     const socialTone = analyzeSocialTone({
       text: recallQuery,
@@ -576,6 +684,37 @@ export class Discussion {
     const initiativePrompt = initiative
       ? `[Inisiatif sosial]: ${initiative.promptHint}\nIni bukan balasan langsung ke pesan baru; sambungkan ke percakapan sebelumnya secara natural. Jangan mengulang sapaan generik. Jika sudah tidak relevan, jawab persis: [SKIP].`
       : ''
+    const isGroupChat = Boolean(isGroup || String(chatJid).endsWith('@g.us'))
+    const groupContextData =
+      isGroupChat && this.groupContext
+        ? this.groupContext.build({
+            chatJid,
+            text: recallQuery,
+            memberJid: senderJid,
+            memberName: senderName,
+            memberNames,
+            groupMembers: groupMembers || [],
+            groupSettings,
+            groupDescription,
+            groupMemories: memoryResult.groupMemories || [],
+            limit: socialMaxItems,
+            at: Math.floor(Date.now() / 1000)
+          })
+        : null
+    const groupContextPrompt = groupContextData
+      ? [
+          formatGroupContextPrompt(groupContextData, {
+            maxItems: socialMaxItems,
+            timezone: this.config.timezone || 'Asia/Jakarta'
+          }),
+          governanceHints.strictTopicClosure
+            ? '[Strategi topik]: Jangan mengangkat topik completed/superseded tanpa bukti baru; jika tidak ada kontribusi berarti, jawab persis: [SKIP].'
+            : ''
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+      : ''
+    if (memoryResult) memoryResult.groupContext = groupContextData
 
     const effectiveMode = mode || this.config.mode || 'dry-run'
     const cognitive = this.cognitive
@@ -661,6 +800,7 @@ export class Discussion {
         recentSent,
         boundaries: memoryResult.boundaries || [],
         socialPrompt: socialPromptNoBoundaries,
+        groupContextPrompt,
         episodePrompt,
         goalsPrompt,
         characterPrompt,
@@ -777,6 +917,27 @@ export class Discussion {
 
       const finalized = this.#finalizeReply(chatJid, result.text)
       const isSkip = /^\[SKIP\]$/i.test(String(result.text ?? '').trim())
+      const repetition = this.#checkReplyRepetition({
+        chatJid,
+        reply: finalized,
+        currentText: recallQuery,
+        isGroupChat
+      })
+      if (repetition?.repeated) {
+        log(`[topik] ${chatJid}: balasan dihentikan - ${repetition.reason}`)
+        if (cognitive && !isSkip) {
+          this.#reflectCognitive({
+            chatJid,
+            cognition: cognitive,
+            reply: finalized,
+            toolNames: result.toolNames || [],
+            memoryResult,
+            senderJid,
+            outcomePatch: { success: false, contextRelevant: false, topicRepeated: true }
+          })
+        }
+        return null
+      }
       if (cognitive && !isSkip) {
         this.#reflectCognitive({
           chatJid,
@@ -801,6 +962,16 @@ export class Discussion {
           ]
           const out = await this.llm.chat({ messages: fallbackMessages, usageContext })
           const finalized = this.#finalizeReply(chatJid, out)
+          const repetition = this.#checkReplyRepetition({
+            chatJid,
+            reply: finalized,
+            currentText: recallQuery,
+            isGroupChat
+          })
+          if (repetition?.repeated) {
+            log(`[topik] ${chatJid}: balasan dihentikan - ${repetition.reason}`)
+            return null
+          }
           if (cognitive) {
             this.#reflectCognitive({
               chatJid,
@@ -843,6 +1014,20 @@ export class Discussion {
     }
   }
 
+  #checkReplyRepetition({ chatJid, reply, currentText, isGroupChat }) {
+    if (!isGroupChat || !reply || !this.groupTopics) return null
+    try {
+      return this.groupTopics.checkReplyRepetition({
+        chatJid,
+        reply,
+        currentText
+      })
+    } catch (e) {
+      log('Gagal memeriksa pengulangan topik:', e.message)
+      return null
+    }
+  }
+
   #reflectCognitive({
     chatJid,
     cognition,
@@ -851,7 +1036,8 @@ export class Discussion {
     providerFailed = false,
     toolNames = [],
     memoryResult = null,
-    senderJid = null
+    senderJid = null,
+    outcomePatch = {}
   }) {
     if (!cognition) return null
     const fb = this.#feedback(chatJid)
@@ -864,7 +1050,7 @@ export class Discussion {
       toolNames,
       memoryResult,
       feedback,
-      outcome: { success: Boolean(reply) },
+      outcome: { success: Boolean(reply), ...outcomePatch },
       chatJid,
       memberJid: senderJid
     })

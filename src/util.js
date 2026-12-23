@@ -190,6 +190,27 @@ export function resolveMentionJids(text, knownJids = []) {
 }
 
 /**
+ * Seperti resolveMentionJids, tetapi hanya mengembalikan JID yang benar-benar
+ * ada di daftar `knownJids` (tidak pernah mengarang JID dari nomor asing).
+ * Dipakai untuk payload mention grup agar hanya anggota valid yang di-mention.
+ */
+export function resolveKnownMentionJids(text, knownJids = []) {
+  const known = knownJids.map(normalizeJid).filter(Boolean)
+  const result = new Set()
+  for (const { number, server } of extractMentionTargets(text)) {
+    if (server) {
+      const jid = normalizeJid(`${number}@${server}`)
+      if (jid && known.includes(jid)) result.add(jid)
+      continue
+    }
+    for (const jid of known) {
+      if (jid.split('@')[0] === number) result.add(jid)
+    }
+  }
+  return [...result]
+}
+
+/**
  * Batasi sebuah promise dengan timeout. Timer di-unref agar tidak menahan proses.
  * @template T
  * @param {Promise<T>|T} promise

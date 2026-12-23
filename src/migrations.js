@@ -6,7 +6,7 @@
  * user_version tidak dinaikkan.
  */
 
-export const SCHEMA_VERSION = 7
+export const SCHEMA_VERSION = 8
 
 export const BASELINE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS strikes (
@@ -385,6 +385,78 @@ CREATE TABLE IF NOT EXISTS social_initiatives (
 CREATE INDEX IF NOT EXISTS idx_initiatives_chat_time ON social_initiatives(chat_jid, created_at DESC);
 `
 
+export const GROUP_SCHEMA_V8 = `
+CREATE TABLE IF NOT EXISTS group_topics (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  topic_key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  summary TEXT,
+  status TEXT NOT NULL DEFAULT 'emerging' CHECK (status IN ('emerging', 'active', 'cooling', 'completed', 'superseded', 'reopened')),
+  confidence REAL NOT NULL DEFAULT 0.5 CHECK (confidence >= 0 AND confidence <= 1),
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  closed_at INTEGER,
+  status_reason TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (chat_jid, topic_key)
+);
+CREATE INDEX IF NOT EXISTS idx_group_topics_chat_status ON group_topics(chat_jid, status, last_seen_at DESC);
+
+CREATE TABLE IF NOT EXISTS group_topic_participants (
+  topic_id INTEGER NOT NULL REFERENCES group_topics(id) ON DELETE CASCADE,
+  member_jid TEXT NOT NULL,
+  member_name TEXT,
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  message_count INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (topic_id, member_jid)
+);
+CREATE INDEX IF NOT EXISTS idx_group_topic_participants_member ON group_topic_participants(member_jid, topic_id);
+
+CREATE TABLE IF NOT EXISTS group_topic_sources (
+  topic_id INTEGER NOT NULL REFERENCES group_topics(id) ON DELETE CASCADE,
+  memory_id INTEGER NOT NULL REFERENCES chat_memory(id) ON DELETE CASCADE,
+  message_id TEXT,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (topic_id, memory_id)
+);
+CREATE INDEX IF NOT EXISTS idx_group_topic_sources_memory ON group_topic_sources(memory_id, topic_id);
+
+CREATE TABLE IF NOT EXISTS group_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  source_memory_id INTEGER REFERENCES chat_memory(id) ON DELETE SET NULL,
+  source_message_id TEXT,
+  target_member_jid TEXT NOT NULL,
+  violation_type TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  excerpt TEXT,
+  confidence REAL NOT NULL DEFAULT 0.7 CHECK (confidence >= 0 AND confidence <= 1),
+  admin_jids TEXT NOT NULL DEFAULT '[]',
+  message TEXT,
+  status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('sent', 'skipped', 'failed', 'dismissed', 'confirmed')),
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_group_reports_chat_time ON group_reports(chat_jid, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_group_reports_target ON group_reports(chat_jid, target_member_jid, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS group_social_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  event_type TEXT NOT NULL CHECK (event_type IN ('help', 'shared_project', 'shared_interest', 'topic_involved', 'avoid_topic')),
+  actor_member_jid TEXT NOT NULL,
+  target_member_jid TEXT,
+  topic TEXT,
+  description TEXT,
+  confidence REAL NOT NULL DEFAULT 0.6 CHECK (confidence >= 0 AND confidence <= 1),
+  source_memory_id INTEGER REFERENCES chat_memory(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_group_social_events_chat ON group_social_events(chat_jid, event_type, created_at DESC);
+`
+
 function hasColumn(db, table, column) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all()
   return columns.some((entry) => entry.name === column)
@@ -459,6 +531,13 @@ export const MIGRATIONS = [
     name: 'autonomous_governance',
     up(db) {
       db.exec(AUTONOMY_SCHEMA_V7)
+    }
+  },
+  {
+    version: 8,
+    name: 'group_social_cognition',
+    up(db) {
+      db.exec(GROUP_SCHEMA_V8)
     }
   }
 ]

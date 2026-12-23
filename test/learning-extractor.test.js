@@ -300,3 +300,38 @@ test('SemanticExtractor melaporkan provider failure tanpa melempar', async () =>
     store.close()
   }
 })
+
+test('pesan koreksi otomatis diklasifikasikan sebagai correction', () => {
+  const store = tempStore()
+  try {
+    store.appendMemory({
+      chatJid: 'g@g.us',
+      role: 'user',
+      name: 'Andi',
+      content: 'bukan, aku tidak suka anime',
+      senderJid: ANDI,
+      messageId: 'WA-CORR-1',
+      at: 100
+    })
+    const messages = store.memberMemoriesAfter('g@g.us', ANDI, 0, 10)
+    const result = validateExtractedItems(
+      {
+        items: [
+          {
+            kind: 'fact',
+            key: 'suka_anime',
+            value: 'tidak suka anime',
+            confidence: 0.9,
+            evidence: [{ memoryId: messages[0].id, quote: 'tidak suka anime' }]
+          }
+        ]
+      },
+      { chatJid: 'g@g.us', memberJid: ANDI, messages, now: 500 }
+    )
+    assert.equal(result.rejected.length, 0)
+    assert.equal(result.items[0].kind, 'correction')
+    assert.equal(result.items[0].provenance, 'explicit_correction')
+  } finally {
+    store.close()
+  }
+})

@@ -23,7 +23,9 @@ export class GroupSettings {
       stickerReplyToSticker: this.config.persona.stickerReplyToSticker,
       groupAdminTools: this.config.moderation.groupAdminTools,
       whitelist: this.config.moderation.whitelist,
-      badWords: this.config.moderation.badWords
+      badWords: this.config.moderation.badWords,
+      rules: { ...(this.config.moderation.rules || {}) },
+      allowedLinkDomains: [...(this.config.moderation.allowedLinkDomains || [])]
     }
   }
 
@@ -57,6 +59,9 @@ export class GroupSettings {
     const next = { ...current, ...patch }
     if (patch.autonomy && current.autonomy) {
       next.autonomy = { ...current.autonomy, ...patch.autonomy }
+    }
+    if (patch.rules && current.rules) {
+      next.rules = { ...current.rules, ...patch.rules }
     }
     this.store.setGroupSettings(chatJid, next)
     return this.get(chatJid)

@@ -128,7 +128,7 @@ export async function runOwnerCommand({
       mood?.reset?.(chatJid)
       discussion?.resetContext?.(chatJid)
       const total = Object.values(result).reduce((sum, n) => sum + Number(n || 0), 0)
-      return `Oke, aku lupakan chat ini ya. ${total} data (memori, episode, relasi sosial, preferensi adaptif, ringkasan, profil, gaya, feedback, pengingat, mood) dihapus.`
+      return `Oke, aku lupakan chat ini ya. ${total} data (memori, episode, topik grup, laporan admin, relasi sosial, preferensi adaptif, ringkasan, profil, gaya, feedback, pengingat, mood) dihapus.`
     }
 
     case 'status': {

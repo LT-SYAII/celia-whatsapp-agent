@@ -48,7 +48,12 @@ test('migrasi database baru membuat skema versi terbaru', () => {
       'adaptive_knowledge',
       'learning_state',
       'autonomous_strategies',
-      'social_initiatives'
+      'social_initiatives',
+      'group_topics',
+      'group_topic_participants',
+      'group_topic_sources',
+      'group_reports',
+      'group_social_events'
     ]) {
       assert.ok(tables.has(table), `tabel ${table} harus ada`)
     }
@@ -85,6 +90,12 @@ test('migrasi database baru membuat skema versi terbaru', () => {
     assert.ok(indexes.has('idx_learning_state_lease'))
     assert.ok(indexes.has('idx_strategies_chat_status'))
     assert.ok(indexes.has('idx_initiatives_chat_time'))
+    assert.ok(indexes.has('idx_group_topics_chat_status'))
+    assert.ok(indexes.has('idx_group_topic_participants_member'))
+    assert.ok(indexes.has('idx_group_topic_sources_memory'))
+    assert.ok(indexes.has('idx_group_reports_chat_time'))
+    assert.ok(indexes.has('idx_group_reports_target'))
+    assert.ok(indexes.has('idx_group_social_events_chat'))
   } finally {
     db.close()
   }
@@ -369,6 +380,49 @@ test('database Phase 4 (versi 6) naik ke versi terbaru tanpa kehilangan data ada
     assert.equal(store.getLearningState('profile', 'g@g.us', '628111@s.whatsapp.net').cursor, 1)
     assert.equal(store.listAutonomousStrategies({ chatJid: 'g@g.us' }).length, 0)
     assert.equal(store.listSocialInitiatives({ chatJid: 'g@g.us' }).length, 0)
+  } finally {
+    store.close()
+  }
+})
+
+test('database Phase 5 (versi 7) naik ke versi terbaru tanpa kehilangan data', () => {
+  const file = tempFile()
+  const phase5 = [1, 2, 3, 4, 5, 6, 7].map((version) =>
+    MIGRATIONS.find((migration) => migration.version === version)
+  )
+  const db = new DatabaseSync(file)
+  try {
+    assert.equal(runMigrations(db, { migrations: phase5 }), 7)
+    db.exec(`
+      INSERT INTO chat_memory (chat_jid, role, name, content, sender_jid, message_id, created_at)
+      VALUES ('g@g.us', 'user', 'Andi', 'aku suka anime', '628111@s.whatsapp.net', 'WA-7', 100);
+      INSERT INTO member_boundaries (chat_jid, member_jid, boundary_type, subject, action, detail, source, created_at, updated_at, confidence)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', 'topic', 'anime', 'avoid', 'lama', 'explicit', 100, 100, 1);
+      INSERT INTO adaptive_knowledge
+        (chat_jid, member_jid, kind, key, value, confidence, importance, status, provenance, source_message_ids, source_message_refs, evidence_quotes, evidence_count, observed_at, created_at, updated_at, dedupe_key)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', 'fact', 'suka_anime', 'suka anime', 0.9, 0.7, 'active', 'stated_in_chat', '[1]', '["WA-7"]', '["suka anime"]', 1, 100, 100, 100, 'dedupe-7');
+      INSERT INTO learning_state (job, chat_jid, member_jid, cursor, last_run_at, last_success_at, lease_until, lease_owner, attempts, last_error, retry_after, updated_at)
+      VALUES ('profile', 'g@g.us', '628111@s.whatsapp.net', 1, 100, 100, NULL, NULL, 0, NULL, NULL, 100);
+      INSERT INTO autonomous_strategies (chat_jid, member_jid, strategy_key, description, status, attempts, successes, failures, confidence, reason, created_at, updated_at, expires_at)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', 'clarify_more', 'lebih jelas', 'active', 1, 0, 0, 0.55, 'intent_misread', 100, 100, 5000);
+      INSERT INTO social_initiatives (chat_jid, member_jid, kind, reason, message, status, created_at)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', 'continue_topic', 'topik film', 'filmnya gimana?', 'sent', 100);
+    `)
+  } finally {
+    db.close()
+  }
+
+  const store = new Store(file)
+  try {
+    assert.equal(getSchemaVersion(store.db), SCHEMA_VERSION)
+    assert.equal(store.recentMemory('g@g.us', 5)[0].content, 'aku suka anime')
+    assert.equal(store.listAdaptiveKnowledge({ chatJid: 'g@g.us', includeExpired: true }).length, 1)
+    assert.equal(store.getLearningState('profile', 'g@g.us', '628111@s.whatsapp.net').cursor, 1)
+    assert.equal(store.listAutonomousStrategies({ chatJid: 'g@g.us' }).length, 1)
+    assert.equal(store.listSocialInitiatives({ chatJid: 'g@g.us' }).length, 1)
+    assert.equal(store.listGroupTopics({ chatJid: 'g@g.us' }).length, 0)
+    assert.equal(store.listGroupReports({ chatJid: 'g@g.us' }).length, 0)
+    assert.equal(store.listGroupSocialEvents({ chatJid: 'g@g.us' }).length, 0)
   } finally {
     store.close()
   }

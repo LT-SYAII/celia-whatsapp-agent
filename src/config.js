@@ -23,6 +23,10 @@ const DEFAULTS = {
     memoryRecallEpisodes: 3,
     socialEnabled: true,
     socialMaxItems: 5,
+    groupTopics: {
+      coolingAfterSec: 300,
+      supersedeAfterSec: 0
+    },
     learning: {
       enabled: true,
       minConfidence: 0.6,
@@ -109,6 +113,15 @@ const DEFAULTS = {
     maxActionsPerHour: 5,
     warnCooldownMin: 10,
     llmJudge: 'flagged', // off | flagged | all
+    adminReporting: {
+      enabled: true,
+      onlyWhenNotAdmin: true,
+      perMemberCooldownSec: 1800,
+      groupCooldownSec: 300,
+      maxPerDay: 5,
+      maxAdminsToMention: 2,
+      minConfidence: 0.7
+    },
     rules: {
       links: 1,
       badWords: 1,

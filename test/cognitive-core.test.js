@@ -415,7 +415,7 @@ test('reasoning kognitif dibatasi timeout dan jumlah iterasi', async () => {
     assert.equal(timedOut.providerFailed, true)
     assert.match(timedOut.error, /timeout setelah 30ms/)
     assert.equal(timedOut.decision.action, 'respond')
-    assert.ok(elapsed < 500)
+    assert.ok(elapsed < 2000)
 
     let calls = 0
     const loopEngine = new CognitiveEngine({

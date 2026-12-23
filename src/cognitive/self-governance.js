@@ -23,7 +23,8 @@ export const STRATEGY_KEYS = Object.freeze([
   'strengthen_boundaries',
   'adapt_style',
   'restore_character',
-  'safer_tools'
+  'safer_tools',
+  'respect_topic_closure'
 ])
 
 const ISSUE_DIAGNOSIS = {
@@ -81,6 +82,13 @@ const ISSUE_DIAGNOSIS = {
     fix: 'evaluasi ulang strategi aksi sebelum menjalankan lagi',
     strategy: 'safer_tools',
     priority: 0.6,
+    category: 'verified_error'
+  },
+  topic_repetition: {
+    rootCause: 'topic_lifecycle_ignored',
+    fix: 'jangan mengangkat topik yang sudah completed/superseded tanpa bukti baru',
+    strategy: 'respect_topic_closure',
+    priority: 0.8,
     category: 'verified_error'
   },
   no_reply: {
@@ -256,6 +264,7 @@ export class SelfGovernance {
       strictBoundaries: keys.has('strengthen_boundaries'),
       strictCharacter: keys.has('restore_character'),
       strictToolApproval: keys.has('safer_tools'),
+      strictTopicClosure: keys.has('respect_topic_closure'),
       applyPreferences: true
     }
   }

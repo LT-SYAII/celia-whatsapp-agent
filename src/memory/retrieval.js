@@ -244,6 +244,7 @@ export class MemoryRetrieval {
     messageLimit = 10,
     episodeLimit = 3,
     maxItems = 5,
+    groupMemoryLimit = 4,
     avoidEpisodeIds = []
   } = {}) {
     const jid = cleanText(chatJid)
@@ -337,6 +338,33 @@ export class MemoryRetrieval {
             at: Math.floor(this.now() / 1000)
           })
         : []
+
+    // Group-aware retrieval: fakta/preferensi anggota lain di chat yang sama
+    // (tidak pernah lintas chat). Batasan tiap anggota sumber dihormati.
+    let groupMemories = []
+    if (this.preferences?.searchKnowledge) {
+      const atSec = Math.floor(this.now() / 1000)
+      const rawGroupMemories = this.preferences.searchKnowledge({
+        chatJid: jid,
+        query,
+        limit: Math.max(1, Number(groupMemoryLimit) || 4),
+        at: atSec
+      })
+      groupMemories = rawGroupMemories.filter((row) => {
+        const rowBoundaries = this.boundaries
+          ? this.boundaries.effective({
+              chatJid: jid,
+              memberJid: row.member_jid,
+              at: atSec
+            })
+          : []
+        const text = `${row.key || ''} ${row.value || ''} ${(row.evidence_quotes || []).join(' ')}`
+        return (
+          !isTextBlockedByBoundaries(text, boundaries) &&
+          !isTextBlockedByBoundaries(text, rowBoundaries)
+        )
+      })
+    }
     if (continuity && boundaries.length) {
       continuity.ongoingTopics = (continuity.ongoingTopics || []).filter(        (item) => !isTextBlockedByBoundaries(item.topic, boundaries)
       )
@@ -361,7 +389,8 @@ export class MemoryRetrieval {
       interactions,
       boundaries,
       continuity,
-      preferences
+      preferences,
+      groupMemories
     }
   }
 }

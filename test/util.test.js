@@ -13,6 +13,7 @@ import {
   parseJsonLoose,
   phoneToJid,
   resolveMentionJids,
+  resolveKnownMentionJids,
   sameUser,
   splitBubbles
 } from '../src/util.js'
@@ -172,4 +173,17 @@ test('buildStats dan pickExamples menghasilkan ringkasan berguna', () => {
   assert.ok(stats.avgLength > 0)
   const examples = pickExamples(texts, 2)
   assert.equal(examples.length, 2)
+})
+
+test('resolveKnownMentionJids hanya mengembalikan JID yang dikenal', () => {
+  const known = [
+    '6281234567890@s.whatsapp.net',
+    '6289876543210@s.whatsapp.net'
+  ]
+  assert.deepEqual(
+    resolveKnownMentionJids('halo @6281234567890 dan @6281111111111', known),
+    ['6281234567890@s.whatsapp.net']
+  )
+  assert.deepEqual(resolveKnownMentionJids('tanpa mention', known), [])
+  assert.deepEqual(resolveKnownMentionJids('@6281234567890@lid', known), [])
 })

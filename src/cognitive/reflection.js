@@ -26,7 +26,8 @@ export const REFLECTION_ISSUES = Object.freeze([
   'boundary_violation',
   'character_violation',
   'style_mismatch',
-  'correction_unaddressed'
+  'correction_unaddressed',
+  'topic_repetition'
 ])
 
 const CHARACTER_VIOLATION_RE =
@@ -82,6 +83,7 @@ export function evaluateReflection({
   if (outcome.contextRelevant === false) issues.push('context_irrelevant')
   if (outcome.styleMatched === false) issues.push('style_mismatch')
   if (outcome.correctionAddressed === false) issues.push('correction_unaddressed')
+  if (outcome.topicRepeated === true) issues.push('topic_repetition')
 
   const boundaryViolations = collectBoundaryViolations(reply, boundaries)
   if (boundaryViolations.length) issues.push('boundary_violation')
@@ -97,14 +99,16 @@ export function evaluateReflection({
     !boundaryViolations.length &&
     !characterViolation &&
     !uniqueIssues.includes('style_mismatch') &&
-    !uniqueIssues.includes('correction_unaddressed')
+    !uniqueIssues.includes('correction_unaddressed') &&
+    !uniqueIssues.includes('topic_repetition')
   const actionSucceeded =
     !error &&
     !providerFailed &&
     outcome.success !== false &&
     !(action === 'use_tool' && outcome.toolSuccess === false) &&
     !uniqueIssues.includes('style_mismatch') &&
-    !uniqueIssues.includes('correction_unaddressed')
+    !uniqueIssues.includes('correction_unaddressed') &&
+    !uniqueIssues.includes('topic_repetition')
 
   // Evaluasi dianggap konsisten bila klaim sukses dari pemanggil tidak
   // bertentangan dengan error/isu yang terdeteksi secara deterministik.
@@ -120,7 +124,7 @@ export function evaluateReflection({
   if (uniqueIssues.some((issue) => ['boundary_violation', 'character_violation'].includes(issue))) {
     confidenceAfter -= 0.2
   }
-  if (uniqueIssues.some((issue) => ['intent_mismatch', 'context_irrelevant', 'style_mismatch', 'correction_unaddressed'].includes(issue))) {
+  if (uniqueIssues.some((issue) => ['intent_mismatch', 'context_irrelevant', 'style_mismatch', 'correction_unaddressed', 'topic_repetition'].includes(issue))) {
     confidenceAfter -= 0.05
   }
   if (answeredNeed && uniqueIssues.length === 0) confidenceAfter += 0.05

@@ -162,6 +162,7 @@ export class LearningService {
             sourceMessageRefs: item.sourceMessageRefs,
             evidenceQuotes: item.quotes,
             observedAt: item.observedAt,
+            expiresAt: item.expiresAt ?? null,
             importance: item.importance
           })
           if (row) saved += 1

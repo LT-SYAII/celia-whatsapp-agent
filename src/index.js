@@ -23,6 +23,8 @@ import { EpisodicMemory } from './memory/episodic.js'
 import { evaluateGroupAccess } from './group-access.js'
 import { canUseGroupAdminTools, resolveRequesterRole } from './authz.js'
 import { AutonomousMind } from './cognitive/autonomous-mind.js'
+import { GroupReporter } from './group/reporting.js'
+import { membersFromMetadata } from './group/context.js'
 import {
   detectReplyToBot,
   extractText,
@@ -31,6 +33,7 @@ import {
   looksLikeCorrection,
   normalizeJid,
   phoneToJid,
+  resolveKnownMentionJids,
   resolveMentionJids,
   sameUser,
   sleep,
@@ -349,6 +352,8 @@ async function respond(batch) {
     senderRole,
     settings?.groupAdminTools ?? config.moderation.groupAdminTools
   )
+  const groupMembers = isGroup ? membersFromMetadata(metadata) : []
+  const groupDescription = isGroup ? metadata?.desc || '' : ''
 
   const reply = await discussion.generateReply({
     chatJid,
@@ -368,7 +373,10 @@ async function respond(batch) {
     repliedToBot,
     senderRole,
     canUseAdminTools,
-    mode: settings?.mode || config.mode
+    mode: settings?.mode || config.mode,
+    groupMembers,
+    groupDescription,
+    groupSettings: settings
   })
 
   if (!reply) {
@@ -380,7 +388,9 @@ async function respond(batch) {
     ? splitBubbles(reply, config.persona.maxBubbles)
     : [reply]
 
-  const mentionPool = knownMentionJids(metadata, [chatJid, senderJid, ...(wa.selfJids || [])])
+  const mentionPool = isGroup
+    ? knownMentionJids(metadata)
+    : knownMentionJids(metadata, [chatJid, senderJid, ...(wa.selfJids || [])])
 
   for (const [index, bubble] of bubbles.entries()) {
     if (index > 0) await wa.startTyping(chatJid)
@@ -388,7 +398,9 @@ async function respond(batch) {
     await wa.send(chatJid, {
       text: bubble,
       quote: index === 0 ? event : null,
-      mentions: resolveMentionJids(bubble, mentionPool)
+      mentions: isGroup
+        ? resolveKnownMentionJids(bubble, mentionPool)
+        : resolveMentionJids(bubble, mentionPool)
     })
   }
 
@@ -702,13 +714,15 @@ async function setupConnection() {
   wa = new WA(connection.client)
   discussion = new Discussion({ config, llm, persona, wa, store, mood, episodic })
   wa.onSent = (sent) => discussion.markBotSent(sent?.id)
+  const reporter = new GroupReporter({ store, config, wa })
   moderator = new Moderator({
     config,
     store,
     llm,
     wa,
     recentProvider: (jid) => discussion.recent(jid, 10),
-    groupSettings
+    groupSettings,
+    reporter
   })
   reminderService = new ReminderService({
     store,

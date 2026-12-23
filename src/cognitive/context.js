@@ -22,6 +22,7 @@ export const DEFAULT_CONTEXT_LIMITS = Object.freeze({
   boundaries: 600,
   conversation: 6500,
   social: 1800,
+  group: 2200,
   episodes: 1200,
   goals: 800,
   character: 1800,
@@ -33,6 +34,7 @@ const PRIORITY_ORDER = [
   'boundaries',
   'conversation',
   'social',
+  'group',
   'episodes',
   'goals',
   'character',
@@ -74,6 +76,7 @@ export class CognitiveContextBuilder {
     recentSent = [],
     boundaries = [],
     socialPrompt = '',
+    groupContextPrompt = '',
     episodePrompt = '',
     goalsPrompt = '',
     characterPrompt = '',
@@ -130,6 +133,7 @@ export class CognitiveContextBuilder {
     sectionsMap.set('conversation', conversationParts.join('\n'))
 
     sectionsMap.set('social', socialPrompt || '')
+    sectionsMap.set('group', groupContextPrompt || '')
     sectionsMap.set('episodes', episodePrompt || '')
     sectionsMap.set('goals', goalsPrompt || '')
     sectionsMap.set('character', characterPrompt || '')
@@ -184,7 +188,7 @@ export class CognitiveContextBuilder {
 
     // Jika total masih melebihi batas, pangkas bagian terbesar mulai dari yang
     // paling tidak kritis; constraints/boundaries/instructions dipertahankan.
-    const shrinkOrder = ['conversation', 'social', 'episodes', 'goals', 'character']
+    const shrinkOrder = ['conversation', 'social', 'group', 'episodes', 'goals', 'character']
     let totalChars = sections.reduce((sum, section) => sum + section.text.length, 0) + Math.max(0, sections.length - 1) * 2
     for (const key of shrinkOrder) {
       if (totalChars <= totalLimit) break

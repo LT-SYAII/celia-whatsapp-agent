@@ -93,6 +93,18 @@ export function parseBoundaryStatement(text) {
 
   // Panggilan / sapaan.
   match =
+    /(?:jangan|tidak usah|gak usah|nggak usah|enggak usah)\s+(?:mention|tag|di-?mention|di-?tag)\b/i.exec(
+      clean
+    )
+  if (match) {
+    return {
+      boundaryType: 'communication',
+      subject: 'jangan_mention',
+      action: 'avoid',
+      detail: safeDetail(clean)
+    }
+  }
+  match =
     /(?:jangan|tidak usah|gak usah|nggak usah|enggak usah)\s+(?:panggil|memanggil|sebut)\s+(?:aku|saya|gue|gw)\s+(.+)$/i.exec(
       clean
     )
