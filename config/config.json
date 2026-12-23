@@ -2,6 +2,7 @@
   "botName": "Celia",
   "ownerNumbers": [],
   "mode": "auto",
+  "timezone": "",
   "persona": {
     "enabled": true,
     "identity": "mimic",

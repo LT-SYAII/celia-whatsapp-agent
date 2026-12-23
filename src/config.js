@@ -9,6 +9,7 @@ const DEFAULTS = {
   ownerNumbers: [],
   mode: 'dry-run', // dry-run | approve | auto
   pairingPhone: '',
+  timezone: '', // IANA timezone; kosong = otomatis dari kode negara nomor bot
   persona: {
     enabled: true,
     identity: 'mimic', // mimic | assistant
@@ -116,6 +117,9 @@ export function loadConfig(file = path.join(ROOT_DIR, 'config', 'config.json')) 
   }
   if (process.env.PAIRING_PHONE) {
     config.pairingPhone = process.env.PAIRING_PHONE
+  }
+  if (process.env.CELIA_TIMEZONE) {
+    config.timezone = process.env.CELIA_TIMEZONE
   }
   config.llm.baseUrl = process.env.LLM_BASE_URL || config.llm.baseUrl
   config.llm.apiKey = process.env.LLM_API_KEY || config.llm.apiKey

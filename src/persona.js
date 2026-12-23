@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { formatNow } from './timezone.js'
+
 export function loadPersona(dir) {
   const profilePath = path.join(dir, 'persona.md')
   const characterPath = path.join(dir, 'character.md')
@@ -91,6 +93,6 @@ export function buildSystemPrompt({ persona, config, chat = {} }) {
     lines.push('', `Konteks: kamu sedang di grup WhatsApp "${chat.groupName}".`)
   }
 
-  lines.push('', `Waktu sekarang: ${new Date().toISOString()}.`)
+  lines.push('', `Waktu sekarang: ${formatNow(config.timezone)} (timezone ${config.timezone || 'sistem'}).`)
   return lines.join('\n')
 }

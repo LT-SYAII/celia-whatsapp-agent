@@ -212,6 +212,7 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `ownerNumbers` | `[]` | Nomor owner; hanya mereka yang mendapat tool owner |
 | `mode` | `auto` | `dry-run` / `approve` / `auto` (lihat [Moderasi](#moderasi-grup)) |
 | `pairingPhone` | `""` | Bisa diisi dari env `PAIRING_PHONE` |
+| `timezone` | `""` | IANA timezone (mis. `Asia/Makassar`); kosong = otomatis dari kode negara nomor bot |
 | `persona.enabled` | `true` | Balasan persona |
 | `persona.identity` | `mimic` | `mimic` (meniru Anda) atau `assistant` (jujur AI) |
 | `persona.ownerName` | `""` | Nama pemilik akun untuk prompt |

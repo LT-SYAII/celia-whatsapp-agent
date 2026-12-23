@@ -12,10 +12,13 @@ import { detectMedia, toImageDataUrl, transcribeAudio } from './media.js'
 import { buildAgentTools } from './tools.js'
 import { RealtimeHub } from './realtime.js'
 import { StickerLibrary } from './stickers.js'
+import { resolveTimezone } from './timezone.js'
 import { detectReplyToBot, extractText, jidToPhone, normalizeJid, sleep, splitBubbles } from './util.js'
 import { error, log, warn } from './log.js'
 
 const config = loadConfig()
+const explicitTimezone = config.timezone
+config.timezone = resolveTimezone({ explicit: config.timezone, phone: config.pairingPhone })
 const store = new Store(path.join(ROOT_DIR, 'data', 'celia.db'))
 const llm = new LLM(config.llm)
 const persona = loadPersona(path.join(ROOT_DIR, 'persona'))
@@ -282,6 +285,13 @@ async function setupConnection() {
     onMessage: handleMessage,
     onOpen: () => {
       reconnectAttempts = 0
+      if (!explicitTimezone) {
+        const resolved = resolveTimezone({ phone: wa?.botJid || config.pairingPhone })
+        if (resolved !== config.timezone) {
+          config.timezone = resolved
+          log(`Timezone disesuaikan ke ${resolved}`)
+        }
+      }
       log('Celia siap menerima pesan.')
     },
     onClose: ({ loggedOut }) => {
@@ -321,6 +331,7 @@ async function main() {
     warn('LLM belum dikonfigurasi (LLM_API_KEY / LLM_MODEL). Balasan persona nonaktif; moderasi aturan tetap jalan.')
   }
   log(`Mode moderasi: ${config.mode}`)
+  log(`Timezone: ${config.timezone} (${config.pairingPhone ? `dari nomor +${config.pairingPhone}` : 'dari sistem'})`)
 
   if (stickerLibrary.enabled) {
     stickerLibrary
