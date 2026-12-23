@@ -216,23 +216,23 @@ export class Store {
     content,
     senderJid = null,
     sender_jid = undefined,
+    messageId = null,
+    message_id = undefined,
     keep = 200,
     at = nowSec()
   }) {
     const sender = sender_jid !== undefined ? sender_jid : senderJid
     const normalizedSender = sender == null || sender === '' ? null : String(sender)
-    const last = this.db
-      .prepare('SELECT role, content, sender_jid FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT 1')
-      .get(chatJid)
-    // Hindari duplikat berurutan (mis. pesan yang sama masuk dua kali),
-    // tetapi pesan sama dari pengirim berbeda tetap disimpan.
-    if (
-      last &&
-      last.role === role &&
-      last.content === content &&
-      (last.sender_jid ?? null) === normalizedSender
-    ) {
-      return false
+    const message = message_id !== undefined ? message_id : messageId
+    const normalizedMessageId = message == null || message === '' ? null : String(message)
+
+    // Deduplikasi hanya berdasarkan ID pesan WhatsApp. Pesan identik yang
+    // dikirim ulang secara sengaja (tanpa ID atau ID berbeda) tetap disimpan.
+    if (normalizedMessageId) {
+      const existing = this.db
+        .prepare('SELECT id FROM chat_memory WHERE chat_jid = ? AND message_id = ? LIMIT 1')
+        .get(chatJid, normalizedMessageId)
+      if (existing) return false
     }
 
     const maxKeep = Math.max(1, Number(keep) || 200)
@@ -240,9 +240,9 @@ export class Store {
     try {
       this.db
         .prepare(
-          'INSERT INTO chat_memory (chat_jid, role, name, content, sender_jid, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+          'INSERT INTO chat_memory (chat_jid, role, name, content, sender_jid, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
         )
-        .run(chatJid, role, name, content, normalizedSender, at)
+        .run(chatJid, role, name, content, normalizedSender, normalizedMessageId, at)
 
       // Batasi riwayat per chat agar database tidak tumbuh tanpa batas.
       const outdated = this.db
@@ -258,20 +258,25 @@ export class Store {
       }
       this.db.exec('COMMIT')
     } catch (error) {
-      try {
-        this.db.exec('ROLLBACK')
-      } catch {
-        // Abaikan rollback ganda; error asli tetap dilempar.
-      }
+      this.#rollback()
+      if (normalizedMessageId && /UNIQUE constraint failed/i.test(error.message)) return false
       throw error
     }
     return true
   }
 
+  hasMemoryMessageId(chatJid, messageId) {
+    if (messageId == null || messageId === '') return false
+    const row = this.db
+      .prepare('SELECT id FROM chat_memory WHERE chat_jid = ? AND message_id = ? LIMIT 1')
+      .get(chatJid, String(messageId))
+    return Boolean(row)
+  }
+
   recentMemory(chatJid, limit = 40) {
     const rows = this.db
       .prepare(
-        'SELECT id, role, name, content, sender_jid, created_at FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT ?'
+        'SELECT id, role, name, content, sender_jid, message_id, created_at FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT ?'
       )
       .all(chatJid, limit)
     return rows.reverse()
@@ -280,7 +285,7 @@ export class Store {
   memoryAfter(chatJid, afterId = 0, limit = 60) {
     return this.db
       .prepare(
-        'SELECT id, role, name, content, sender_jid, created_at FROM chat_memory WHERE chat_jid = ? AND id > ? ORDER BY id ASC LIMIT ?'
+        'SELECT id, role, name, content, sender_jid, message_id, created_at FROM chat_memory WHERE chat_jid = ? AND id > ? ORDER BY id ASC LIMIT ?'
       )
       .all(chatJid, afterId, limit)
   }
@@ -293,7 +298,7 @@ export class Store {
     const placeholders = clean.map(() => '?').join(', ')
     return this.db
       .prepare(
-        `SELECT id, chat_jid, role, name, content, sender_jid, created_at FROM chat_memory WHERE id IN (${placeholders}) ORDER BY id ASC`
+        `SELECT id, chat_jid, role, name, content, sender_jid, message_id, created_at FROM chat_memory WHERE id IN (${placeholders}) ORDER BY id ASC`
       )
       .all(...clean)
   }
@@ -498,9 +503,9 @@ export class Store {
     ]
     if (filteredParticipants.length) {
       where.push(
-        `EXISTS (SELECT 1 FROM episodic_participants p WHERE p.episode_id = e.id AND p.participant IN (${filteredParticipants.map(() => '?').join(', ')}))`
+        `EXISTS (SELECT 1 FROM episodic_participants p WHERE p.episode_id = e.id AND LOWER(p.participant) IN (${filteredParticipants.map(() => '?').join(', ')}))`
       )
-      params.push(...filteredParticipants)
+      params.push(...filteredParticipants.map((value) => value.toLowerCase()))
     }
     if (from != null) {
       where.push('e.occurred_at >= ?')

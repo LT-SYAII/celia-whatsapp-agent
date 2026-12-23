@@ -4,6 +4,8 @@ import { jidToPhone, normalizeJid, rand } from './util.js'
 import { analyzeStyle, formatStyleHint, pickStyleExamples, profileFromRow, sampleFeatures } from './style.js'
 import { runAgent } from './agent.js'
 import { WorkingMemory } from './memory/working.js'
+import { EpisodicMemory } from './memory/episodic.js'
+import { MemoryRetrieval, formatEpisodePrompt } from './memory/retrieval.js'
 
 function parseList(value) {
   try {
@@ -33,7 +35,17 @@ export function isInterestingMessage(text, keywords = []) {
  * balasan persona, dengan tool calling bila tool tersedia.
  */
 export class Discussion {
-  constructor({ config, llm, persona, wa, store = null, mood = null, workingMemory = null }) {
+  constructor({
+    config,
+    llm,
+    persona,
+    wa,
+    store = null,
+    mood = null,
+    workingMemory = null,
+    episodic = null,
+    retrieval = null
+  }) {
     this.config = config
     this.llm = llm
     this.persona = persona
@@ -48,6 +60,18 @@ export class Discussion {
         maxChars: config.persona?.maxContextChars,
         botName: config.botName
       })
+    this.episodic =
+      episodic ||
+      (store &&
+      typeof store.getMemoriesByIds === 'function' &&
+      typeof store.findEpisodeByDedupeKey === 'function' &&
+      typeof store.insertEpisode === 'function' &&
+      typeof store.listEpisodes === 'function'
+        ? new EpisodicMemory({ store })
+        : null)
+    this.memoryRetrieval =
+      retrieval ||
+      new MemoryRetrieval({ workingMemory: this.workingMemory, episodic: this.episodic })
     this.botSentIds = new Set()
     this.lastReplyAt = new Map()
     this.lastAttemptAt = new Map()
@@ -75,6 +99,11 @@ export class Discussion {
   record(chatJid, entry) {
     const senderJid = entry?.senderJid ?? entry?.sender_jid ?? null
     const role = entry?.role || (this.wa.isBot(senderJid) ? 'assistant' : 'user')
+    const messageId = entry?.messageId ?? entry?.message_id ?? entry?.id ?? null
+    if (messageId && this.workingMemory.hasMessage(chatJid, messageId)) {
+      // Pengiriman ulang pesan WhatsApp yang sama: jangan catat dua kali.
+      return
+    }
     this.workingMemory.append(chatJid, { ...entry, senderJid, role })
 
     if (this.store && entry?.text) {
@@ -271,6 +300,25 @@ export class Discussion {
   }
 
   /**
+   * Cari episode relevan untuk chat ini. Bila identitas pengirim diketahui,
+   * hanya episode yang melibatkan pengirim itu yang diambil agar tidak bocor
+   * ke anggota lain.
+   */
+  recallEpisodes({ chatJid, query = '', senderJid = null, senderName = null, limit = null } = {}) {
+    const cfg = this.config.persona || {}
+    if (cfg.memoryRecallEnabled === false) return []
+    if (!this.memoryRetrieval) return []
+    const participants = [senderJid, senderName].filter(Boolean)
+    const max = Math.max(1, Number(limit || cfg.memoryRecallEpisodes) || 3)
+    return this.memoryRetrieval.relevantEpisodes({
+      chatJid,
+      query,
+      participants,
+      limit: max
+    })
+  }
+
+  /**
    * Antrekan generasi per chat agar balasan berurutan dan tidak ada yang
    * dibuang saat satu permintaan masih berjalan. Maksimal 2 antrean.
    */
@@ -334,10 +382,24 @@ export class Discussion {
     const recentSent = this.recentSent.get(chatJid) || []
     const usageContext = { chatJid, purpose: 'reply' }
 
+    const lastHuman = [...entries].reverse().find((entry) => entry.role !== 'assistant')
+    const recallQuery = [lastHuman?.text, quotedText].filter(Boolean).join(' ').slice(0, 1000)
+    const recalledEpisodes = this.recallEpisodes({
+      chatJid,
+      query: recallQuery,
+      senderJid,
+      senderName
+    })
+    const episodePrompt = formatEpisodePrompt(recalledEpisodes, {
+      maxItems: this.config.persona?.memoryRecallEpisodes || 3,
+      timezone: this.config.timezone
+    })
+
     const promptText = [
       `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
       transcript,
       summary ? `\n[Ringkasan percakapan sebelumnya]: ${summary}` : '',
+      episodePrompt ? `\n${episodePrompt}` : '',
       styleHint,
       memberProfile?.facts ? `\n[Profil ${senderName}]: ${memberProfile.facts}` : '',
       feedback
@@ -563,6 +625,10 @@ export class Discussion {
     this.replyTimes.delete(chatJid)
     this.lastReplyAt.delete(chatJid)
     this.lastAttemptAt.delete(chatJid)
+    this.messageCounts.delete(chatJid)
+    for (const key of this.memberCounts.keys()) {
+      if (String(key).startsWith(`${chatJid}:`)) this.memberCounts.delete(key)
+    }
   }
 
   humanDelay(reply) {

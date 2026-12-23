@@ -8,7 +8,7 @@ Celia adalah agen AI yang hidup di akun WhatsApp Anda. Dia bisa ikut ngobrol den
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 161 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 167 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -201,7 +201,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   161 unit test (node:test)
+├── test/                   167 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -280,6 +280,8 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.autoChatGroups` | `[]` | JID grup yang selalu dipertimbangkan |
 | `persona.maxContextMessages` | `40` | Jumlah pesan konteks per chat |
 | `persona.maxContextChars` | `12000` | Batas total karakter konteks aktif per chat (pesan terbaru selalu dipertahankan) |
+| `persona.memoryRecallEnabled` | `true` | Sertakan episode memori relevan di prompt balasan |
+| `persona.memoryRecallEpisodes` | `3` | Maksimal episode yang di-recall per balasan |
 | `persona.replyDelayMs` | `[1200, 3500]` | Jeda mengetik acak |
 | `persona.groupCooldownSec` | `20` | Cooldown balasan per grup |
 | `persona.readReceipts` | `true` | Tandai pesan dibaca sebelum balas |
@@ -401,14 +403,14 @@ Implementasi: `src/mood.js` (deteksi perlakuan, decay, prompt), dipakai di `src/
 
 Phase 1 Celia 2.0 menyiapkan fondasi memori persisten yang modular (belum termasuk high-autonomy engine, identitas karakter baru, atau reflection engine):
 
-- **Database & migration**: skema dikelola lewat `PRAGMA user_version` di `src/migrations.js`, berjalan berurutan dalam transaksi dan aman diulang. Versi 2 menambahkan `chat_memory.sender_jid`, tabel episodic memory, dan index retrieval. Data lama tetap utuh; `sender_jid` historis dibiarkan `NULL` (tanpa backfill tebakan).
-- **Identitas pengirim**: `Discussion.record()` dan `Store.appendMemory()` menyimpan `sender_jid`; `recentMemory()`/`memoryAfter()` mengembalikannya dan hidrasi konteks mempertahankannya. Pesan bot dibedakan lewat `role = assistant` + `senderJid` bot, dan profil member hanya memakai pesan dari `senderJid` yang sama.
-- **Working memory** (`src/memory/working.js`): konteks aktif per `chatJid`, urutan kronologis, batas `maxContextMessages` dan `maxContextChars`, terisolasi antarchat, terhidrasi dari `chat_memory` setelah restart.
+- **Database & migration**: skema dikelola lewat `PRAGMA user_version` di `src/migrations.js` (versi sekarang 3), berjalan berurutan dalam transaksi dan aman diulang. Versi 2 menambahkan `chat_memory.sender_jid`, tabel episodic memory, dan index retrieval; versi 3 menambahkan `chat_memory.message_id` + unique index per chat untuk deduplikasi pesan. Data lama tetap utuh; `sender_jid` dan `message_id` historis dibiarkan `NULL` (tanpa backfill tebakan).
+- **Identitas pengirim**: `Discussion.record()` dan `Store.appendMemory()` menyimpan `sender_jid` dan `message_id`; `recentMemory()`/`memoryAfter()` mengembalikannya dan hidrasi konteks mempertahankannya. Pesan bot dibedakan lewat `role = assistant` + `senderJid` bot, dan profil member hanya memakai pesan dari `senderJid` yang sama. Deduplikasi pesan memakai ID pesan WhatsApp, bukan isi teks: pesan identik yang dikirim sengaja dua kali tetap tersimpan.
+- **Working memory** (`src/memory/working.js`): konteks aktif per `chatJid`, urutan kronologis, batas `maxContextMessages` dan `maxContextChars`, terisolasi antarchat, terhidrasi dari `chat_memory` setelah restart. Reset lewat `lupakan chat ini` mengosongkan konteks di RAM sekaligus SQLite.
 - **Episodic memory** (`src/memory/episodic.js`): episode peristiwa dengan `event_type`, `topic`, `description`, `participants`, `importance`, `confidence`, `occurred_at`, dan `source_memory_ids` yang wajib menunjuk pesan dari chat yang sama. Ada validasi input, deduplikasi, serta penyimpanan confidence/sumber; hasil ekstraksi LLM tidak dianggap fakta pasti.
-- **Retrieval** (`src/memory/retrieval.js`): mengambil pesan terbaru + episode relevan dengan filter `chatJid`, peserta, tipe, dan rentang waktu; skor deterministik (relevansi teks, waktu, importance, confidence), limit hasil, dan terisolasi antarchat/antaranggota. Tidak memakai embedding/vector database.
+- **Retrieval** (`src/memory/retrieval.js`): mengambil pesan terbaru + episode relevan dengan filter `chatJid`, peserta, tipe, dan rentang waktu; skor deterministik (relevansi teks, waktu, importance, confidence), limit hasil, dan terisolasi antarchat/antaranggota. Tidak memakai embedding/vector database. `Discussion` sudah memakainya saat menyusun balasan (`recallEpisodes`): episode relevan untuk chat tsb dan melibatkan pengirim disisipkan ke prompt lewat `formatEpisodePrompt`, lengkap dengan tanggal, confidence, dan catatan bahwa episode bukan kepastian.
 - **Siklus hidup**: `clearMemory()`, `clearChatData()`, `pruneOldMemory()`, dan pemangkasan riwayat `appendMemory()` menghapus episode yatim dan memperbarui `source_memory_ids`; junction table memakai foreign key `ON DELETE CASCADE`.
 - Setiap pesan yang diproses disimpan ke `chat_memory` (maksimal 200 baris per chat). Saat restart, riwayat dimuat kembali otomatis.
-- Konteks yang dikirim ke LLM: transkrip terbaru + konteks realtime + catatan media. Gunakan `lupakan chat ini` dari owner untuk menghapus memori, ringkasan, profil, gaya, feedback, pengingat, mood, dan episode chat tersebut.
+- Konteks yang dikirim ke LLM: transkrip terbaru + konteks realtime + catatan media. Gunakan `lupakan chat ini` dari owner untuk menghapus memori, episode, ringkasan, profil, gaya, feedback, pengingat, dan mood chat tersebut — termasuk konteks working memory di RAM.
 
 ---
 
@@ -479,7 +481,7 @@ Total 49 tool untuk owner di grup; 33 untuk admin grup; 19 untuk member biasa di
 - **Media yang di-quote**: gambar, stiker, dan voice note yang dibalas (bukan hanya pesan langsung) ikut dibaca.
 - **Pengingat**: tulis `ingetin aku jam 19.30 buat kerja` atau `ingatkan aku 10 menit lagi minum obat`. Di DM siapa pun boleh; di grup hanya owner/admin grup. Pengingat dikirim otomatis oleh penjadwal yang cek tiap 15 detik.
 - **Tindak lanjut proaktif**: pertanyaan grup yang tidak dijawab siapa pun dan tidak memicu Celia akan dipertimbangkan ulang setelah 3 menit (maks 2/jam per chat).
-- **Pemeliharaan memori**: memori, ringkasan, dan profil lebih dari 90 hari dibersihkan otomatis tiap jam; duplikat berurutan dicegah.
+- **Pemeliharaan memori**: memori, ringkasan, dan profil lebih dari 90 hari dibersihkan otomatis tiap jam; pengiriman ulang pesan dengan ID WhatsApp yang sama tidak dicatat dua kali.
 
 ## Kontrol owner tanpa perintah
 
@@ -491,7 +493,7 @@ lanjut                   aktifkan lagi
 mode dry-run|approve|auto
 stiker on|off           kirim stiker tiap balasan
 otonomi on|off           ikut obrolan grup secara otonom
-lupakan chat ini         hapus memori, ringkasan, profil, gaya, feedback, pengingat, mood chat ini
+lupakan chat ini         hapus memori, episode, ringkasan, profil, gaya, feedback, pengingat, mood chat ini (termasuk di RAM)
 status                    ringkasan status + token hari ini
 bantuan                   daftar perintah
 ```
@@ -592,7 +594,7 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 | `episodic_participants` | Relasi episode ↔ peserta (index pencarian peserta) |
 | `episodic_sources` | Relasi episode ↔ `chat_memory` sumber (FK cascade) |
 
-Skema versi 2 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA user_version`). Migration berjalan otomatis saat `Store` dibuka dan gagal dengan aman (rollback per migration, versi tidak naik).
+Skema versi 3 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA user_version`). Migration berjalan otomatis saat `Store` dibuka dan gagal dengan aman (rollback per migration, versi tidak naik).
 
 `data/zapo.sqlite` menyimpan sesi WhatsApp (auth, signal keys, app state). Jangan pernah membagikan kedua file ini.
 
@@ -619,7 +621,7 @@ Skema versi 2 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA u
 npm test
 ```
 
-161 unit test (`node --test`) mencakup:
+167 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -636,7 +638,7 @@ npm test
 - mood Celia: deteksi pujian/hinaan, reaksi, drift ke netral, persistensi SQLite, prompt mood, blokir stiker/otonomi saat mood rendah
 - tool baca: `daftar_anggota` khusus owner/admin, `cek_strike` diri sendiri untuk member, `info_akun` khusus owner, audit `[baca]`
 - pemeliharaan memori dan pembersihan data per chat
-- persistent memory Phase 1: migration baru/lama/berulang/rollback, `sender_jid` + kompatibilitas `NULL`, working memory terisolasi, episodic memory (validasi, dedupe, filter, cascade), retrieval deterministik tanpa kebocoran antarchat/antaranggota
+- persistent memory Phase 1: migration baru/lama/berulang/rollback, `sender_jid`/`message_id` + kompatibilitas `NULL`, working memory terisolasi, deduplikasi berdasarkan ID pesan WhatsApp, episodic memory (validasi, dedupe, filter, cascade), retrieval deterministik + integrasi recall ke prompt balasan tanpa kebocoran antarchat/antaranggota, reset working memory lewat `lupakan chat ini`
 - pemuatan persona/karakter dan penyusunan system prompt
 
 Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim pesan, kick, stiker) - butuh akun dan grup nyata.

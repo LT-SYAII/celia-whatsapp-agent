@@ -18,6 +18,8 @@ const DEFAULTS = {
     autoChatGroups: [],
     maxContextMessages: 40,
     maxContextChars: 12000,
+    memoryRecallEnabled: true,
+    memoryRecallEpisodes: 3,
     replyDelayMs: [1200, 3500],
     groupCooldownSec: 8,
     readReceipts: true,

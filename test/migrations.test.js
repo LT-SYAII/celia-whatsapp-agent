@@ -45,6 +45,7 @@ test('migrasi database baru membuat skema versi terbaru', () => {
       .all()
       .map((column) => column.name)
     assert.ok(memoryColumns.includes('sender_jid'))
+    assert.ok(memoryColumns.includes('message_id'))
     const indexes = new Set(
       db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
@@ -52,6 +53,7 @@ test('migrasi database baru membuat skema versi terbaru', () => {
         .map((row) => row.name)
     )
     assert.ok(indexes.has('idx_memory_chat_sender'))
+    assert.ok(indexes.has('idx_memory_message_id'))
     assert.ok(indexes.has('idx_episodic_chat_time'))
     assert.ok(indexes.has('idx_episodic_chat_type_time'))
   } finally {
@@ -87,6 +89,7 @@ test('migrasi database lama mempertahankan data dan sender_jid tetap NULL', () =
     assert.equal(oldRows.length, 1)
     assert.equal(oldRows[0].content, 'pesan lama')
     assert.equal(oldRows[0].sender_jid, null)
+    assert.equal(oldRows[0].message_id, null)
     assert.equal(store.getKV('tidak-ada'), null)
 
     store.appendMemory({
@@ -94,14 +97,15 @@ test('migrasi database lama mempertahankan data dan sender_jid tetap NULL', () =
       role: 'user',
       name: 'Budi',
       content: 'pesan baru',
-      senderJid: '628222@s.whatsapp.net'
+      senderJid: '628222@s.whatsapp.net',
+      messageId: 'WA-LAMA-1'
     })
     const rows = store.recentMemory('g@g.us', 10)
     assert.deepEqual(
-      rows.map((row) => [row.content, row.sender_jid]),
+      rows.map((row) => [row.content, row.sender_jid, row.message_id]),
       [
-        ['pesan lama', null],
-        ['pesan baru', '628222@s.whatsapp.net']
+        ['pesan lama', null, null],
+        ['pesan baru', '628222@s.whatsapp.net', 'WA-LAMA-1']
       ]
     )
   } finally {
@@ -129,8 +133,8 @@ test('migration aman dijalankan berulang kali', () => {
     const columns = db
       .prepare('PRAGMA table_info(chat_memory)')
       .all()
-      .filter((column) => column.name === 'sender_jid')
-    assert.equal(columns.length, 1)
+      .filter((column) => column.name === 'sender_jid' || column.name === 'message_id')
+    assert.equal(columns.length, 2)
   } finally {
     db.close()
   }

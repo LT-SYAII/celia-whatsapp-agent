@@ -5,6 +5,7 @@ import path from 'node:path'
 import { Store } from '../src/db.js'
 import { WorkingMemory } from '../src/memory/working.js'
 import { Discussion } from '../src/discuss.js'
+import { runOwnerCommand } from '../src/owner-control.js'
 
 function tempStore() {
   fs.mkdirSync('/tmp/opencode', { recursive: true })
@@ -60,7 +61,7 @@ test('working memory terisolasi per chat, urut, dan menjaga identitas pengirim',
   }
 })
 
-test('working memory membatasi ukuran konteks dan membuang duplikat berurutan', () => {
+test('working memory membatasi ukuran konteks', () => {
   const wm = new WorkingMemory({ maxMessages: 10, maxChars: 10 })
   wm.append('c@g.us', { name: 'A', text: '12345', senderJid: '1@s' })
   wm.append('c@g.us', { name: 'B', text: '67890', senderJid: '2@s' })
@@ -74,15 +75,52 @@ test('working memory membatasi ukuran konteks dan membuang duplikat berurutan', 
   wm.append('c@g.us', { name: 'D', text: 'terlalu panjang sekali', senderJid: '4@s' })
   assert.deepEqual(wm.recent('c@g.us', 10).map((entry) => entry.text), ['terlalu panjang sekali'])
 
-  wm.append('d@g.us', { name: 'A', text: 'sama', senderJid: '1@s' })
-  wm.append('d@g.us', { name: 'A', text: 'sama', senderJid: '1@s' })
-  assert.equal(wm.size('d@g.us'), 1)
-  // Pengirim berbeda dengan teks sama tetap menjadi dua entri.
-  wm.append('d@g.us', { name: 'B', text: 'sama', senderJid: '2@s' })
-  assert.equal(wm.size('d@g.us'), 2)
-  assert.deepEqual(wm.recent('d@g.us', 10).map((entry) => entry.senderJid), ['1@s', '2@s'])
-
   assert.throws(() => wm.recent('', 5), /chatJid wajib diisi/)
+})
+
+test('deduplikasi working memory memakai ID pesan WhatsApp, bukan isi teks', () => {
+  const store = tempStore()
+  try {
+    const wm = new WorkingMemory({ store, maxMessages: 20, maxChars: 1000 })
+
+    // Pesan identik berurutan tanpa ID pesan = dikirim sengaja dua kali, simpan keduanya.
+    wm.append('d@g.us', { name: 'A', text: 'sama', senderJid: '1@s' })
+    wm.append('d@g.us', { name: 'A', text: 'sama', senderJid: '1@s' })
+    assert.equal(wm.size('d@g.us'), 2)
+    assert.equal(store.memoryCount('d@g.us'), 2)
+
+    // Pesan identik dengan ID WhatsApp berbeda: keduanya disimpan.
+    wm.append('e@g.us', { name: 'A', text: 'sama', senderJid: '1@s', messageId: 'WA-1' })
+    wm.append('e@g.us', { name: 'A', text: 'sama', senderJid: '1@s', messageId: 'WA-2' })
+    assert.equal(wm.size('e@g.us'), 2)
+    assert.equal(store.memoryCount('e@g.us'), 2)
+
+    // Pengiriman ulang ID yang sama tidak menambah entri di RAM maupun SQLite.
+    wm.append('e@g.us', { name: 'A', text: 'sama', senderJid: '1@s', messageId: 'WA-2' })
+    wm.append('e@g.us', { name: 'A', text: 'sama', senderJid: '1@s', messageId: 'WA-1' })
+    assert.equal(wm.size('e@g.us'), 2)
+    assert.equal(store.memoryCount('e@g.us'), 2)
+    assert.equal(store.hasMemoryMessageId('e@g.us', 'WA-2'), true)
+
+    // Setelah restart, ID pesan tetap dikenali dan tidak tersimpan ulang.
+    const reopened = new WorkingMemory({ store })
+    reopened.append('e@g.us', { name: 'A', text: 'sama', senderJid: '1@s', messageId: 'WA-1' })
+    assert.equal(store.memoryCount('e@g.us'), 2)
+    assert.deepEqual(
+      store.recentMemory('e@g.us', 10).map((row) => row.message_id),
+      ['WA-1', 'WA-2']
+    )
+    assert.deepEqual(
+      reopened.recent('e@g.us', 10).map((entry) => entry.messageId),
+      ['WA-1', 'WA-2']
+    )
+
+    // ID sama di chat berbeda tetap boleh (dedupe per chat).
+    wm.append('f@g.us', { name: 'A', text: 'sama', senderJid: '1@s', messageId: 'WA-1' })
+    assert.equal(store.memoryCount('f@g.us'), 1)
+  } finally {
+    store.close()
+  }
 })
 
 test('working memory membaca pesan lama dengan sender_jid NULL', () => {
@@ -100,6 +138,7 @@ test('working memory membaca pesan lama dengan sender_jid NULL', () => {
     assert.equal(entries.length, 1)
     assert.equal(entries[0].text, 'pesan tanpa identitas')
     assert.equal(entries[0].senderJid, null)
+    assert.equal(entries[0].messageId, null)
     assert.equal(entries[0].role, 'user')
   } finally {
     store.close()
@@ -218,4 +257,118 @@ test('profil member tidak mencampur pesan antaranggota', async () => {
   assert.doesNotMatch(andiPrompt, /pesan Budi/)
   assert.match(budiPrompt, /pesan Budi 5/)
   assert.doesNotMatch(budiPrompt, /pesan Andi/)
+})
+
+test('Discussion.record mengabaikan pengiriman ulang ID pesan yang sama', () => {
+  const store = tempStore()
+  try {
+    const config = {
+      botName: 'Celia',
+      ownerNumbers: [],
+      persona: {
+        enabled: true,
+        ownerOnlyDMs: false,
+        groupCooldownSec: 0,
+        autoChatGroups: [],
+        replyChance: 0,
+        maxContextMessages: 20,
+        summaryEnabled: false,
+        profilesEnabled: false,
+        autonomy: { enabled: false }
+      }
+    }
+    const wa = { isBot: (jid) => String(jid).startsWith('999'), sameUser: () => false }
+    const llm = { enabled: true }
+    const discussion = new Discussion({ config, llm, persona: {}, wa, store })
+    const entry = {
+      id: 'MSG-1',
+      name: 'Andi',
+      text: 'halo',
+      senderJid: '628111@s.whatsapp.net'
+    }
+    discussion.record('g@g.us', entry)
+    discussion.record('g@g.us', entry)
+    assert.equal(discussion.recent('g@g.us', 10).length, 1)
+    assert.equal(store.memoryCount('g@g.us'), 1)
+
+    // Teks sama dengan ID pesan berbeda tetap dicatat dua kali.
+    discussion.record('g@g.us', { ...entry, id: 'MSG-2' })
+    assert.equal(discussion.recent('g@g.us', 10).length, 2)
+    assert.equal(store.memoryCount('g@g.us'), 2)
+    assert.deepEqual(
+      store.recentMemory('g@g.us', 10).map((row) => row.message_id),
+      ['MSG-1', 'MSG-2']
+    )
+  } finally {
+    store.close()
+  }
+})
+
+test('lupakan chat ini membersihkan working memory di RAM dan SQLite', async () => {
+  const store = tempStore()
+  try {
+    const config = {
+      botName: 'Celia',
+      ownerNumbers: [],
+      timezone: 'Asia/Jakarta',
+      mode: 'auto',
+      persona: {
+        enabled: true,
+        ownerOnlyDMs: false,
+        groupCooldownSec: 0,
+        autoChatGroups: [],
+        replyChance: 0,
+        maxContextMessages: 20,
+        summaryEnabled: false,
+        profilesEnabled: false,
+        autonomy: { enabled: false }
+      }
+    }
+    const wa = { isBot: (jid) => String(jid).startsWith('999'), sameUser: () => false }
+    const llm = { enabled: true }
+    const discussion = new Discussion({ config, llm, persona: {}, wa, store })
+    discussion.record('g@g.us', {
+      id: 'M1',
+      name: 'Andi',
+      text: 'halo Celia',
+      senderJid: '628111@s.whatsapp.net'
+    })
+    assert.equal(discussion.recent('g@g.us', 10).length, 1)
+    assert.equal(discussion.workingMemory.contexts.has('g@g.us'), true)
+    assert.equal(store.memoryCount('g@g.us'), 1)
+
+    const reply = await runOwnerCommand({
+      parsed: { command: 'forget', value: '' },
+      chatJid: 'g@g.us',
+      isGroup: true,
+      config,
+      store,
+      moderator: null,
+      discussion,
+      groupSettings: null,
+      budget: null,
+      mood: null
+    })
+    assert.match(reply, /lupakan/i)
+    assert.equal(discussion.workingMemory.contexts.has('g@g.us'), false)
+    assert.equal(discussion.workingMemory.loaded.has('g@g.us'), false)
+    assert.deepEqual(discussion.recent('g@g.us', 10), [])
+    assert.equal(store.memoryCount('g@g.us'), 0)
+    assert.equal(store.countEpisodes('g@g.us'), 0)
+
+    // Chat tetap bisa dipakai dari awal setelah dilupakan.
+    discussion.record('g@g.us', {
+      id: 'M2',
+      name: 'Budi',
+      text: 'halo lagi',
+      senderJid: '628222@s.whatsapp.net'
+    })
+    assert.deepEqual(
+      discussion.recent('g@g.us', 10).map((entry) => entry.text),
+      ['halo lagi']
+    )
+    assert.equal(store.memoryCount('g@g.us'), 1)
+  } finally {
+    store.close()
+  }
 })

@@ -19,6 +19,7 @@ import { ReminderService } from './reminders.js'
 import { parseOwnerCommand, runOwnerCommand } from './owner-control.js'
 import { analyzeSituation, formatSituation } from './situation.js'
 import { MoodEngine } from './mood.js'
+import { EpisodicMemory } from './memory/episodic.js'
 import { canUseGroupAdminTools, resolveRequesterRole } from './authz.js'
 import {
   detectReplyToBot,
@@ -40,6 +41,7 @@ const config = loadConfig()
 const explicitTimezone = config.timezone
 config.timezone = resolveTimezone({ explicit: config.timezone, phone: config.pairingPhone })
 const store = new Store(path.join(ROOT_DIR, 'data', 'celia.db'))
+const episodic = new EpisodicMemory({ store })
 
 // Mode global yang diubah owner lewat chat (bertahan setelah restart).
 const savedGlobalMode = store.getKV('mode_global')
@@ -672,7 +674,7 @@ async function setupConnection() {
   })
 
   wa = new WA(connection.client)
-  discussion = new Discussion({ config, llm, persona, wa, store, mood })
+  discussion = new Discussion({ config, llm, persona, wa, store, mood, episodic })
   wa.onSent = (sent) => discussion.markBotSent(sent?.id)
   moderator = new Moderator({
     config,

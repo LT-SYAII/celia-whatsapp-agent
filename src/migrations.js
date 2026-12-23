@@ -6,7 +6,7 @@
  * user_version tidak dinaikkan.
  */
 
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 export const BASELINE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS strikes (
@@ -166,6 +166,12 @@ CREATE TABLE IF NOT EXISTS episodic_sources (
 CREATE INDEX IF NOT EXISTS idx_episodic_sources_memory ON episodic_sources(memory_id, episode_id);
 `
 
+export const MEMORY_SCHEMA_V3 = `
+CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_message_id
+  ON chat_memory(chat_jid, message_id)
+  WHERE message_id IS NOT NULL;
+`
+
 function hasColumn(db, table, column) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all()
   return columns.some((entry) => entry.name === column)
@@ -188,6 +194,17 @@ export const MIGRATIONS = [
         db.exec('ALTER TABLE chat_memory ADD COLUMN sender_jid TEXT')
       }
       db.exec(MEMORY_SCHEMA_V2)
+    }
+  },
+  {
+    version: 3,
+    name: 'memory_message_id',
+    up(db) {
+      // ID pesan WhatsApp untuk deduplikasi; data historis tetap NULL.
+      if (!hasColumn(db, 'chat_memory', 'message_id')) {
+        db.exec('ALTER TABLE chat_memory ADD COLUMN message_id TEXT')
+      }
+      db.exec(MEMORY_SCHEMA_V3)
     }
   }
 ]

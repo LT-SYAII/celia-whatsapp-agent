@@ -4,6 +4,8 @@
  * antar-chat maupun antaranggota.
  */
 
+import { formatDateKey } from '../timezone.js'
+
 const STOPWORDS = new Set([
   'yang', 'dan', 'di', 'ke', 'dari', 'itu', 'ini', 'aku', 'kamu', 'gue', 'lo',
   'ya', 'aja', 'sih', 'deh', 'atau', 'untuk', 'dengan', 'soal', 'tentang',
@@ -209,4 +211,41 @@ export class MemoryRetrieval {
       })
     }
   }
+}
+
+/**
+ * Format episode untuk dimasukkan ke prompt LLM.
+ * Episode diperlakukan sebagai catatan yang bisa kurang pasti (ada confidence).
+ * @param {object[]} episodes
+ * @param {{ maxItems?: number, timezone?: string }} options
+ * @returns {string}
+ */
+export function formatEpisodePrompt(episodes = [], { maxItems = 3, timezone = 'UTC' } = {}) {
+  const list = Array.isArray(episodes) ? episodes.slice(0, Math.max(0, maxItems)) : []
+  if (!list.length) return ''
+  const lines = ['[Memori kejadian relevan di chat ini]']
+  for (const episode of list) {
+    const parts = []
+    if (episode.event_type) parts.push(`(${episode.event_type})`)
+    if (episode.topic) parts.push(episode.topic)
+    const description = cleanText(episode.description)
+    const head = parts.join(' ').trim()
+    const date = episode.occurred_at
+      ? formatDateKey(new Date(Number(episode.occurred_at) * 1000), timezone)
+      : ''
+    const confidence = Number(
+      Math.max(0, Math.min(1, Number(episode.confidence ?? 0.5)))
+    )
+    const confidenceLabel = `${Math.round(confidence * 100)}%`
+    const line = [head ? `${head}:` : '', description]
+      .filter(Boolean)
+      .join(' ')
+    lines.push(
+      `- ${line}${date ? ` [tanggal ${date}]` : ''} [keyakinan ${confidenceLabel}]`
+    )
+  }
+  lines.push(
+    'Catatan: memori ini catatan episode sebelumnya, bukan kepastian. Jangan mengarang detail yang tidak tertulis, dan jangan sebut sebagai fakta pasti kalau keyakinannya rendah.'
+  )
+  return lines.join('\n')
 }

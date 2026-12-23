@@ -22,6 +22,15 @@ function cleanSender(entry) {
   return raw == null || raw === '' ? null : String(raw)
 }
 
+/**
+ * ID pesan WhatsApp (bukan ID baris database).
+ * Menerima `messageId`, `message_id`, atau `id` (format entri Discussion.record).
+ */
+function cleanMessageId(entry) {
+  const raw = entry?.messageId ?? entry?.message_id ?? entry?.id ?? null
+  return raw == null || raw === '' ? null : String(raw)
+}
+
 function normalizeEntry(entry, fallbackAt) {
   const text = String(entry?.text ?? entry?.content ?? '')
   return {
@@ -29,6 +38,7 @@ function normalizeEntry(entry, fallbackAt) {
     name: entry?.name ?? null,
     text,
     senderJid: cleanSender(entry),
+    messageId: cleanMessageId(entry),
     role: entry?.role ?? null,
     at: Number.isFinite(entry?.at) ? entry.at : fallbackAt
   }
@@ -42,6 +52,7 @@ function entryFromRow(row, { botName }) {
     name: row.name || (role === 'assistant' ? botName : 'pengguna'),
     text: String(row.content ?? ''),
     senderJid: row.sender_jid == null ? null : String(row.sender_jid),
+    messageId: row.message_id == null ? null : String(row.message_id),
     at: Number(row.created_at || 0) * 1000
   }
 }
@@ -91,8 +102,21 @@ export class WorkingMemory {
     return this.#trim(jid)
   }
 
+  /** Apakah ID pesan WhatsApp ini sudah ada di konteks atau database chat. */
+  hasMessage(chatJid, messageId) {
+    if (messageId == null || messageId === '') return false
+    const jid = cleanJid(chatJid)
+    const id = String(messageId)
+    this.hydrate(jid)
+    const entries = this.contexts.get(jid) || []
+    if (entries.some((entry) => entry.messageId === id)) return true
+    return Boolean(this.store?.hasMemoryMessageId?.(jid, id))
+  }
+
   /**
    * Tambahkan pesan ke konteks chat dan persistensikan ke Store bila ada.
+   * Deduplikasi hanya berdasarkan ID pesan WhatsApp; tanpa ID pesan identik
+   * tetap disimpan sebagai pesan baru.
    * @returns {object} entri yang dinormalisasi
    */
   append(chatJid, entry) {
@@ -101,28 +125,28 @@ export class WorkingMemory {
     const normalized = normalizeEntry(entry, this.now())
     const entries = this.contexts.get(jid) || []
 
-    const last = entries.at(-1)
-    const duplicate =
-      last &&
-      last.role === normalized.role &&
-      last.text === normalized.text &&
-      (last.senderJid ?? null) === (normalized.senderJid ?? null)
-    if (duplicate) return normalized
-
-    entries.push(normalized)
-    this.contexts.set(jid, entries)
-    this.#trim(jid)
+    if (normalized.messageId) {
+      const existing = entries.find((item) => item.messageId === normalized.messageId)
+      if (existing) return existing
+      if (this.store?.hasMemoryMessageId?.(jid, normalized.messageId)) return normalized
+    }
 
     if (this.store?.appendMemory && normalized.text) {
-      this.store.appendMemory({
+      const saved = this.store.appendMemory({
         chatJid: jid,
         role: normalized.role || 'user',
         name: normalized.name,
         content: normalized.text,
         senderJid: normalized.senderJid,
+        messageId: normalized.messageId,
         keep: this.keep
       })
+      if (saved === false) return normalized
     }
+
+    entries.push(normalized)
+    this.contexts.set(jid, entries)
+    this.#trim(jid)
     return normalized
   }
 
