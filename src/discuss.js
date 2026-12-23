@@ -6,6 +6,8 @@ import { runAgent } from './agent.js'
 import { WorkingMemory } from './memory/working.js'
 import { EpisodicMemory } from './memory/episodic.js'
 import { MemoryRetrieval, formatEpisodePrompt } from './memory/retrieval.js'
+import { scoreImportance } from './memory/importance.js'
+import { createSocialModules, formatSocialPrompt, noteSocialMessage } from './social/context.js'
 
 function parseList(value) {
   try {
@@ -44,7 +46,8 @@ export class Discussion {
     mood = null,
     workingMemory = null,
     episodic = null,
-    retrieval = null
+    retrieval = null,
+    social = null
   }) {
     this.config = config
     this.llm = llm
@@ -69,9 +72,26 @@ export class Discussion {
       typeof store.listEpisodes === 'function'
         ? new EpisodicMemory({ store })
         : null)
+    this.social =
+      social ||
+      (config.persona?.socialEnabled === false
+        ? null
+        : createSocialModules({
+            store,
+            workingMemory: this.workingMemory,
+            episodic: this.episodic,
+            botName: config.botName
+          }))
     this.memoryRetrieval =
       retrieval ||
-      new MemoryRetrieval({ workingMemory: this.workingMemory, episodic: this.episodic })
+      new MemoryRetrieval({
+        workingMemory: this.workingMemory,
+        episodic: this.episodic,
+        relationships: this.social?.relationships || null,
+        interactions: this.social?.interactions || null,
+        boundaries: this.social?.boundaries || null,
+        continuity: this.social?.continuity || null
+      })
     this.botSentIds = new Set()
     this.lastReplyAt = new Map()
     this.lastAttemptAt = new Map()
@@ -105,6 +125,20 @@ export class Discussion {
       return
     }
     this.workingMemory.append(chatJid, { ...entry, senderJid, role })
+
+    if (this.social && entry?.text && !this.wa.isBot(senderJid)) {
+      try {
+        noteSocialMessage(this.social, {
+          chatJid,
+          senderJid,
+          senderName: entry.name || null,
+          text: entry.text,
+          entries: this.workingMemory.entries(chatJid)
+        })
+      } catch (e) {
+        log('Gagal memperbarui memori sosial:', e.message)
+      }
+    }
 
     if (this.store && entry?.text) {
       // Belajar gaya dari setiap pesan member (bukan pesan bot).
@@ -384,21 +418,53 @@ export class Discussion {
 
     const lastHuman = [...entries].reverse().find((entry) => entry.role !== 'assistant')
     const recallQuery = [lastHuman?.text, quotedText].filter(Boolean).join(' ').slice(0, 1000)
-    const recalledEpisodes = this.recallEpisodes({
-      chatJid,
-      query: recallQuery,
-      senderJid,
-      senderName
-    })
+    const recallEnabled = this.config.persona?.memoryRecallEnabled !== false
+    const maxEpisodes = this.config.persona?.memoryRecallEpisodes || 3
+    const memoryResult = this.memoryRetrieval?.retrieveForMember
+      ? this.memoryRetrieval.retrieveForMember({
+          chatJid,
+          memberJid: senderJid,
+          memberName: senderName,
+          query: recallQuery,
+          quotedText,
+          messageLimit: 0,
+          episodeLimit: recallEnabled ? maxEpisodes : 0,
+          maxItems: this.config.persona?.socialMaxItems || 5
+        })
+      : {
+          episodes: recallEnabled
+            ? this.recallEpisodes({ chatJid, query: recallQuery, senderJid, senderName })
+            : [],
+          boundaries: [],
+          relationships: [],
+          interactions: null,
+          continuity: null
+        }
+    const recalledEpisodes = memoryResult.episodes || []
     const episodePrompt = formatEpisodePrompt(recalledEpisodes, {
-      maxItems: this.config.persona?.memoryRecallEpisodes || 3,
+      maxItems: maxEpisodes,
       timezone: this.config.timezone
     })
+    const socialPrompt =
+      this.config.persona?.socialEnabled === false
+        ? ''
+        : (() => {
+            const memberNames = {}
+            for (const entry of entries) {
+              if (entry.senderJid && entry.name) memberNames[entry.senderJid] = entry.name
+            }
+            if (senderJid && senderName) memberNames[senderJid] = senderName
+            return formatSocialPrompt(memoryResult, {
+              maxItems: this.config.persona?.socialMaxItems || 5,
+              memberNames
+            })
+          })()
 
     const promptText = [
       `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
       transcript,
       summary ? `\n[Ringkasan percakapan sebelumnya]: ${summary}` : '',
+      socialPrompt ? `\n${socialPrompt}` : '',
       episodePrompt ? `\n${episodePrompt}` : '',
       styleHint,
       memberProfile?.facts ? `\n[Profil ${senderName}]: ${memberProfile.facts}` : '',
@@ -545,7 +611,7 @@ export class Discussion {
           {
             role: 'system',
             content:
-              'Kamu merangkum percakapan grup WhatsApp. Tulis ringkasan padat maksimal 120 kata: topik, orang, kejadian, dan hal yang masih berlanjut. Bahasa Indonesia, tanpa markdown.'
+              'Kamu merangkum percakapan grup WhatsApp. Tulis ringkasan padat maksimal 120 kata: topik, orang, kejadian, dan hal yang masih berlanjut. Jangan catat atribut sensitif (agama, kesehatan, orientasi seksual, politik, suku, ekonomi pribadi, nomor identitas). Bahasa Indonesia, tanpa markdown.'
           },
           {
             role: 'user',
@@ -588,7 +654,7 @@ export class Discussion {
           {
             role: 'system',
             content:
-              'Kamu mencatat profil singkat anggota grup dari pesan-pesannya. Tulis 1-2 kalimat fakta yang tahan lama (minat, pekerjaan, sifat, kebiasaan bicara). Abaikan basa-basi. Bahasa Indonesia, tanpa markdown. Kalau tidak ada info berguna, balas "-".'
+              'Kamu mencatat profil singkat anggota grup dari pesan-pesannya. Tulis 1-2 kalimat fakta yang tahan lama (minat, pekerjaan, sifat, kebiasaan bicara). Abaikan basa-basi. Jangan menulis atribut sensitif seperti agama, kesehatan, orientasi seksual, politik, suku, ekonomi pribadi, atau nomor identitas. Bahasa Indonesia, tanpa markdown. Kalau tidak ada info berguna, balas "-".'
           },
           {
             role: 'user',
@@ -605,6 +671,19 @@ export class Discussion {
       .then((facts) => {
         const clean = String(facts || '').trim()
         if (clean && clean !== '-') {
+          const evaluation = scoreImportance({
+            text: clean,
+            explicit: false,
+            relevance: 0.7,
+            consistency: 0.8,
+            memberRelated: true
+          })
+          if (!evaluation.allowed) {
+            log(
+              `[profil] fakta untuk ${jidToPhone(memberJid)} tidak disimpan: ${evaluation.reason}`
+            )
+            return
+          }
           this.store.setMemberProfile({
             chatJid,
             memberJid,

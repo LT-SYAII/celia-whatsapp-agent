@@ -36,7 +36,12 @@ test('migrasi database baru membuat skema versi terbaru', () => {
       'chat_mood',
       'episodic_memory',
       'episodic_participants',
-      'episodic_sources'
+      'episodic_sources',
+      'member_relationships',
+      'episode_members',
+      'interaction_patterns',
+      'member_boundaries',
+      'conversation_continuity'
     ]) {
       assert.ok(tables.has(table), `tabel ${table} harus ada`)
     }
@@ -56,6 +61,12 @@ test('migrasi database baru membuat skema versi terbaru', () => {
     assert.ok(indexes.has('idx_memory_message_id'))
     assert.ok(indexes.has('idx_episodic_chat_time'))
     assert.ok(indexes.has('idx_episodic_chat_type_time'))
+    assert.ok(indexes.has('idx_relationships_chat_a'))
+    assert.ok(indexes.has('idx_relationships_chat_b'))
+    assert.ok(indexes.has('idx_episode_members_lookup'))
+    assert.ok(indexes.has('idx_interactions_chat_member'))
+    assert.ok(indexes.has('idx_boundaries_chat_member'))
+    assert.ok(indexes.has('idx_continuity_chat_updated'))
   } finally {
     db.close()
   }
@@ -173,6 +184,42 @@ test('migration gagal di-rollback dan user_version tidak naik', () => {
     )
   } finally {
     db.close()
+  }
+})
+
+test('database Phase 1 (versi 3) naik ke versi 4 tanpa kehilangan data', () => {
+  const file = tempFile()
+  const phase1 = [
+    MIGRATIONS.find((migration) => migration.version === 1),
+    MIGRATIONS.find((migration) => migration.version === 2),
+    MIGRATIONS.find((migration) => migration.version === 3)
+  ]
+  const db = new DatabaseSync(file)
+  try {
+    assert.equal(runMigrations(db, { migrations: phase1 }), 3)
+    db.exec(`
+      INSERT INTO chat_memory (chat_jid, role, name, content, sender_jid, message_id, created_at)
+      VALUES ('g@g.us', 'user', 'Andi', 'pesan phase 1', '628111@s.whatsapp.net', 'WA-1', 100);
+      INSERT INTO episodic_memory (chat_jid, event_type, topic, description, participants, importance, confidence, occurred_at, created_at, source_memory_ids, dedupe_key)
+      VALUES ('g@g.us', 'rencana', 'anime', 'rencana nonton', '["628111@s.whatsapp.net"]', 0.8, 0.7, 100, 100, '[1]', 'kunci-1');
+      INSERT INTO episodic_participants (episode_id, participant)
+      VALUES (1, '628111@s.whatsapp.net');
+    `)
+  } finally {
+    db.close()
+  }
+
+  const store = new Store(file)
+  try {
+    assert.equal(getSchemaVersion(store.db), SCHEMA_VERSION)
+    assert.equal(store.recentMemory('g@g.us', 5)[0].content, 'pesan phase 1')
+    assert.equal(store.recentMemory('g@g.us', 5)[0].sender_jid, '628111@s.whatsapp.net')
+    assert.equal(store.recentMemory('g@g.us', 5)[0].message_id, 'WA-1')
+    assert.equal(store.getEpisode(1).description, 'rencana nonton')
+    assert.deepEqual(store.listEpisodeMembers(1), ['628111@s.whatsapp.net'])
+    assert.equal(store.listRelationships({ chatJid: 'g@g.us' }).length, 0)
+  } finally {
+    store.close()
   }
 })
 

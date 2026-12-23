@@ -20,6 +20,8 @@ const DEFAULTS = {
     maxContextChars: 12000,
     memoryRecallEnabled: true,
     memoryRecallEpisodes: 3,
+    socialEnabled: true,
+    socialMaxItems: 5,
     replyDelayMs: [1200, 3500],
     groupCooldownSec: 8,
     readReceipts: true,

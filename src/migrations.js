@@ -6,7 +6,7 @@
  * user_version tidak dinaikkan.
  */
 
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 export const BASELINE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS strikes (
@@ -172,6 +172,86 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_message_id
   WHERE message_id IS NOT NULL;
 `
 
+export const SOCIAL_SCHEMA_V4 = `
+CREATE TABLE IF NOT EXISTS member_relationships (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  member_a TEXT NOT NULL,
+  member_b TEXT NOT NULL,
+  relation_type TEXT NOT NULL,
+  description TEXT,
+  source TEXT NOT NULL DEFAULT 'explicit' CHECK (source IN ('explicit', 'observed')),
+  evidence_count INTEGER NOT NULL DEFAULT 1 CHECK (evidence_count >= 1),
+  confidence REAL NOT NULL DEFAULT 0.5 CHECK (confidence >= 0 AND confidence <= 1),
+  importance REAL NOT NULL DEFAULT 0.5 CHECK (importance >= 0 AND importance <= 1),
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (chat_jid, member_a, member_b, relation_type),
+  CHECK (member_a != member_b)
+);
+CREATE INDEX IF NOT EXISTS idx_relationships_chat_a ON member_relationships(chat_jid, member_a, last_seen_at DESC);
+CREATE INDEX IF NOT EXISTS idx_relationships_chat_b ON member_relationships(chat_jid, member_b, last_seen_at DESC);
+
+CREATE TABLE IF NOT EXISTS episode_members (
+  episode_id INTEGER NOT NULL REFERENCES episodic_memory(id) ON DELETE CASCADE,
+  chat_jid TEXT NOT NULL,
+  member_jid TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (episode_id, member_jid)
+);
+CREATE INDEX IF NOT EXISTS idx_episode_members_lookup ON episode_members(chat_jid, member_jid, episode_id);
+
+INSERT OR IGNORE INTO episode_members (episode_id, chat_jid, member_jid, created_at)
+SELECT ep.episode_id, e.chat_jid, ep.participant, e.created_at
+FROM episodic_participants ep
+JOIN episodic_memory e ON e.id = ep.episode_id;
+
+CREATE TABLE IF NOT EXISTS interaction_patterns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  member_jid TEXT NOT NULL,
+  pattern_type TEXT NOT NULL,
+  topic TEXT NOT NULL DEFAULT '',
+  description TEXT,
+  count INTEGER NOT NULL DEFAULT 1 CHECK (count >= 1),
+  confidence REAL NOT NULL DEFAULT 0.5 CHECK (confidence >= 0 AND confidence <= 1),
+  importance REAL NOT NULL DEFAULT 0.5 CHECK (importance >= 0 AND importance <= 1),
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (chat_jid, member_jid, pattern_type, topic)
+);
+CREATE INDEX IF NOT EXISTS idx_interactions_chat_member ON interaction_patterns(chat_jid, member_jid, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS member_boundaries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  member_jid TEXT NOT NULL,
+  boundary_type TEXT NOT NULL CHECK (boundary_type IN ('topic', 'interaction', 'communication')),
+  subject TEXT NOT NULL,
+  action TEXT NOT NULL DEFAULT 'avoid' CHECK (action IN ('avoid', 'stop', 'prefer')),
+  detail TEXT,
+  source TEXT NOT NULL DEFAULT 'explicit' CHECK (source IN ('explicit', 'inferred')),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (chat_jid, member_jid, boundary_type, subject)
+);
+CREATE INDEX IF NOT EXISTS idx_boundaries_chat_member ON member_boundaries(chat_jid, member_jid);
+
+CREATE TABLE IF NOT EXISTS conversation_continuity (
+  chat_jid TEXT NOT NULL,
+  member_jid TEXT NOT NULL,
+  last_topic TEXT,
+  previous_topic TEXT,
+  last_topic_at INTEGER,
+  last_message_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (chat_jid, member_jid)
+);
+CREATE INDEX IF NOT EXISTS idx_continuity_chat_updated ON conversation_continuity(chat_jid, updated_at DESC);
+`
+
 function hasColumn(db, table, column) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all()
   return columns.some((entry) => entry.name === column)
@@ -205,6 +285,13 @@ export const MIGRATIONS = [
         db.exec('ALTER TABLE chat_memory ADD COLUMN message_id TEXT')
       }
       db.exec(MEMORY_SCHEMA_V3)
+    }
+  },
+  {
+    version: 4,
+    name: 'social_intelligence',
+    up(db) {
+      db.exec(SOCIAL_SCHEMA_V4)
     }
   }
 ]

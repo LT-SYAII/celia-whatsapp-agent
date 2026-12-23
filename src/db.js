@@ -434,6 +434,10 @@ export class Store {
         'INSERT INTO episodic_participants (episode_id, participant) VALUES (?, ?)'
       )
       for (const participant of participants) addParticipant.run(id, participant)
+      const addEpisodeMember = this.db.prepare(
+        'INSERT OR IGNORE INTO episode_members (episode_id, chat_jid, member_jid, created_at) VALUES (?, ?, ?, ?)'
+      )
+      for (const participant of participants) addEpisodeMember.run(id, chatJid, participant, createdAt)
       const addSource = this.db.prepare(
         'INSERT INTO episodic_sources (episode_id, memory_id) VALUES (?, ?)'
       )
@@ -540,6 +544,413 @@ export class Store {
   deleteEpisodesForChat(chatJid) {
     return Number(
       this.db.prepare('DELETE FROM episodic_memory WHERE chat_jid = ?').run(chatJid).changes
+    )
+  }
+
+  // ---------- social intelligence: relationships ----------
+
+  getRelationship(chatJid, memberA, memberB, relationType) {
+    return this.db
+      .prepare(
+        'SELECT * FROM member_relationships WHERE chat_jid = ? AND member_a = ? AND member_b = ? AND relation_type = ?'
+      )
+      .get(chatJid, memberA, memberB, relationType)
+  }
+
+  saveRelationship({
+    chatJid,
+    memberA,
+    memberB,
+    relationType,
+    description = null,
+    source = 'explicit',
+    evidenceCount = 1,
+    confidence = 0.5,
+    importance = 0.5,
+    firstSeenAt,
+    lastSeenAt,
+    updatedAt
+  }) {
+    this.db
+      .prepare(
+        `INSERT INTO member_relationships
+          (chat_jid, member_a, member_b, relation_type, description, source, evidence_count, confidence, importance, first_seen_at, last_seen_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(chat_jid, member_a, member_b, relation_type) DO UPDATE SET
+           description = excluded.description,
+           source = excluded.source,
+           evidence_count = excluded.evidence_count,
+           confidence = excluded.confidence,
+           importance = excluded.importance,
+           last_seen_at = excluded.last_seen_at,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        chatJid,
+        memberA,
+        memberB,
+        relationType,
+        description,
+        source,
+        evidenceCount,
+        confidence,
+        importance,
+        firstSeenAt,
+        lastSeenAt,
+        updatedAt
+      )
+    return this.getRelationship(chatJid, memberA, memberB, relationType)
+  }
+
+  listRelationships({
+    chatJid,
+    members = [],
+    includeObserved = true,
+    minEvidence = 1,
+    limit = 100
+  } = {}) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listRelationships')
+    const where = ['chat_jid = ?', 'evidence_count >= ?']
+    const params = [chatJid, Math.max(1, Number(minEvidence) || 1)]
+    const cleanedMembers = [...new Set((members || []).map((value) => String(value ?? '').trim()).filter(Boolean))]
+    if (cleanedMembers.length) {
+      const clause = cleanedMembers
+        .map(() => '(LOWER(member_a) = LOWER(?) OR LOWER(member_b) = LOWER(?))')
+        .join(' OR ')
+      where.push(`(${clause})`)
+      for (const member of cleanedMembers) params.push(member, member)
+    }
+    if (!includeObserved) where.push("source != 'observed'")
+    const max = Math.max(1, Math.min(500, Number(limit) || 100))
+    return this.db
+      .prepare(
+        `SELECT * FROM member_relationships WHERE ${where.join(' AND ')}
+         ORDER BY CASE WHEN source = 'explicit' THEN 0 ELSE 1 END, confidence DESC, evidence_count DESC, last_seen_at DESC, id ASC
+         LIMIT ?`
+      )
+      .all(...params, max)
+  }
+
+  deleteRelationship(id) {
+    return Number(this.db.prepare('DELETE FROM member_relationships WHERE id = ?').run(id).changes)
+  }
+
+  deleteRelationshipsForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM member_relationships WHERE chat_jid = ?').run(chatJid).changes
+    )
+  }
+
+  deleteRelationshipsForMember(chatJid, memberJid) {
+    return Number(
+      this.db
+        .prepare(
+          'DELETE FROM member_relationships WHERE chat_jid = ? AND (LOWER(member_a) = LOWER(?) OR LOWER(member_b) = LOWER(?))'
+        )
+        .run(chatJid, memberJid, memberJid).changes
+    )
+  }
+
+  // ---------- social intelligence: episode members ----------
+
+  addEpisodeMember({ episodeId, chatJid, memberJid, at = nowSec() }) {
+    return Number(
+      this.db
+        .prepare(
+          'INSERT OR IGNORE INTO episode_members (episode_id, chat_jid, member_jid, created_at) VALUES (?, ?, ?, ?)'
+        )
+        .run(episodeId, chatJid, memberJid, at).changes
+    )
+  }
+
+  listEpisodeMembers(episodeId) {
+    return this.db
+      .prepare('SELECT member_jid FROM episode_members WHERE episode_id = ? ORDER BY member_jid ASC')
+      .all(episodeId)
+      .map((row) => row.member_jid)
+  }
+
+  listEpisodesForMember(chatJid, memberJid, limit = 20) {
+    const max = Math.max(1, Math.min(200, Number(limit) || 20))
+    return this.db
+      .prepare(
+        `SELECT em.episode_id AS episode_id
+         FROM episode_members em
+         JOIN episodic_memory e ON e.id = em.episode_id
+         WHERE em.chat_jid = ? AND LOWER(em.member_jid) = LOWER(?)
+         ORDER BY e.occurred_at DESC, e.id DESC
+         LIMIT ?`
+      )
+      .all(chatJid, String(memberJid ?? ''), max)
+      .map((row) => Number(row.episode_id))
+  }
+
+  deleteEpisodeMembersForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM episode_members WHERE chat_jid = ?').run(chatJid).changes
+    )
+  }
+
+  deleteEpisodeMembersForMember(chatJid, memberJid) {
+    return Number(
+      this.db
+        .prepare('DELETE FROM episode_members WHERE chat_jid = ? AND LOWER(member_jid) = LOWER(?)')
+        .run(chatJid, String(memberJid ?? '')).changes
+    )
+  }
+
+  // ---------- social intelligence: interaction patterns ----------
+
+  getInteractionPattern(chatJid, memberJid, patternType, topic = '') {
+    return this.db
+      .prepare(
+        'SELECT * FROM interaction_patterns WHERE chat_jid = ? AND member_jid = ? AND pattern_type = ? AND topic = ?'
+      )
+      .get(chatJid, memberJid, patternType, topic)
+  }
+
+  saveInteractionPattern({
+    chatJid,
+    memberJid,
+    patternType,
+    topic = '',
+    description = null,
+    count = 1,
+    confidence = 0.5,
+    importance = 0.5,
+    firstSeenAt,
+    lastSeenAt,
+    updatedAt
+  }) {
+    this.db
+      .prepare(
+        `INSERT INTO interaction_patterns
+          (chat_jid, member_jid, pattern_type, topic, description, count, confidence, importance, first_seen_at, last_seen_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(chat_jid, member_jid, pattern_type, topic) DO UPDATE SET
+           description = excluded.description,
+           count = excluded.count,
+           confidence = excluded.confidence,
+           importance = excluded.importance,
+           last_seen_at = excluded.last_seen_at,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        chatJid,
+        memberJid,
+        patternType,
+        topic,
+        description,
+        count,
+        confidence,
+        importance,
+        firstSeenAt,
+        lastSeenAt,
+        updatedAt
+      )
+    return this.getInteractionPattern(chatJid, memberJid, patternType, topic)
+  }
+
+  listInteractionPatterns({
+    chatJid,
+    memberJid = null,
+    patternType = null,
+    topic = null,
+    minCount = 1,
+    limit = 100
+  } = {}) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listInteractionPatterns')
+    const where = ['chat_jid = ?', 'count >= ?']
+    const params = [chatJid, Math.max(1, Number(minCount) || 1)]
+    if (memberJid) {
+      where.push('member_jid = ?')
+      params.push(memberJid)
+    }
+    if (patternType) {
+      where.push('pattern_type = ?')
+      params.push(patternType)
+    }
+    if (topic != null) {
+      where.push('topic = ?')
+      params.push(topic)
+    }
+    const max = Math.max(1, Math.min(500, Number(limit) || 100))
+    return this.db
+      .prepare(
+        `SELECT * FROM interaction_patterns WHERE ${where.join(' AND ')}
+         ORDER BY count DESC, last_seen_at DESC, id ASC LIMIT ?`
+      )
+      .all(...params, max)
+  }
+
+  deleteInteractionPattern(id) {
+    return Number(this.db.prepare('DELETE FROM interaction_patterns WHERE id = ?').run(id).changes)
+  }
+
+  deleteInteractionPatternsForMember(chatJid, memberJid) {
+    return Number(
+      this.db
+        .prepare('DELETE FROM interaction_patterns WHERE chat_jid = ? AND member_jid = ?')
+        .run(chatJid, memberJid).changes
+    )
+  }
+
+  deleteInteractionPatternsForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM interaction_patterns WHERE chat_jid = ?').run(chatJid).changes
+    )
+  }
+
+  // ---------- social intelligence: boundaries ----------
+
+  getBoundary(chatJid, memberJid, boundaryType, subject) {
+    return this.db
+      .prepare(
+        'SELECT * FROM member_boundaries WHERE chat_jid = ? AND member_jid = ? AND boundary_type = ? AND subject = ?'
+      )
+      .get(chatJid, memberJid, boundaryType, subject)
+  }
+
+  saveBoundary({
+    chatJid,
+    memberJid,
+    boundaryType = 'topic',
+    subject,
+    action = 'avoid',
+    detail = null,
+    source = 'explicit',
+    createdAt,
+    updatedAt
+  }) {
+    this.db
+      .prepare(
+        `INSERT INTO member_boundaries
+          (chat_jid, member_jid, boundary_type, subject, action, detail, source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(chat_jid, member_jid, boundary_type, subject) DO UPDATE SET
+           action = excluded.action,
+           detail = excluded.detail,
+           source = excluded.source,
+           updated_at = excluded.updated_at`
+      )
+      .run(chatJid, memberJid, boundaryType, subject, action, detail, source, createdAt, updatedAt)
+    return this.getBoundary(chatJid, memberJid, boundaryType, subject)
+  }
+
+  listBoundaries({ chatJid, memberJid = null, boundaryType = null, limit = 100 } = {}) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listBoundaries')
+    const where = ['chat_jid = ?']
+    const params = [chatJid]
+    if (memberJid) {
+      where.push('member_jid = ?')
+      params.push(memberJid)
+    }
+    if (boundaryType) {
+      where.push('boundary_type = ?')
+      params.push(boundaryType)
+    }
+    const max = Math.max(1, Math.min(500, Number(limit) || 100))
+    return this.db
+      .prepare(
+        `SELECT * FROM member_boundaries WHERE ${where.join(' AND ')}
+         ORDER BY CASE WHEN source = 'explicit' THEN 0 ELSE 1 END, CASE WHEN action = 'prefer' THEN 1 ELSE 0 END, updated_at DESC, id ASC
+         LIMIT ?`
+      )
+      .all(...params, max)
+  }
+
+  deleteBoundary(id) {
+    return Number(this.db.prepare('DELETE FROM member_boundaries WHERE id = ?').run(id).changes)
+  }
+
+  deleteBoundaryBy({ chatJid, memberJid, boundaryType, subject }) {
+    return Number(
+      this.db
+        .prepare(
+          'DELETE FROM member_boundaries WHERE chat_jid = ? AND member_jid = ? AND boundary_type = ? AND subject = ?'
+        )
+        .run(chatJid, memberJid, boundaryType, subject).changes
+    )
+  }
+
+  deleteBoundaryBySubject(chatJid, memberJid, subject) {
+    return Number(
+      this.db
+        .prepare(
+          'DELETE FROM member_boundaries WHERE chat_jid = ? AND member_jid = ? AND subject = ?'
+        )
+        .run(chatJid, memberJid, subject).changes
+    )
+  }
+
+  deleteBoundariesForMember(chatJid, memberJid) {
+    return Number(
+      this.db
+        .prepare('DELETE FROM member_boundaries WHERE chat_jid = ? AND member_jid = ?')
+        .run(chatJid, memberJid).changes
+    )
+  }
+
+  deleteBoundariesForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM member_boundaries WHERE chat_jid = ?').run(chatJid).changes
+    )
+  }
+
+  // ---------- social intelligence: conversation continuity ----------
+
+  getContinuity(chatJid, memberJid) {
+    return this.db
+      .prepare('SELECT * FROM conversation_continuity WHERE chat_jid = ? AND member_jid = ?')
+      .get(chatJid, memberJid)
+  }
+
+  saveContinuity({
+    chatJid,
+    memberJid,
+    lastTopic = null,
+    previousTopic = null,
+    lastTopicAt = null,
+    lastMessageAt = null,
+    updatedAt
+  }) {
+    this.db
+      .prepare(
+        `INSERT INTO conversation_continuity
+          (chat_jid, member_jid, last_topic, previous_topic, last_topic_at, last_message_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(chat_jid, member_jid) DO UPDATE SET
+           last_topic = excluded.last_topic,
+           previous_topic = excluded.previous_topic,
+           last_topic_at = excluded.last_topic_at,
+           last_message_at = excluded.last_message_at,
+           updated_at = excluded.updated_at`
+      )
+      .run(chatJid, memberJid, lastTopic, previousTopic, lastTopicAt, lastMessageAt, updatedAt)
+    return this.getContinuity(chatJid, memberJid)
+  }
+
+  listContinuity(chatJid, limit = 100) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listContinuity')
+    const max = Math.max(1, Math.min(500, Number(limit) || 100))
+    return this.db
+      .prepare(
+        'SELECT * FROM conversation_continuity WHERE chat_jid = ? ORDER BY updated_at DESC, member_jid ASC LIMIT ?'
+      )
+      .all(chatJid, max)
+  }
+
+  deleteContinuity(chatJid, memberJid) {
+    return Number(
+      this.db
+        .prepare('DELETE FROM conversation_continuity WHERE chat_jid = ? AND member_jid = ?')
+        .run(chatJid, memberJid).changes
+    )
+  }
+
+  deleteContinuityForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM conversation_continuity WHERE chat_jid = ?').run(chatJid).changes
     )
   }
 
@@ -854,6 +1265,7 @@ export class Store {
       const referencedEpisodeIds = this.#episodeIdsForMemories(memoryIds)
       const affectedEpisodeIds = [...new Set([...chatEpisodeIds, ...referencedEpisodeIds])]
 
+      db.prepare('DELETE FROM episode_members WHERE chat_jid = ?').run(chatJid)
       db.prepare('DELETE FROM episodic_memory WHERE chat_jid = ?').run(chatJid)
       this.#deleteEpisodeSourcesForMemories(memoryIds)
       const memory = Number(
@@ -864,6 +1276,18 @@ export class Store {
       const result = {
         memory,
         episodes: chatEpisodeIds.length + removedOrphans,
+        relationships: Number(
+          db.prepare('DELETE FROM member_relationships WHERE chat_jid = ?').run(chatJid).changes
+        ),
+        interactions: Number(
+          db.prepare('DELETE FROM interaction_patterns WHERE chat_jid = ?').run(chatJid).changes
+        ),
+        boundaries: Number(
+          db.prepare('DELETE FROM member_boundaries WHERE chat_jid = ?').run(chatJid).changes
+        ),
+        continuity: Number(
+          db.prepare('DELETE FROM conversation_continuity WHERE chat_jid = ?').run(chatJid).changes
+        ),
         summary: Number(db.prepare('DELETE FROM chat_summary WHERE chat_jid = ?').run(chatJid).changes),
         profiles: Number(db.prepare('DELETE FROM member_profile WHERE chat_jid = ?').run(chatJid).changes),
         style: Number(db.prepare('DELETE FROM chat_style WHERE chat_jid = ?').run(chatJid).changes),

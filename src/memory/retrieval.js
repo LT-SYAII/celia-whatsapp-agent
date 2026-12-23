@@ -5,6 +5,7 @@
  */
 
 import { formatDateKey } from '../timezone.js'
+import { isTextBlockedByBoundaries } from '../social/boundaries.js'
 
 const STOPWORDS = new Set([
   'yang', 'dan', 'di', 'ke', 'dari', 'itu', 'ini', 'aku', 'kamu', 'gue', 'lo',
@@ -43,12 +44,24 @@ function clampLimit(value, fallback, max = 50) {
 }
 
 export class MemoryRetrieval {
-  constructor({ workingMemory = null, episodic = null, now = () => Date.now() } = {}) {
+  constructor({
+    workingMemory = null,
+    episodic = null,
+    relationships = null,
+    interactions = null,
+    boundaries = null,
+    continuity = null,
+    now = () => Date.now()
+  } = {}) {
     if (!workingMemory && !episodic) {
       throw new Error('MemoryRetrieval membutuhkan workingMemory atau episodic')
     }
     this.workingMemory = workingMemory
     this.episodic = episodic
+    this.relationships = relationships
+    this.interactions = interactions
+    this.boundaries = boundaries
+    this.continuity = continuity
     this.now = now
   }
 
@@ -209,6 +222,127 @@ export class MemoryRetrieval {
         minConfidence,
         limit: episodeLimit
       })
+    }
+  }
+
+  /**
+   * Retrieval yang sadar-konteks sosial untuk satu anggota yang sedang bicara.
+   * - Relasi dibatasi pada chat & anggota tersebut.
+   * - Pola interaksi dibatasi pada chat & anggota tersebut.
+   * - Batasan eksplisit memfilter episode yang tidak boleh dibahas.
+   * - Kesinambungan percakapan memakai state chat+anggota yang sama.
+   * Tidak pernah menarik konteks dari chat atau anggota lain.
+   */
+  retrieveForMember({
+    chatJid,
+    memberJid = null,
+    memberName = null,
+    query = '',
+    quotedText = '',
+    messageLimit = 10,
+    episodeLimit = 3,
+    maxItems = 5
+  } = {}) {
+    const jid = cleanText(chatJid)
+    if (!jid) throw new Error('chatJid wajib diisi untuk retrieval')
+    const member = cleanText(memberJid) || null
+    const name = cleanText(memberName) || null
+    const aliases = [...new Set([member, name].filter(Boolean))]
+
+    const boundaries = []
+    const seenBoundaryIds = new Set()
+    if (this.boundaries && aliases.length) {
+      for (const identity of aliases) {
+        for (const row of this.boundaries.effective({ chatJid: jid, memberJid: identity })) {
+          if (!seenBoundaryIds.has(row.id)) {
+            seenBoundaryIds.add(row.id)
+            boundaries.push(row)
+          }
+        }
+      }
+    }
+
+    const relationships = this.relationships && aliases.length
+      ? this.relationships.relevantFor({
+          chatJid: jid,
+          member: member,
+          memberName: name,
+          limit: maxItems
+        })
+      : []
+
+    const interactionIdentity = member || name
+    const rawInteractions =
+      this.interactions && interactionIdentity
+        ? this.interactions.summarize({
+            chatJid: jid,
+            memberJid: interactionIdentity,
+            limit: maxItems
+          })
+        : {
+            patterns: [],
+            topics: [],
+            changes: { newPatterns: [], droppedPatterns: [], checkedAt: null }
+          }
+    // Batasan eksplisit mengalahkan pola: topik/pola yang dilarang tidak
+    // ditampilkan ke prompt.
+    const interactions = {
+      ...rawInteractions,
+      patterns: (rawInteractions.patterns || []).filter(
+        (row) =>
+          !isTextBlockedByBoundaries(`${row.pattern_type || ''} ${row.description || ''}`, boundaries)
+      ),
+      topics: (rawInteractions.topics || []).filter(
+        (row) => !isTextBlockedByBoundaries(row.topic || '', boundaries)
+      )
+    }
+
+    const episodes = this.relevantEpisodes({
+      chatJid: jid,
+      query,
+      participants: aliases,
+      limit: episodeLimit
+    }).filter(
+      (episode) =>
+        !isTextBlockedByBoundaries(`${episode.topic || ''} ${episode.description || ''}`, boundaries)
+    )
+
+    const continuity = this.continuity
+      ? this.continuity.analyze({
+          chatJid: jid,
+          senderJid: member,
+          senderName: name,
+          text: query,
+          quotedText,
+          episodes,
+          limit: Math.max(1, Number(messageLimit) || 20)
+        })
+      : null
+    if (continuity && boundaries.length) {
+      continuity.ongoingTopics = (continuity.ongoingTopics || []).filter(
+        (item) => !isTextBlockedByBoundaries(item.topic, boundaries)
+      )
+      continuity.currentTopics = (continuity.currentTopics || []).filter(
+        (topic) => !isTextBlockedByBoundaries(topic, boundaries)
+      )
+      for (const field of ['activeTopic', 'lastTopic', 'previousTopic']) {
+        if (continuity[field] && isTextBlockedByBoundaries(continuity[field], boundaries)) {
+          continuity[field] = null
+        }
+      }
+      if (!continuity.lastTopic || !continuity.previousTopic) continuity.topicSwitched = false
+    }
+
+    return {
+      chatJid: jid,
+      memberJid: member,
+      memberName: name,
+      messages: messageLimit > 0 ? this.recentMessages(jid, messageLimit) : [],
+      episodes,
+      relationships,
+      interactions,
+      boundaries,
+      continuity
     }
   }
 }

@@ -355,6 +355,8 @@ test('lupakan chat ini membersihkan working memory di RAM dan SQLite', async () 
     assert.deepEqual(discussion.recent('g@g.us', 10), [])
     assert.equal(store.memoryCount('g@g.us'), 0)
     assert.equal(store.countEpisodes('g@g.us'), 0)
+    assert.equal(store.listInteractionPatterns({ chatJid: 'g@g.us' }).length, 0)
+    assert.equal(store.getContinuity('g@g.us', '628111@s.whatsapp.net'), undefined)
 
     // Chat tetap bisa dipakai dari awal setelah dilupakan.
     discussion.record('g@g.us', {
