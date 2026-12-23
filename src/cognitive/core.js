@@ -21,7 +21,8 @@ import { ReasoningEngine, AUTONOMY_ACTIONS } from './reasoning.js'
 import { PlanningEngine, formatPlanForPrompt } from './planner.js'
 import { GoalTracker, GOAL_TYPES, formatGoalsForPrompt } from './goals.js'
 import { ReflectionEngine } from './reflection.js'
-import { AutonomyController } from './autonomy.js'
+import { AutonomyController, describeDecisionInstruction } from './autonomy.js'
+import { SecurityAssessor } from './security.js'
 import { CognitiveContextBuilder } from './context.js'
 import { isHighRiskTool } from './policy.js'
 
@@ -56,6 +57,8 @@ export class CognitiveEngine {
     goals = null,
     reflection = null,
     contextBuilder = null,
+    security = null,
+    governance = null,
     now = () => Math.floor(Date.now() / 1000)
   } = {}) {
     this.llm = llm
@@ -79,6 +82,8 @@ export class CognitiveEngine {
         ? new ReflectionEngine({ store, config, now })
         : null)
     this.contextBuilder = contextBuilder || new CognitiveContextBuilder({ config })
+    this.security = security || new SecurityAssessor({ config })
+    this.governance = governance
     this.now = now
     this.maxIterations = clampInt(
       this.settings.maxReasoningIterations,
@@ -102,6 +107,8 @@ export class CognitiveEngine {
     toolNames,
     canUseAdminTools,
     mode,
+    socialTone = null,
+    initiative = null,
     attempt
   }) {
     const boundaries = memoryResult?.boundaries || []
@@ -174,6 +181,16 @@ export class CognitiveEngine {
           .join(' | ')}`
       )
     }
+    if (socialTone) {
+      memoryLines.push(
+        `Keadaan sosial: nada=${socialTone.primary}; suasana=${socialTone.atmosphere}; sinyal=${
+          (socialTone.signals || []).join(', ') || 'netral'
+        }; arahan=${(socialTone.recommendations || []).join(' | ')}`
+      )
+    }
+    if (initiative) {
+      memoryLines.push(`Inisiatif sosial yang dipertimbangkan: ${initiative.promptHint}`)
+    }
     const continuity = memoryResult?.continuity || null
     if (continuity) {
       const parts = []
@@ -230,6 +247,8 @@ export class CognitiveEngine {
     toolNames,
     canUseAdminTools,
     mode,
+    socialTone = null,
+    initiative = null,
     usageContext
   }) {
     let raw = null
@@ -257,6 +276,8 @@ export class CognitiveEngine {
               toolNames,
               canUseAdminTools,
               mode,
+              socialTone,
+              initiative,
               attempt: iterations
             }),
             maxTokens: this.maxTokens,
@@ -314,12 +335,20 @@ export class CognitiveEngine {
     mentioned = false,
     repliedToBot = false,
     searchAvailable = false,
+    senderRole = null,
+    governanceHints = null,
+    socialTone = null,
+    initiative = null,
     usageContext = null
   } = {}) {
     if (!chatJid) throw new Error('chatJid wajib diisi untuk cognitive analyze')
     const now = this.now()
     const cleanName = cleanText(senderName) || cleanText(senderJid) || 'pengguna'
     const direct = !isGroup || mentioned || repliedToBot || isOwner
+    const hints =
+      governanceHints ||
+      this.governance?.getHints({ chatJid, memberJid: senderJid, at: now }) ||
+      {}
     const activeGoals = this.goals
       ? this.goals.activeFor({ chatJid, memberJid: senderJid, at: now, limit: 5 })
       : []
@@ -338,6 +367,8 @@ export class CognitiveEngine {
       toolNames,
       canUseAdminTools,
       mode,
+      socialTone,
+      initiative,
       usageContext
     })
 
@@ -377,9 +408,73 @@ export class CognitiveEngine {
         boundaries: memoryResult?.boundaries || [],
         text,
         searchAvailable,
-        minConfidence: this.settings.minConfidence
+        minConfidence: hints.minConfidence ?? this.settings.minConfidence,
+        strictToolApproval: hints.strictToolApproval === true
       }
     })
+
+    // Penilaian keamanan otonom: LLM/controller hanya mengusulkan; security
+    // assessor dapat memperketat aksi, tidak pernah melonggarkan batas teknis.
+    const security = this.security
+      ? this.security.assess({
+          text,
+          senderRole: senderRole || (isOwner ? 'owner' : 'member'),
+          isOwner,
+          isGroup,
+          canUseAdminTools,
+          mode,
+          toolNames,
+          llmProposal: { action: decision.action, toolName: decision.toolName },
+          boundaries: memoryResult?.boundaries || []
+        })
+      : null
+    if (security) {
+      if (security.recommendedAction === 'refuse' && decision.action !== 'refuse') {
+        decision.action = 'refuse'
+        decision.reason = security.reasons[0] || 'penilaian keamanan: tolak dengan aman'
+        decision.toolName = null
+        decision.requiresApproval = false
+        decision.instruction = describeDecisionInstruction('refuse', {
+          reason: decision.reason
+        })
+      } else if (
+        security.recommendedAction === 'request_approval' &&
+        !['refuse', 'request_approval', 'defer'].includes(decision.action)
+      ) {
+        decision.action = 'request_approval'
+        decision.reason =
+          security.reasons[0] || 'tindakan ini butuh persetujuan owner'
+        decision.toolName = null
+        decision.requiresApproval = true
+        decision.instruction = describeDecisionInstruction('request_approval', {
+          requestedTool: decision.requestedTool
+        })
+      }
+      decision.security = {
+        riskLevel: security.riskLevel,
+        recommendedAction: security.recommendedAction,
+        signals: security.signals,
+        reasons: security.reasons
+      }
+      if (
+        security.riskLevel === 'high' &&
+        isGroup &&
+        typeof this.store?.audit === 'function'
+      ) {
+        try {
+          this.store.audit({
+            groupJid: chatJid,
+            actor: senderJid || 'unknown',
+            action: 'security-signal',
+            target: null,
+            detail: security.signals.join(', ').slice(0, 200),
+            at: now
+          })
+        } catch {
+          // audit tidak boleh menggagalkan balasan
+        }
+      }
+    }
 
     const useRawPlan =
       proposal.raw?.plan &&
@@ -461,7 +556,10 @@ export class CognitiveEngine {
       goal,
       goalUpdate,
       activeGoals,
-      character: this.character
+      character: this.character,
+      security,
+      governanceHints: hints,
+      socialTone
     }
   }
 

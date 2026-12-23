@@ -16,7 +16,9 @@ import { nowSec, withTimeout } from '../util.js'
 export const LEARNING_JOBS = Object.freeze({
   PROFILE: 'profile',
   SUMMARY: 'summary',
-  STYLE_REFLECT: 'style_reflect'
+  STYLE_REFLECT: 'style_reflect',
+  SELF_REVIEW: 'self_review',
+  SOCIAL_INITIATIVE: 'social_initiative'
 })
 
 function resolveErrorRetry(error, baseBackoffSec, attempts) {

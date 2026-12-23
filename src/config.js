@@ -34,7 +34,8 @@ const DEFAULTS = {
       leaseSec: 120,
       retryBackoffSec: 30,
       preferenceTtlSec: 7776000,
-      maxProfileFacts: 5
+      maxProfileFacts: 5,
+      retentionDays: 90
     },
     cognitive: {
       enabled: true,
@@ -49,6 +50,21 @@ const DEFAULTS = {
         temporary: 86400,
         long_term: 2592000
       }
+    },
+    governance: {
+      reviewEvery: 3,
+      strategyTtlSec: 604800
+    },
+    initiative: {
+      enabled: true,
+      maxPerDay: 1,
+      maxPerDayGroup: 1,
+      minGapSec: 3600,
+      minQuietSec: 900,
+      minGreetingGapSec: 86400,
+      quietHoursStart: 22,
+      quietHoursEnd: 7,
+      maxCandidatesPerTick: 3
     },
     replyDelayMs: [1200, 3500],
     groupCooldownSec: 8,
@@ -114,7 +130,11 @@ const DEFAULTS = {
     exemptAdmins: true
   },
   groups: {
-    allowList: []
+    // "invited": Celia ikut grup tempat ia diundang (kecuali blockList);
+    // "allowlist": hanya grup di allowList (fail-closed).
+    accessMode: 'invited',
+    allowList: [],
+    blockList: []
   },
   telegram: {
     token: '',

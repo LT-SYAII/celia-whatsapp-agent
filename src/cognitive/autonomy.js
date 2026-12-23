@@ -158,6 +158,12 @@ export class AutonomyController {
         action = 'request_approval'
         requiresApproval = true
         reason = `aksi berisiko tinggi butuh persetujuan owner (mode ${mode})`
+      } else if (isHighRiskTool(toolName) && context.strictToolApproval === true) {
+        // Strategi keamanan adaptif: walau mode auto, tool berisiko tinggi
+        // di chat ini sementara diminta melewati persetujuan lebih dulu.
+        action = 'request_approval'
+        requiresApproval = true
+        reason = 'strategi keamanan adaptif: aksi berisiko tinggi butuh persetujuan owner'
       } else if (selected.requiresApproval === true && mode !== 'auto') {
         action = 'request_approval'
         requiresApproval = true
@@ -204,9 +210,16 @@ export class AutonomyController {
     if (!AUTONOMY_ACTIONS.includes(action)) action = 'respond'
 
     const instruction = describeDecisionInstruction(action, { requestedTool, reason })
+    const priority =
+      context.direct === true || context.isOwner === true
+        ? 'high'
+        : ['question', 'request', 'instruction'].includes(intent.intent)
+          ? 'normal'
+          : 'low'
     return {
       action,
       requestedAction,
+      priority,
       reason: String(reason || '').slice(0, 240),
       confidence: checks.confidence,
       requiresApproval,

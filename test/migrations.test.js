@@ -46,7 +46,9 @@ test('migrasi database baru membuat skema versi terbaru', () => {
       'cognitive_decisions',
       'reflections',
       'adaptive_knowledge',
-      'learning_state'
+      'learning_state',
+      'autonomous_strategies',
+      'social_initiatives'
     ]) {
       assert.ok(tables.has(table), `tabel ${table} harus ada`)
     }
@@ -81,6 +83,8 @@ test('migrasi database baru membuat skema versi terbaru', () => {
     assert.ok(indexes.has('idx_adaptive_chat_key'))
     assert.ok(indexes.has('idx_adaptive_expiry'))
     assert.ok(indexes.has('idx_learning_state_lease'))
+    assert.ok(indexes.has('idx_strategies_chat_status'))
+    assert.ok(indexes.has('idx_initiatives_chat_time'))
   } finally {
     db.close()
   }
@@ -329,6 +333,42 @@ test('database Phase 3 (versi 5) naik ke versi terbaru tanpa kehilangan data', (
 
     assert.equal(store.listAdaptiveKnowledge({ chatJid: 'g@g.us', includeExpired: true }).length, 0)
     assert.equal(store.listLearningStates({ chatJid: 'g@g.us' }).length, 0)
+  } finally {
+    store.close()
+  }
+})
+
+test('database Phase 4 (versi 6) naik ke versi terbaru tanpa kehilangan data adaptif', () => {
+  const file = tempFile()
+  const phase4 = [1, 2, 3, 4, 5, 6].map((version) =>
+    MIGRATIONS.find((migration) => migration.version === version)
+  )
+  const db = new DatabaseSync(file)
+  try {
+    assert.equal(runMigrations(db, { migrations: phase4 }), 6)
+    db.exec(`
+      INSERT INTO chat_memory (chat_jid, role, name, content, sender_jid, message_id, created_at)
+      VALUES ('g@g.us', 'user', 'Andi', 'aku suka anime', '628111@s.whatsapp.net', 'WA-6', 100);
+      INSERT INTO member_profile (chat_jid, member_jid, name, facts, updated_at)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', 'Andi', 'suka anime', 100);
+      INSERT INTO adaptive_knowledge
+        (chat_jid, member_jid, kind, key, value, confidence, importance, status, provenance, source_message_ids, source_message_refs, evidence_quotes, evidence_count, observed_at, created_at, updated_at, dedupe_key)
+      VALUES ('g@g.us', '628111@s.whatsapp.net', 'fact', 'suka_anime', 'suka anime', 0.9, 0.7, 'active', 'stated_in_chat', '[1]', '["WA-6"]', '["suka anime"]', 1, 100, 100, 100, 'dedupe-6');
+      INSERT INTO learning_state (job, chat_jid, member_jid, cursor, last_run_at, last_success_at, lease_until, lease_owner, attempts, last_error, retry_after, updated_at)
+      VALUES ('profile', 'g@g.us', '628111@s.whatsapp.net', 1, 100, 100, NULL, NULL, 0, NULL, NULL, 100);
+    `)
+  } finally {
+    db.close()
+  }
+
+  const store = new Store(file)
+  try {
+    assert.equal(getSchemaVersion(store.db), SCHEMA_VERSION)
+    assert.equal(store.getMemberProfile('g@g.us', '628111@s.whatsapp.net').facts, 'suka anime')
+    assert.equal(store.listAdaptiveKnowledge({ chatJid: 'g@g.us', includeExpired: true }).length, 1)
+    assert.equal(store.getLearningState('profile', 'g@g.us', '628111@s.whatsapp.net').cursor, 1)
+    assert.equal(store.listAutonomousStrategies({ chatJid: 'g@g.us' }).length, 0)
+    assert.equal(store.listSocialInitiatives({ chatJid: 'g@g.us' }).length, 0)
   } finally {
     store.close()
   }

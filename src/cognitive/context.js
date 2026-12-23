@@ -66,6 +66,7 @@ export class CognitiveContextBuilder {
     quotedText = '',
     ambient = '',
     mediaNote = '',
+    socialTonePrompt = '',
     styleHint = '',
     memberProfile = null,
     feedback = null,
@@ -78,6 +79,8 @@ export class CognitiveContextBuilder {
     characterPrompt = '',
     decision = null,
     planPrompt = '',
+    initiativePrompt = '',
+    securityPrompt = '',
     allowSkip = false,
     isReplyToBot = false,
     maxItems = 5,
@@ -121,7 +124,8 @@ export class CognitiveContextBuilder {
         ? `\n[Jangan ulang gaya ini]: ${recentSent.map((text) => `"${text}"`).join(' ')}`
         : '',
       ambient ? `\n[Realtime] ${clean(ambient)}` : '',
-      mediaNote ? `\nCatatan media: ${mediaNote}` : ''
+      mediaNote ? `\nCatatan media: ${mediaNote}` : '',
+      socialTonePrompt ? `\n${socialTonePrompt}` : ''
     ].filter(Boolean)
     sectionsMap.set('conversation', conversationParts.join('\n'))
 
@@ -131,6 +135,7 @@ export class CognitiveContextBuilder {
     sectionsMap.set('character', characterPrompt || '')
 
     const instructionParts = []
+    if (initiativePrompt) instructionParts.push(initiativePrompt)
     if (decision) {
       instructionParts.push(
         `[Keputusan Celia]: aksi=${decision.action}; alasan=${truncate(decision.reason || '-', 160)}; keyakinan=${Math.round(
@@ -147,6 +152,7 @@ export class CognitiveContextBuilder {
         'Jawab pesan yang dibalas itu, nyambung dengan pesan terakhir. Jangan bahas topik lain.'
       )
     }
+    if (securityPrompt) instructionParts.push(securityPrompt)
     if (planPrompt) instructionParts.push(planPrompt)
     instructionParts.push(
       'Fokus ke pesan terakhir. Jangan mengarang topik, nama, atau detail yang tidak ada di transkrip atau memori.',

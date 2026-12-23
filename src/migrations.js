@@ -6,7 +6,7 @@
  * user_version tidak dinaikkan.
  */
 
-export const SCHEMA_VERSION = 6
+export const SCHEMA_VERSION = 7
 
 export const BASELINE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS strikes (
@@ -352,6 +352,39 @@ CREATE TABLE IF NOT EXISTS learning_state (
 CREATE INDEX IF NOT EXISTS idx_learning_state_lease ON learning_state(lease_until);
 `
 
+export const AUTONOMY_SCHEMA_V7 = `
+CREATE TABLE IF NOT EXISTS autonomous_strategies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  member_jid TEXT NOT NULL DEFAULT '',
+  strategy_key TEXT NOT NULL,
+  description TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'effective', 'ineffective', 'rolled_back', 'expired')),
+  attempts INTEGER NOT NULL DEFAULT 1 CHECK (attempts >= 1),
+  successes INTEGER NOT NULL DEFAULT 0 CHECK (successes >= 0),
+  failures INTEGER NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  confidence REAL NOT NULL DEFAULT 0.5 CHECK (confidence >= 0 AND confidence <= 1),
+  reason TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  expires_at INTEGER,
+  UNIQUE (chat_jid, member_jid, strategy_key)
+);
+CREATE INDEX IF NOT EXISTS idx_strategies_chat_status ON autonomous_strategies(chat_jid, status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS social_initiatives (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  member_jid TEXT,
+  kind TEXT NOT NULL,
+  reason TEXT,
+  message TEXT,
+  status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('sent', 'skipped', 'failed')),
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_initiatives_chat_time ON social_initiatives(chat_jid, created_at DESC);
+`
+
 function hasColumn(db, table, column) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all()
   return columns.some((entry) => entry.name === column)
@@ -419,6 +452,13 @@ export const MIGRATIONS = [
         }
       }
       db.exec(ADAPTIVE_SCHEMA_V6)
+    }
+  },
+  {
+    version: 7,
+    name: 'autonomous_governance',
+    up(db) {
+      db.exec(AUTONOMY_SCHEMA_V7)
     }
   }
 ]

@@ -347,6 +347,20 @@ export class Store {
     return Number(row?.id || 0)
   }
 
+  listRecentChatJids(sinceSec = 0, limit = 20) {
+    const max = Math.max(1, Math.min(200, Number(limit) || 20))
+    return this.db
+      .prepare(
+        `SELECT DISTINCT chat_jid FROM (
+           SELECT chat_jid FROM chat_memory WHERE created_at >= ?
+           UNION
+           SELECT chat_jid FROM goals WHERE status = 'active'
+         ) ORDER BY chat_jid ASC LIMIT ?`
+      )
+      .all(Number(sinceSec) || 0, max)
+      .map((row) => row.chat_jid)
+  }
+
   clearMemory(chatJid) {
     this.db.exec('BEGIN IMMEDIATE')
     try {
@@ -1280,6 +1294,16 @@ export class Store {
       .map((row) => this.#hydrateReflection(row))
   }
 
+  listReflectionMembers(chatJid) {
+    if (!chatJid) return []
+    return this.db
+      .prepare(
+        'SELECT DISTINCT member_jid FROM reflections WHERE chat_jid = ? AND member_jid IS NOT NULL ORDER BY member_jid ASC'
+      )
+      .all(chatJid)
+      .map((row) => row.member_jid)
+  }
+
   deleteReflectionsForChat(chatJid) {
     return Number(
       this.db.prepare('DELETE FROM reflections WHERE chat_jid = ?').run(chatJid).changes
@@ -1481,6 +1505,16 @@ export class Store {
     )
   }
 
+  pruneAdaptiveKnowledge(cutoffSec) {
+    return Number(
+      this.db
+        .prepare(
+          "DELETE FROM adaptive_knowledge WHERE status IN ('expired', 'superseded', 'rejected') AND updated_at < ?"
+        )
+        .run(Number(cutoffSec) || 0).changes
+    )
+  }
+
   // ---------- adaptive learning: scheduler state & leases ----------
 
   getLearningState(job, chatJid, memberJid = '') {
@@ -1619,6 +1653,158 @@ export class Store {
       this.db
         .prepare('DELETE FROM learning_state WHERE chat_jid = ? AND member_jid = ?')
         .run(chatJid, String(memberJid ?? '')).changes
+    )
+  }
+
+  // ---------- autonomy: strategies ----------
+
+  getAutonomousStrategy(chatJid, memberJid = '', strategyKey) {
+    return this.db
+      .prepare(
+        'SELECT * FROM autonomous_strategies WHERE chat_jid = ? AND member_jid = ? AND strategy_key = ?'
+      )
+      .get(chatJid, String(memberJid ?? ''), strategyKey)
+  }
+
+  saveAutonomousStrategy({
+    chatJid,
+    memberJid = '',
+    strategyKey,
+    description = null,
+    status = 'active',
+    attempts = 1,
+    successes = 0,
+    failures = 0,
+    confidence = 0.5,
+    reason = null,
+    createdAt,
+    updatedAt,
+    expiresAt = null
+  }) {
+    this.db
+      .prepare(
+        `INSERT INTO autonomous_strategies
+          (chat_jid, member_jid, strategy_key, description, status, attempts, successes, failures, confidence, reason, created_at, updated_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(chat_jid, member_jid, strategy_key) DO UPDATE SET
+           description = excluded.description,
+           status = excluded.status,
+           attempts = excluded.attempts,
+           successes = excluded.successes,
+           failures = excluded.failures,
+           confidence = excluded.confidence,
+           reason = excluded.reason,
+           updated_at = excluded.updated_at,
+           expires_at = excluded.expires_at`
+      )
+      .run(
+        chatJid,
+        String(memberJid ?? ''),
+        strategyKey,
+        description,
+        status,
+        attempts,
+        successes,
+        failures,
+        confidence,
+        reason,
+        createdAt,
+        updatedAt,
+        expiresAt
+      )
+    return this.getAutonomousStrategy(chatJid, memberJid, strategyKey)
+  }
+
+  listAutonomousStrategies({
+    chatJid,
+    memberJid = null,
+    statuses = null,
+    limit = 100
+  } = {}) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listAutonomousStrategies')
+    const where = ['chat_jid = ?']
+    const params = [chatJid]
+    if (memberJid != null) {
+      where.push('member_jid = ?')
+      params.push(String(memberJid))
+    }
+    if (Array.isArray(statuses) && statuses.length) {
+      where.push(`status IN (${statuses.map(() => '?').join(', ')})`)
+      params.push(...statuses)
+    }
+    const max = Math.max(1, Math.min(500, Number(limit) || 100))
+    return this.db
+      .prepare(
+        `SELECT * FROM autonomous_strategies WHERE ${where.join(' AND ')}
+         ORDER BY updated_at DESC, id DESC LIMIT ?`
+      )
+      .all(...params, max)
+  }
+
+  deleteAutonomousStrategiesForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM autonomous_strategies WHERE chat_jid = ?').run(chatJid).changes
+    )
+  }
+
+  deleteAutonomousStrategiesForMember(chatJid, memberJid) {
+    return Number(
+      this.db
+        .prepare('DELETE FROM autonomous_strategies WHERE chat_jid = ? AND member_jid = ?')
+        .run(chatJid, String(memberJid ?? '')).changes
+    )
+  }
+
+  // ---------- autonomy: social initiative log ----------
+
+  insertSocialInitiative({
+    chatJid,
+    memberJid = null,
+    kind,
+    reason = null,
+    message = null,
+    status = 'sent',
+    at = nowSec()
+  }) {
+    const result = this.db
+      .prepare(
+        `INSERT INTO social_initiatives (chat_jid, member_jid, kind, reason, message, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(chatJid, memberJid, kind, reason, message, status, at)
+    return this.db
+      .prepare('SELECT * FROM social_initiatives WHERE id = ?')
+      .get(Number(result.lastInsertRowid))
+  }
+
+  listSocialInitiatives({ chatJid, limit = 50 } = {}) {
+    if (!chatJid) throw new Error('chatJid wajib diisi untuk listSocialInitiatives')
+    const max = Math.max(1, Math.min(500, Number(limit) || 50))
+    return this.db
+      .prepare(
+        'SELECT * FROM social_initiatives WHERE chat_jid = ? ORDER BY created_at DESC, id DESC LIMIT ?'
+      )
+      .all(chatJid, max)
+  }
+
+  latestSocialInitiative(chatJid, memberJid = null) {
+    if (memberJid == null) {
+      return this.db
+        .prepare(
+          'SELECT * FROM social_initiatives WHERE chat_jid = ? ORDER BY created_at DESC, id DESC LIMIT 1'
+        )
+        .get(chatJid)
+    }
+    return this.db
+      .prepare(
+        'SELECT * FROM social_initiatives WHERE chat_jid = ? AND LOWER(member_jid) = LOWER(?) ORDER BY created_at DESC, id DESC LIMIT 1'
+      )
+      .get(chatJid, String(memberJid))
+  }
+
+  deleteSocialInitiativesForChat(chatJid) {
+    return Number(
+      this.db.prepare('DELETE FROM social_initiatives WHERE chat_jid = ?').run(chatJid).changes
     )
   }
 
@@ -1964,6 +2150,12 @@ export class Store {
         ),
         learningStates: Number(
           db.prepare('DELETE FROM learning_state WHERE chat_jid = ?').run(chatJid).changes
+        ),
+        strategies: Number(
+          db.prepare('DELETE FROM autonomous_strategies WHERE chat_jid = ?').run(chatJid).changes
+        ),
+        initiatives: Number(
+          db.prepare('DELETE FROM social_initiatives WHERE chat_jid = ?').run(chatJid).changes
         ),
         relationships: Number(
           db.prepare('DELETE FROM member_relationships WHERE chat_jid = ?').run(chatJid).changes

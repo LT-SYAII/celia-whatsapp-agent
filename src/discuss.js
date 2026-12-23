@@ -19,6 +19,9 @@ import { LEARNING_JOBS } from './learning/scheduler.js'
 import { formatPreferencesForPrompt } from './learning/preferences.js'
 import { SemanticExtractor } from './learning/extractor.js'
 import { isSensitiveInfo } from './social/text.js'
+import { analyzeSocialTone, formatTonePrompt } from './social/tone.js'
+import { SocialInitiativeEngine } from './social/initiative.js'
+import { SelfGovernance } from './cognitive/self-governance.js'
 
 function parseList(value) {
   try {
@@ -60,7 +63,9 @@ export class Discussion {
     retrieval = null,
     social = null,
     cognitive = null,
-    learning = null
+    learning = null,
+    selfGovernance = null,
+    initiative = null
   }) {
     this.config = config
     this.llm = llm
@@ -124,6 +129,28 @@ export class Discussion {
             config: this.config,
             store: this.store,
             character: this.character
+          })
+        : null)
+    this.selfGovernance =
+      selfGovernance ||
+      (store && typeof store.getAutonomousStrategy === 'function'
+        ? new SelfGovernance({
+            store,
+            config: this.config,
+            goals: this.cognitive?.goals || null,
+            preferences: this.learning?.preferences || null,
+            scheduler: this.learning?.scheduler || null
+          })
+        : null)
+    if (this.cognitive && this.selfGovernance) this.cognitive.governance = this.selfGovernance
+    this.initiative =
+      initiative ||
+      (store && typeof store.insertSocialInitiative === 'function'
+        ? new SocialInitiativeEngine({
+            store,
+            config: this.config,
+            goals: this.cognitive?.goals || null,
+            social: this.social
           })
         : null)
     this.extractor =
@@ -458,7 +485,8 @@ export class Discussion {
     repliedToBot = false,
     senderRole = 'member',
     canUseAdminTools = false,
-    mode = null
+    mode = null,
+    initiative = null
   }) {
     const entries = this.workingMemory.entries(chatJid)
     if (!entries.length && !imageDataUrl && !mediaNote) return null
@@ -486,6 +514,11 @@ export class Discussion {
     const recallQuery = [lastHuman?.text, quotedText].filter(Boolean).join(' ').slice(0, 1000)
     const recallEnabled = this.config.persona?.memoryRecallEnabled !== false
     const maxEpisodes = this.config.persona?.memoryRecallEpisodes || 3
+    const governanceHints =
+      this.selfGovernance?.getHints({ chatJid, memberJid: senderJid }) || {}
+    const episodeLimit = recallEnabled
+      ? Math.min(maxEpisodes, governanceHints.episodeLimit ?? maxEpisodes)
+      : 0
     const avoidEpisodeIds =
       this.cognitive?.reflection?.contextIrrelevantEpisodeIds?.({
         chatJid,
@@ -500,7 +533,7 @@ export class Discussion {
           query: recallQuery,
           quotedText,
           messageLimit: 0,
-          episodeLimit: recallEnabled ? maxEpisodes : 0,
+          episodeLimit,
           maxItems: this.config.persona?.socialMaxItems || 5,
           avoidEpisodeIds
         })
@@ -533,6 +566,16 @@ export class Discussion {
       if (entry.senderJid && entry.name) memberNames[entry.senderJid] = entry.name
     }
     if (senderJid && senderName) memberNames[senderJid] = senderName
+    const socialTone = analyzeSocialTone({
+      text: recallQuery,
+      entries,
+      isGroup,
+      boundaries: memoryResult.boundaries || []
+    })
+    const socialTonePrompt = formatTonePrompt(socialTone, { isGroup })
+    const initiativePrompt = initiative
+      ? `[Inisiatif sosial]: ${initiative.promptHint}\nIni bukan balasan langsung ke pesan baru; sambungkan ke percakapan sebelumnya secara natural. Jangan mengulang sapaan generik. Jika sudah tidak relevan, jawab persis: [SKIP].`
+      : ''
 
     const effectiveMode = mode || this.config.mode || 'dry-run'
     const cognitive = this.cognitive
@@ -549,10 +592,14 @@ export class Discussion {
           mode: effectiveMode,
           canUseAdminTools,
           isOwner: senderRole === 'owner',
+          senderRole,
           isGroup,
           mentioned,
           repliedToBot,
           searchAvailable: tools.some((tool) => isReadInfoTool(tool.schema?.function?.name)),
+          governanceHints,
+          socialTone,
+          initiative,
           usageContext
         })
       : null
@@ -561,6 +608,13 @@ export class Discussion {
       log(`[kognitif] ${chatJid}: balasan ditunda - ${cognitive.decision.reason}`)
       return null
     }
+
+    const securityPrompt =
+      cognitive?.security && cognitive.security.riskLevel !== 'low'
+        ? `[Penilaian keamanan]: risiko=${cognitive.security.riskLevel}; saran=${cognitive.security.recommendedAction}; alasan=${
+            (cognitive.security.reasons || []).join('; ') || '-'
+          }`
+        : ''
 
     let promptText
     if (cognitive) {
@@ -610,8 +664,11 @@ export class Discussion {
         episodePrompt,
         goalsPrompt,
         characterPrompt,
+        socialTonePrompt,
         decision: cognitive.decision,
         planPrompt,
+        initiativePrompt,
+        securityPrompt,
         allowSkip,
         isReplyToBot,
         maxItems: socialMaxItems,
@@ -629,8 +686,10 @@ export class Discussion {
         maxItems: socialMaxItems
       })
       promptText = [
+        initiativePrompt,
         `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
         transcript,
+        socialTonePrompt,
         summary ? `\n[Ringkasan percakapan sebelumnya]: ${summary}` : '',
         socialPrompt ? `\n${socialPrompt}` : '',
         preferencesPrompt ? `\n${preferencesPrompt}` : '',
@@ -651,6 +710,7 @@ export class Discussion {
         quotedText
           ? 'Jawab pesan yang dibalas itu, nyambung dengan pesan terakhir. Jangan bahas topik lain.'
           : '',
+        securityPrompt,
         'Fokus ke pesan terakhir. Jangan mengarang topik, nama, atau detail yang tidak ada di transkrip.',
         'Kalau pesan terakhir adalah koreksi/ralat dari pesan sebelumnya, jawab versi yang benar saja, jangan mengulang yang salah.',
         ambient ? `\n${ambient}` : '',
@@ -793,10 +853,10 @@ export class Discussion {
     memoryResult = null,
     senderJid = null
   }) {
-    if (!cognition) return
+    if (!cognition) return null
     const fb = this.#feedback(chatJid)
     const feedback = fb ? { positive: fb.positif, negative: fb.negatif } : null
-    this.cognitive.reflect({
+    const reflection = this.cognitive.reflect({
       cognition,
       reply,
       error,
@@ -808,6 +868,15 @@ export class Discussion {
       chatJid,
       memberJid: senderJid
     })
+    if (reflection) {
+      this.mood?.noteExperience?.({ chatJid, evaluation: reflection, at: Date.now() })
+      if (this.selfGovernance) {
+        void this.selfGovernance
+          .maybeReview({ chatJid, memberJid: senderJid })
+          .catch((e) => log('Gagal review otonom:', e.message))
+      }
+    }
+    return reflection
   }
 
   async #generateStyleNotes({ chatJid, row }) {

@@ -20,7 +20,9 @@ import { parseOwnerCommand, runOwnerCommand } from './owner-control.js'
 import { analyzeSituation, formatSituation } from './situation.js'
 import { MoodEngine } from './mood.js'
 import { EpisodicMemory } from './memory/episodic.js'
-import { canUseGroupAdminTools, isGroupAllowed, resolveRequesterRole } from './authz.js'
+import { evaluateGroupAccess } from './group-access.js'
+import { canUseGroupAdminTools, resolveRequesterRole } from './authz.js'
+import { AutonomousMind } from './cognitive/autonomous-mind.js'
 import {
   detectReplyToBot,
   extractText,
@@ -64,6 +66,8 @@ let wa = null
 let moderator = null
 let discussion = null
 let reminderService = null
+let autonomousMind = null
+let autonomousTimer = null
 let stopping = false
 let reconnectTimer = null
 let reconnectAttempts = 0
@@ -108,7 +112,6 @@ llm.onUsage = (usage) => {
 }
 
 const persona = loadPersona(path.join(ROOT_DIR, 'persona'))
-const allowedGroups = new Set(config.groups.allowList.map(normalizeJid).filter(Boolean))
 
 function isGroupAdmin(metadata, senderJid) {
   const target = normalizeJid(senderJid)
@@ -436,8 +439,15 @@ async function handleMessage(msg) {
   if (!chatJid || chatJid === 'status@broadcast') return
 
   const isGroup = Boolean(msg.key.isGroup)
-  if (isGroup && !isGroupAllowed(chatJid, allowedGroups)) {
-    log(`[lewati] grup ${chatJid} tidak ada di allowList (fail-closed)`)
+  const groupAccess = evaluateGroupAccess({
+    chatJid,
+    isGroup,
+    accessMode: config.groups.accessMode,
+    allowList: config.groups.allowList,
+    blockList: config.groups.blockList
+  })
+  if (!groupAccess.canReceiveMessages) {
+    log(`[lewati] ${chatJid}: ${groupAccess.reason}`)
     return
   }
 
@@ -707,6 +717,13 @@ async function setupConnection() {
     timezone: config.timezone,
     discussion
   })
+  autonomousMind = new AutonomousMind({
+    store,
+    config,
+    discussion,
+    groupSettings,
+    send: (jid, content) => wa.send(jid, content)
+  })
 
   // Sinyal realtime zapo → konteks ambient Celia.
   connection.client.on('chatstate', (event) => realtime.noteChatstate(event))
@@ -758,6 +775,23 @@ async function main() {
   }, 15000)
   reminderTimer.unref?.()
 
+  // Siklus otonom (review pembelajaran + inisiatif sosial) tiap 5 menit.
+  // Batch/lease/rate limit ada di AutonomousMind, LearningScheduler, dan
+  // SocialInitiativeEngine; timer hanya pemicu berkala yang dibatasi.
+  autonomousTimer = setInterval(() => {
+    autonomousMind
+      ?.tick()
+      .then((result) => {
+        if (result?.initiatives || result?.reviews || result?.prunedKnowledge) {
+          log(
+            `[otonomi] tick: ${result.initiatives} inisiatif, ${result.reviews} review, ${result.prunedKnowledge} data lama dibersihkan`
+          )
+        }
+      })
+      .catch((e) => warn('Gagal menjalankan tick otonom:', e.message))
+  }, 5 * 60 * 1000)
+  autonomousTimer.unref?.()
+
   // Pemeliharaan memori: setiap jam.
   const maintenanceTimer = setInterval(() => {
     try {
@@ -783,6 +817,7 @@ process.on('unhandledRejection', (reason) => error('Unhandled rejection:', reaso
 process.on('SIGINT', async () => {
   stopping = true
   if (reconnectTimer) clearTimeout(reconnectTimer)
+  if (autonomousTimer) clearInterval(autonomousTimer)
   for (const batch of replyBatches.values()) clearTimeout(batch.timer)
   replyBatches.clear()
   for (const timer of followUps.values()) clearTimeout(timer)

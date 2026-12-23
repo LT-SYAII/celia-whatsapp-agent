@@ -195,6 +195,52 @@ export class MoodEngine {
     return this.#apply(chatJid, positive ? 6 : -11, reason, at)
   }
 
+  /**
+   * Perbarui keadaan emosional dari evaluasi/refleksi kognitif.
+   * Hanya kesalahan terverifikasi atau keberhasilan komunikasi yang menggerakkan mood;
+   * kegagalan provider dan feedback negatif yang belum terverifikasi tidak dihitung
+   * sebagai bukti Celia salah.
+   */
+  noteExperience({ chatJid, evaluation, at = this.now() } = {}) {
+    if (!chatJid || !evaluation) {
+      return { state: this.get(chatJid, at), changed: false, delta: 0, reason: null }
+    }
+    const issues = Array.isArray(evaluation.issues) ? evaluation.issues : []
+    if (issues.includes('provider_error')) {
+      return { state: this.get(chatJid, at), changed: false, delta: 0, reason: 'provider_error' }
+    }
+    if (issues.includes('boundary_violation') || issues.includes('character_violation')) {
+      return this.#apply(chatJid, -5, 'melanggar batas komunikasi', at)
+    }
+    const verifiedIssues = issues.filter((issue) =>
+      [
+        'intent_mismatch',
+        'context_irrelevant',
+        'style_mismatch',
+        'correction_unaddressed',
+        'tool_failed',
+        'action_failed',
+        'no_reply',
+        'runtime_error'
+      ].includes(issue)
+    )
+    if (verifiedIssues.length) {
+      return this.#apply(chatJid, -3, 'interaksi kurang nyambung', at)
+    }
+    if (evaluation.feedback?.signal === 'negative') {
+      return {
+        state: this.get(chatJid, at),
+        changed: false,
+        delta: 0,
+        reason: 'feedback_negatif_belum_terverifikasi'
+      }
+    }
+    if (evaluation.answeredNeed && evaluation.actionSucceeded) {
+      return this.#apply(chatJid, 2, 'interaksi berjalan baik', at)
+    }
+    return { state: this.get(chatJid, at), changed: false, delta: 0, reason: null }
+  }
+
   allowsSticker(chatJid, at = this.now()) {
     return this.get(chatJid, at).score >= 45
   }

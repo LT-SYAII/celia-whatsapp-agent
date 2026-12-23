@@ -214,3 +214,28 @@ test('request_approval oleh member ditolak; defer non-direct diizinkan', () => {
   })
   assert.equal(defer.action, 'defer')
 })
+
+test('AutonomyController menentukan prioritas dan menghormati pesan langsung', () => {
+  const controller = new AutonomyController({ config: { mode: 'auto' } })
+  const direct = controller.decide({
+    intent: baseIntent({ intent: 'question' }),
+    reasoning: { selected: { action: 'respond', reason: 'jawab', confidence: 0.9 } },
+    context: { direct: true, allowedTools: [] }
+  })
+  assert.equal(direct.priority, 'high')
+  assert.equal(direct.action, 'respond')
+
+  const normal = controller.decide({
+    intent: baseIntent({ intent: 'question' }),
+    reasoning: { selected: { action: 'respond', reason: 'jawab', confidence: 0.9 } },
+    context: { direct: false, allowedTools: [] }
+  })
+  assert.equal(normal.priority, 'normal')
+
+  const low = controller.decide({
+    intent: baseIntent({ intent: 'statement' }),
+    reasoning: { selected: { action: 'respond', reason: 'tanggapi', confidence: 0.8 } },
+    context: { direct: false, allowedTools: [] }
+  })
+  assert.equal(low.priority, 'low')
+})
