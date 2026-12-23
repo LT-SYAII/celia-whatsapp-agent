@@ -12,7 +12,7 @@ import { detectMedia, toImageDataUrl, transcribeAudio } from './media.js'
 import { buildAgentTools } from './tools.js'
 import { RealtimeHub } from './realtime.js'
 import { StickerLibrary } from './stickers.js'
-import { detectReplyToBot, extractText, jidToPhone, normalizeJid, splitBubbles } from './util.js'
+import { detectReplyToBot, extractText, jidToPhone, normalizeJid, sleep, splitBubbles } from './util.js'
 import { error, log, warn } from './log.js'
 
 const config = loadConfig()
@@ -185,6 +185,9 @@ async function handleMessage(msg) {
 
     if (config.persona.readReceipts) await wa.readReceipt(msg).catch(() => {})
 
+    // Tampilkan "mengetik" selama Celia menyusun balasan, seperti manusia.
+    await wa.startTyping(chatJid)
+
     const tools = buildAgentTools({
       wa,
       moderator,
@@ -211,14 +214,18 @@ async function handleMessage(msg) {
       allowSkip,
       isReplyToBot: repliedToBot
     })
-    if (!reply) return
+    if (!reply) {
+      await wa.stopTyping(chatJid)
+      return
+    }
 
     const bubbles = config.persona.multiBubble
       ? splitBubbles(reply, config.persona.maxBubbles)
       : [reply]
 
     for (const [index, bubble] of bubbles.entries()) {
-      await wa.typing(chatJid, discussion.humanDelay(bubble))
+      if (index > 0) await wa.startTyping(chatJid)
+      await sleep(discussion.humanDelay(bubble))
       await wa.send(chatJid, { text: bubble, quote: index === 0 ? msg : null })
     }
 

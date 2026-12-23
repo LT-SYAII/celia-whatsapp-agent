@@ -23,6 +23,9 @@ function setup({ isGroup = true, senderJid = '6282222222222@s.whatsapp.net' } = 
     sticker: async (...args) => {
       socketCalls.push(['sticker', ...args])
       return { id: 'ST1' }
+    },
+    typing: async (...args) => {
+      socketCalls.push(['typing', ...args])
     }
   }
   const moderator = {

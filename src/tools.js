@@ -167,6 +167,7 @@ export function buildAgentTools({
       const used = Number(store?.getKV?.(key) || 0)
       if (used >= 2) return err('batas pesan tambahan tercapai.')
       store?.setKV?.(key, String(used + 1))
+      await wa.typing(chatJid, Math.min(1500, 300 + text.length * 15))
       await wa.send(chatJid, { text })
       return 'Pesan tambahan terkirim.'
     }

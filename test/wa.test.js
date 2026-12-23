@@ -26,6 +26,11 @@ function fakeClient() {
         calls.push(['group.removeParticipants', ...args])
         return [{ status: '200' }]
       }
+    },
+    presence: {
+      sendChatstate: async (...args) => {
+        calls.push(['presence.sendChatstate', ...args])
+      }
     }
   }
 }
@@ -85,6 +90,14 @@ test('WA.send menyimpan pesan terakhir untuk edit/revoke', async () => {
   assert.equal(wa.lastSentFor('1203@g.us'), null)
   await wa.send('1203@g.us', { text: 'halo' })
   assert.equal(wa.lastSentFor('1203@g.us').id, 'MSG1')
+})
+
+test('WA.typing menampilkan composing lalu paused', async () => {
+  const client = fakeClient()
+  const wa = new WA(client)
+  await wa.typing('1203@g.us', 1)
+  assert.deepEqual(client.calls[0], ['presence.sendChatstate', '1203@g.us', { state: 'composing' }])
+  assert.deepEqual(client.calls[1], ['presence.sendChatstate', '1203@g.us', { state: 'paused' }])
 })
 
 test('WA.react, poll, dan readReceipt meneruskan ke zapo', async () => {

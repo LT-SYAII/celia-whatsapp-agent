@@ -63,11 +63,19 @@ export class WA {
     return this.lastSent.get(jid) || null
   }
 
+  async startTyping(jid) {
+    await this.client.presence?.sendChatstate?.(jid, { state: 'composing' }).catch?.(() => {})
+  }
+
+  async stopTyping(jid) {
+    await this.client.presence?.sendChatstate?.(jid, { state: 'paused' }).catch?.(() => {})
+  }
+
   async typing(jid, ms) {
     log(`[mengetik] ${jid} (${ms} ms)`)
-    await this.client.presence?.sendChatstate?.(jid, { state: 'composing' }).catch?.(() => {})
+    await this.startTyping(jid)
     await sleep(ms)
-    await this.client.presence?.sendChatstate?.(jid, { state: 'paused' }).catch?.(() => {})
+    await this.stopTyping(jid)
   }
 
   async kick(groupJid, memberJid) {
