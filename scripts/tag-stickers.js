@@ -11,7 +11,7 @@ const run = promisify(execFile)
 const LABELS = [...Object.keys(EMOTION_EMOJIS), 'netral']
 const indexPath = path.join(ROOT_DIR, 'data', 'stickers', 'index.json')
 const tmpDir = path.join('/tmp', 'opencode', 'sticker-tags')
-const batchSize = Math.max(1, Number(process.env.TAG_BATCH) || 6)
+const batchSize = Math.max(1, Number(process.env.TAG_BATCH) || 3)
 
 if (!fs.existsSync(indexPath)) {
   console.error('index.json stiker belum ada. Jalankan: npm run stickers')
@@ -74,9 +74,33 @@ function save() {
   fs.writeFileSync(indexPath, `${JSON.stringify(index, null, 2)}\n`)
 }
 
+async function tagOne(entry, id) {
+  const out = await llm.chat({
+    messages: [
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `Tentukan emosi dominan stiker anime ini. Pilihan: ${LABELS.join(', ')}. Balas HANYA satu kata.`
+          },
+          { type: 'image_url', image_url: { url: await jpegDataUrl(entry.file, id) } }
+        ]
+      }
+    ],
+    maxTokens: 1500,
+    temperature: 0
+  })
+  const raw = String(out ?? '').toLowerCase()
+  const label = LABELS.find((candidate) => new RegExp(`\\b${candidate}\\b`).test(raw))
+  if (label) entry.emotion = label
+  return label ? 1 : 0
+}
+
 let done = 0
 for (let i = 0; i < pending.length; i += batchSize) {
   const chunk = pending.slice(i, i + batchSize)
+  let taggedNow = 0
   try {
     const images = []
     for (const [j, entry] of chunk.entries()) {
@@ -98,44 +122,29 @@ for (let i = 0; i < pending.length; i += batchSize) {
           ]
         }
       ],
-      maxTokens: 1200,
+      maxTokens: 3000,
       temperature: 0
     })
-    done += applyLabels(chunk, parseLabels(out))
+    taggedNow = applyLabels(chunk, parseLabels(out))
     save()
-    console.log(`batch ${Math.floor(i / batchSize) + 1}: +${done} stiker bertag`)
+    console.log(`batch ${Math.floor(i / batchSize) + 1}: +${taggedNow} stiker bertag`)
   } catch (e) {
-    console.warn(`batch ${Math.floor(i / batchSize) + 1} gagal (${e.message}), coba satu per satu`)
+    console.warn(`batch ${Math.floor(i / batchSize) + 1} gagal: ${e.message}`)
+  }
+
+  if (taggedNow === 0 && chunk.length > 1) {
     for (const [j, entry] of chunk.entries()) {
       try {
-        const out = await llm.chat({
-          messages: [
-            {
-              role: 'user',
-              content: [
-                {
-                  type: 'text',
-                  text: `Tentukan emosi dominan stiker anime ini. Pilihan: ${LABELS.join(', ')}. Balas HANYA satu kata.`
-                },
-                { type: 'image_url', image_url: { url: await jpegDataUrl(entry.file, `${i + j}`) } }
-              ]
-            }
-          ],
-          maxTokens: 300,
-          temperature: 0
-        })
-        const raw = String(out ?? '').toLowerCase()
-        const label = LABELS.find((candidate) => new RegExp(`\\b${candidate}\\b`).test(raw))
-        if (label) {
-          entry.emotion = label
-          done += 1
-        }
+        const got = await tagOne(entry, `${i + j}`)
+        taggedNow += got
         save()
       } catch (singleError) {
         console.warn(`stiker ${entry.file} gagal: ${singleError.message}`)
       }
     }
   }
+
+  done += taggedNow
 }
 
 console.log(`Selesai: ${done} stiker diberi tag emosi.`)
