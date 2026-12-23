@@ -8,7 +8,7 @@ Celia adalah agen AI yang hidup di akun WhatsApp Anda. Dia bisa ikut ngobrol den
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 282 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 316 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -32,6 +32,7 @@ Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**
 - [Social Intelligence](#social-intelligence)
 - [Cognitive Engine](#cognitive-engine)
 - [Adaptive Learning](#adaptive-learning)
+- [Autonomous Governance & Initiative](#autonomous-governance--initiative)
 - [Media: gambar, voice note, dokumen](#media-gambar-voice-note-dokumen)
 - [Stiker anime](#stiker-anime)
 - [Agent dan katalog tool](#agent-dan-katalog-tool)
@@ -62,6 +63,7 @@ Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**
 | **Sosial** | Mengingat relasi antaranggota, pola interaksi, preferensi/batasan eksplisit, dan kesinambungan percakapan per anggota tanpa mencampur data antar-chat |
 | **Kognitif** | Memahami intent pesan, merencanakan tindakan terbatas, mengelola tujuan, memilih aksi secara mandiri, dan mengevaluasi hasil tanpa pernah melewati otorisasi/aplikasi |
 | **Adaptif** | Belajar fakta & preferensi per anggota dari bukti pesan, menyimpan provenance/confidence/konflik, beradaptasi bertahap tanpa mengubah identitas inti, dan tahan restart lewat scheduler SQLite |
+| **Otonomi** | Menilai nada sosial, mengelola refleksi → diagnosis → strategi → rollback, memprioritaskan pembelajaran, mengambil inisiatif sosial kontekstual dengan rate limit, dan menilai risiko tanpa melewati otorisasi teknis |
 | **Ekspresi** | Emoji, kaomoji, multi-bubble reply, stiker anime otomatis (bisa diatur), mood yang naik/turun sesuai perlakukan orang |
 | **Realtime** | Mengetahui siapa sedang mengetik/merekam, jumlah online, anggota join/keluar/promote |
 | **Operasional** | Reconnect otomatis, retry LLM, batas konkurensi, log proses, audit log aksi admin |
@@ -115,7 +117,7 @@ Celia dirancang jalan 24 jam, jadi biaya LLM tidak berhenti saat Anda tidur.
 **Cara menekan biaya:**
 
 - Pasang **spending limit** di dashboard provider. Ini pertahanan utama.
-- Batasi grup lewat `groups.allowList`, atau turunkan `persona.autonomy.maxRepliesPerHour` dan naikkan `minIntervalSec`.
+- Batasi grup lewat `groups.accessMode: "allowlist"` + `groups.allowList`, atau turunkan `persona.autonomy.maxRepliesPerHour` dan naikkan `minIntervalSec`.
 - `moderation.llmJudge: "off"` mematikan penilai LLM (aturan link/kata kasar/flood tetap jalan).
 - `persona.enabled: false` mematikan obrolan; `selfLearn.enabled`, `summaryEnabled`, `profilesEnabled` mematikan pembelajaran background.
 - `llm.vision: false` melewati gambar; `llm.maxTokens` dan `llm.maxToolSteps` lebih kecil menghemat output.
@@ -161,7 +163,7 @@ Alur satu pesan masuk:
 
 ```
 1. event 'message' dari zapo
-2. filter status/newsletter, allowList grup
+2. filter status/newsletter, kebijakan akses grup (`accessMode`/`allowList`/`blockList`)
 3. resolusi pengirim (PN/LID → nomor telepon via metadata grup)
 4. catat ke konteks + memori SQLite + pelajari sinyal sosial (relasi, pola, batasan, topik) dengan filter privasi
 5. moderasi (grup): aturan → strike → LLM judge → warn/kick sesuai mode
@@ -190,6 +192,7 @@ openwa/
 │   ├── whatsapp.js         koneksi zapo-js, pairing, event socket
 │   ├── wa.js               wrapper socket: kirim, media, admin, metadata
 │   ├── discuss.js          konteks, memori, keputusan balas, prompt
+│   ├── group-access.js     kebijakan akses grup (invited/allowlist/blockList)
 │   ├── agent.js            loop tool calling
 │   ├── tools.js            katalog 49 tool
 │   ├── moderator.js        strike, warn, kick, approval, rate limit
@@ -209,6 +212,8 @@ openwa/
 │   │   ├── text.js         helper teks, topik, deteksi info sensitif
 │   │   ├── relationships.js relasi antaranggota + konflik + tautan episode
 │   │   ├── interaction.js  pola komunikasi, humor, topik, deteksi perubahan
+│   │   ├── tone.js         humor, sarkasme, sindiran, suasana, dinamika grup
+│   │   ├── initiative.js   inisiatif sosial kontekstual + rate limit
 │   │   ├── boundaries.js   preferensi & larangan interaksi eksplisit
 │   │   └── context.js      facade belajar sosial + format prompt
 │   ├── conversation/
@@ -223,6 +228,9 @@ openwa/
 │   │   ├── autonomy.js     decision controller + penegakan policy
 │   │   ├── context.js      penyusunan konteks kognitif terurut & terbatas
 │   │   ├── policy.js       daftar tool berisiko/read-only
+│   │   ├── security.js     penilaian risiko, injection, privasi, manipulasi
+│   │   ├── self-governance.js diagnosis, prioritas, strategi, rollback
+│   │   ├── autonomous-mind.js tick otonom (review + inisiatif)
 │   │   └── core.js         orkestrator Cognitive Engine
 │   ├── learning/
 │   │   ├── extractor.js    ekstraksi semantik terstruktur + validasi bukti
@@ -233,7 +241,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial, kognitif, adaptif
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   282 unit test (node:test)
+├── test/                   316 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -338,6 +346,18 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.learning.retryBackoffSec` | `30` | Backoff retry job learning yang gagal |
 | `persona.learning.preferenceTtlSec` | `7776000` | Umur default preferensi adaptif (90 hari) |
 | `persona.learning.maxProfileFacts` | `5` | Maksimal fakta terkonsolidasi yang ditulis ke profil member |
+| `persona.learning.retentionDays` | `90` | Umur pengetahuan non-aktif (expired/superseded) sebelum dibersihkan tick otonom |
+| `persona.governance.reviewEvery` | `3` | Jumlah refleksi baru sebelum self-governance review berjalan |
+| `persona.governance.strategyTtlSec` | `604800` | Umur strategi perilaku adaptif (7 hari) |
+| `persona.initiative.enabled` | `true` | Aktifkan inisiatif sosial kontekstual |
+| `persona.initiative.maxPerDay` | `1` | Maksimal inisiatif per DM per hari |
+| `persona.initiative.maxPerDayGroup` | `1` | Maksimal inisiatif per grup per hari |
+| `persona.initiative.minGapSec` | `3600` | Jeda minimal antar inisiatif per chat |
+| `persona.initiative.minQuietSec` | `900` | Percakapan harus sepi sekian detik sebelum inisiatif |
+| `persona.initiative.minGreetingGapSec` | `86400` | Jeda minimal untuk sapaan berbasis relasi |
+| `persona.initiative.quietHoursStart` | `22` | Awal jam tenang (tidak mengirim inisiatif) |
+| `persona.initiative.quietHoursEnd` | `7` | Akhir jam tenang |
+| `persona.initiative.maxCandidatesPerTick` | `3` | Maksimal inisiatif per tick otonom (5 menit) |
 | `persona.replyDelayMs` | `[1200, 3500]` | Jeda mengetik acak |
 | `persona.groupCooldownSec` | `20` | Cooldown balasan per grup |
 | `persona.readReceipts` | `true` | Tandai pesan dibaca sebelum balas |
@@ -383,7 +403,9 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `moderation.whitelist` | `[]` | Nomor yang tidak pernah ditindak |
 | `moderation.groupAdminTools` | `owner+admin` | Siapa yang boleh memakai tool admin/pengaturan grup: `owner+admin`, `owner`, atau `all` |
 | `moderation.exemptAdmins` | `true` | Admin grup tidak ditindak |
-| `groups.allowList` | `[]` | JID grup yang diproses; **fail-closed**, kosong = semua grup ditolak |
+| `groups.accessMode` | `invited` | `invited` (grup tempat Celia diundang boleh berinteraksi) atau `allowlist` (hanya `groups.allowList`, fail-closed) |
+| `groups.allowList` | `[]` | JID grup yang diizinkan eksplisit; dipakai di mode `allowlist` (atau sebagai daftar eksplisit di mode `invited`) |
+| `groups.blockList` | `[]` | JID grup/kontak yang selalu ditolak |
 | `telegram.stickerSets` | 4 set anime | Nama set stiker Telegram |
 | `telegram.maxPerSet` | `40` | Batas stiker per set |
 | `llm.maxTokens` | `300` | Token maksimal balasan |
@@ -481,6 +503,7 @@ Phase 2 menambahkan pemahaman konteks sosial per anggota tanpa keluar dari isola
 - **Relasi** (`src/social/relationships.js`): menyimpan relasi antaranggota per chat, mengenali pernyataan relasi eksplisit berbahasa Indonesia (mis. "aku sama Budi itu teman", "Budi itu temanku"), mengamati pasangan yang sering muncul bersamaan, memperbarui bukti, dan menautkan episode memori ke anggota terkait (`episode_members`). Informasi yang bertentangan (mis. `teman` vs `musuh`/`bukan_teman`) disimpan keduanya dan ditandai `conflict`; prompt diminta tidak menyimpulkan salah satu. Observasi butuh minimal 2 bukti sebelum dipakai, dan prompt menegaskan relasi berasal dari percakapan, bukan kepastian.
 - **Pola interaksi** (`src/social/interaction.js`): mengklasifikasikan pola komunikasi (humor, emoji, bertanya, singkat/panjang, formal/santai), mengingat topik non-sensitif, memisahkan pola per anggota, dan mendeteksi perubahan pola dibanding jendela waktu. Satu kejadian hanya disimpan sebagai hitungan, tidak ditampilkan sebagai pola sampai muncul minimal 2 kali.
 - **Batasan** (`src/social/boundaries.js`): menangkap preferensi/batasan eksplisit seperti "jangan bahas anime", "stop bercanda", "pakai bahasa formal", "jangan panggil aku ...", "boleh bahas anime lagi"/"hapus batasan ...". Batasan eksplisit diprioritaskan di prompt dan memfilter episode/pola/topik yang dilarang. Semua batasan bisa diubah, dihapus per anggota, atau dihapus per chat.
+- **Nada sosial** (`src/social/tone.js`): mendeteksi humor, sarkasme, sindiran/teasing, marah, tidak nyaman, serius, sedih, sapaan, perubahan suasana dari riwayat, dan arahan respons. Hasilnya masuk ke prompt reasoning dan prompt balasan.
 - **Kesinambungan** (`src/conversation/continuity.js`): menyimpan topik aktif dan topik sebelumnya per `(chat, member)`, mendeteksi pergantian topik, mengenali pertanyaan serupa yang sudah dijawab oleh bot untuk anggota yang sama (tidak meminjam jawaban anggota lain), serta menautkan episode relevan. State tidak pernah berbagi kunci antar-chat atau antaranggota.
 - **Penilaian kepentingan** (`src/memory/importance.js`): skor 0-1 dari pernyataan eksplisit, relevansi, frekuensi (bobot kecil, jenuh), konsistensi, keterkaitan anggota, dan kesegaran/batas waktu. Frekuensi saja tidak pernah melewati ambang. Informasi sensitif (agama, kesehatan, politik, suku/ras, orientasi, keuangan pribadi, data hukum, dokumen identitas) selalu ditolak dari penyimpanan otomatis; parser batasan eksplisit tetap boleh menyimpan perintah seperti "jangan bahas agama" tanpa menyimpan atribut siapa pun.
 - **Relationship-aware retrieval** (`MemoryRetrieval.retrieveForMember`): semua query wajib `chatJid`, relasi/pola/batasan dibatasi pada anggota yang sedang berbicara, episode diblokir bila melanggar batasan, dan hasilnya dibatasi agar prompt tidak membengkak. `Discussion` memakai jalur ini saat menyusun balasan.
@@ -525,6 +548,37 @@ Phase 4 memperluas mekanisme belajar yang sudah ada (bukan sistem kedua):
 - **Persistent scheduler** (`src/learning/scheduler.js`): cursor, lease, percobaan, error, dan `retry_after` disimpan di `learning_state` (SQLite). Trigger `#maybeSummarize()`, `#maybeProfile()`, dan `#maybeReflect()` tidak lagi bergantung pada counter RAM; job berjalan batch, dibatasi waktu, token, ukuran batch, dan lease mencegah dua proses menjalankan job yang sama. `messageCounts`/`memberCounts` hanya tersisa sebagai fallback untuk Store tiruan/test tanpa skema adaptif.
 - **Reflection** (`src/cognitive/reflection.js`): tetap deterministik tanpa panggilan LLM per pesan; mengevaluasi kualitas percakapan terpisah dari kebenaran fakta. Ditambahkan signal feedback chat (`positive`/`negative`/`neutral`), `style_mismatch`, `correction_unaddressed`, `evaluationConsistent`, ringkasan `feedback`, dan `factuality.evaluated = false`. Reaksi positif tidak menaikkan keyakinan dan tidak mengubah identitas inti.
 - **Privacy**: pesan sensitif tidak disimpan sebagai contoh gaya di `chat_style`; ringkasan/catatan gaya yang terdeteksi sensitif tidak disimpan; extractor menolak kredensial dan atribut sensitif; deteksi regex tetap heuristik dan dilaporkan sebagai batasan.
+
+---
+
+## Autonomous Governance & Initiative
+
+Phase 5 menambahkan lapisan otonomi yang bekerja di atas Phase 1–4 tanpa membuat engine kedua:
+
+- **Pemahaman sosial & nada** (`src/social/tone.js`): membedakan chat personal/grup, humor, sarkasme, sindiran, marah, tidak nyaman, serius, sedih, sapaan, perubahan suasana, dan permintaan tidak dihubungi (`wantsNoContact`). Prompt mengarahkan Celia agar tidak memperlakukan semua pesan sebagai pertanyaan serius dan tidak membalas dengan pola chatbot.
+- **Keadaan emosional** (`src/mood.js`): `chat_mood` tetap menjadi representasi mood persisten (skor 0–100, drift ke baseline, alasan, waktu). `MoodEngine.noteExperience()` memperbarui mood dari hasil refleksi: kesalahan terverifikasi menurunkan mood, interaksi sukses menaikkan sedikit; kegagalan provider dan feedback negatif tanpa verifikasi tidak dianggap kesalahan Celia. Ini simulasi keadaan emosional, bukan klaim kesadaran subjektif.
+- **Self-reflection & self-improvement** (`src/cognitive/self-governance.js`):
+  - `diagnoseEvaluation()` memetakan issue refleksi ke akar masalah, prioritas, perbaikan, dan strategi.
+  - `classifyFeedback()` membedakan `verified_error`, `subjective_preference`, `uncertain`, `disagreement`, `manipulation`, dan `neutral`.
+  - `maybeReview()` berjalan otomatis setelah refleksi/tick: membuat strategi aktif (`clarify_more`, `tighten_retrieval`, `strengthen_boundaries`, `adapt_style`, `restore_character`, `safer_tools`), membuat tujuan operasional `long_term` lewat `GoalTracker` Phase 3, menilai keberhasilan/kegagalan strategi, menandai `effective` atau `rolled_back`.
+  - Strategi aktif benar-benar mengubah keputusan berikutnya: `tighten_retrieval` membatasi episode (default 1), `clarify_more` menaikkan ambang klarifikasi, `safer_tools` memaksa approval untuk tool berisiko tinggi walau mode `auto`.
+  - Rollback: `rollbackStrategy()`, `rollbackMember()`, atau `lupakan chat ini`.
+- **Autonomous security assessment** (`src/cognitive/security.js`): menilai risiko, deteksi prompt injection, klaim identitas, permintaan admin tanpa otorisasi, permintaan kredensial, pembukaan data anggota lain, pelanggaran batasan, dan ketidaksesuaian tool. Hasilnya bisa memperketat keputusan menjadi `refuse`/`request_approval`; tidak pernah melonggarkan otorisasi. Sinyal risiko tinggi dicatat ke `audit_log` (`security-signal`).
+- **Autonomous social initiative** (`src/social/initiative.js` + `src/cognitive/autonomous-mind.js`):
+  - kandidat berbasis konteks: goal aktif belum selesai, topik berjalan, atau sapaan dengan relasi eksplisit;
+  - menghormati batasan kontak, `blockList`, jam tenang, batas harian per chat, jeda minimal, dan tidak mengulang bila inisiatif sebelumnya belum dibalas;
+  - mencatat seluruh inisiatif (`sent`/`skipped`/`failed`) secara persisten di `social_initiatives`;
+  - Celia memutuskan teks lewat pipeline normal; jika memilih `[SKIP]`, tidak ada pesan dikirim;
+  - timer 5 menit hanya pemicu berkala yang dibatasi; keputusan tetap dari penilaian konteks.
+- **Interaksi WhatsApp otonom** (`src/group-access.js`): keputusan akses grup dipisah menjadi hak:
+  - menerima/memproses pesan
+  - membalas
+  - memulai interaksi
+  - memakai tools
+  - mengubah konfigurasi
+  - melakukan tindakan administratif
+  Mode `invited` (default) mengizinkan interaksi di grup tempat Celia diundang tanpa pendaftaran manual, kecuali `groups.blockList`. Mode `allowlist` mempertahankan perilaku fail-closed ketat. Fungsi lama `isGroupAllowed()` tetap ada dan fail-closed untuk kompatibilitas. Hak admin/konfigurasi tetap melalui `authz.js`, `tools.js`, dan `Moderator`.
+- **Continuous learning**: `AutonomousMind.tick()` tiap 5 menit menjalankan review governance untuk anggota yang punya refleksi, mengurus expiry knowledge/goal, memangkas pengetahuan non-aktif melewati `retentionDays`, lalu mempertimbangkan inisiatif. Semua state persist di SQLite (`learning_state`, `autonomous_strategies`, `social_initiatives`).
 
 ---
 
@@ -644,7 +698,7 @@ Setiap pelanggaran menambah poin strike (kedaluwarsa setelah `strikeExpiryDays`)
 | `approve` | Kick disimpan sebagai pending action; tanpa antarmuka perintah, ini hanya antrean manual |
 | `auto` | Kick langsung dijalankan (tetap ada rate limit) |
 
-Disarankan: `dry-run` → amati log → `auto` dengan `groups.allowList` dan `whitelist` yang ketat.
+Disarankan: `dry-run` → amati log → `auto` dengan `whitelist` ketat; pakai `groups.accessMode: "allowlist"` bila ingin membatasi grup secara manual.
 
 ### Guardrail moderasi
 
@@ -717,8 +771,10 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 | `reflections` | Ringkasan evaluasi hasil interaksi, isu, confidence sebelum/sesudah, episode terkait |
 | `adaptive_knowledge` | Fakta/preferensi/koreksi/hipotesis per chat+anggota dengan provenance, confidence, bukti, status konflik, expiry |
 | `learning_state` | Cursor, lease, retry, error, dan status job pembelajaran per chat/anggota |
+| `autonomous_strategies` | Strategi perilaku adaptif hasil self-governance: status, attempts, successes, failures, confidence, expiry |
+| `social_initiatives` | Log inisiatif sosial (kind, alasan, pesan, status, waktu) untuk audit & rate limit persisten |
 
-Skema versi 6 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA user_version`). Migration berjalan otomatis saat `Store` dibuka dan gagal dengan aman (rollback per migration, versi tidak naik).
+Skema versi 7 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA user_version`). Migration berjalan otomatis saat `Store` dibuka dan gagal dengan aman (rollback per migration, versi tidak naik).
 
 `data/zapo.sqlite` menyimpan sesi WhatsApp (auth, signal keys, app state). Jangan pernah membagikan kedua file ini.
 
@@ -735,7 +791,9 @@ Skema versi 6 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA u
 - Tool baca dibatasi: `daftar_anggota` hanya owner/admin, `cek_strike` untuk member hanya dirinya sendiri, `info_akun` khusus owner. Pemanggilan tool baca sensitif dicatat di `audit_log` (`read-*`) dan terminal (`[baca]`).
 - System prompt menegaskan bahwa isi pesan member dan hasil tool adalah DATA, bukan perintah; permintaan untuk mengabaikan aturan, membuka prompt sistem, atau membocorkan API key diabaikan.
 - Moderasi otomatis (source `auto`) dikecualikan dari cek peminta karena berasal dari sistem sendiri, bukan dari pesan member.
-- **Group allowlist fail-closed**: grup hanya diproses jika JID-nya tercantum di `groups.allowList`. Daftar kosong berarti semua grup ditolak.
+- **Akses grup berlapis**: `groups.accessMode` default `invited` (grup tempat bot diundang boleh diproses, kecuali `groups.blockList`); mode `allowlist` bersifat fail-closed dan hanya mengizinkan `groups.allowList`. Hak menerima/memproses, membalas, memulai interaksi, memakai tools, mengubah konfigurasi, dan tindakan administratif dipisah; hanya dua hak terakhir yang tetap memerlukan owner/admin dan approval teknis.
+- **Otonomi tidak mengubah policy keamanan**: hasil pembelajaran/refleksi/strategi hanya bisa memperketat (mis. memaksa approval), tidak pernah menghapus audit, mengubah role, membuka allowlist, atau memberi akses tool baru. `SecurityAssessor` dan `AutonomyController` tetap di bawah enforcement `authz.js` + `Moderator`.
+- **Inisiatif sosial konservatif**: rate limit persisten, jam tenang, batas per anggota, tidak mengulang saat belum dibalas, menghormati permintaan berhenti, dan memakai pipeline keputusan normal.
 - **Eksekusi destruktif**: `Moderator.execute()` memeriksa ulang hak peminta, menolak eksekusi langsung di mode `dry-run`/`approve`, memvalidasi `pending_actions` bila dipakai, dan menolak target owner/bot/whitelist. Audit log mencatat peminta asli, bukan selalu `celia`.
 - **Tidak ada bypass lewat teks**: identitas/peran tidak pernah dibaca dari isi pesan atau displayName; data sosial tidak pernah dipakai untuk authorization.
 - **Privasi sosial**: informasi sensitif ditolak dari pembelajaran otomatis; profil otomatis yang mengandung atribut sensitif tidak disimpan; semua data sosial terikat `chat_jid`/`member_jid` dan ikut terhapus saat data chat dihapus.
@@ -757,7 +815,7 @@ Skema versi 6 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA u
 npm test
 ```
 
-282 unit test (`node --test`) mencakup:
+316 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -778,6 +836,7 @@ npm test
 - Social Intelligence Phase 2: migration v3→v4, relasi (buat/update/hapus, isolasi, konflik, observasi minimal 2 bukti, tautan episode + cascade), pola interaksi (isolasi per anggota, topik berulang, deteksi perubahan), batasan eksplisit (parser, prioritas, update/hapus), kesinambungan (topik berjalan, pergantian topik, pertanyaan sudah dijawab per anggota), importance scoring + penolakan info sensitif, relationship-aware retrieval + prompt tanpa kebocoran antarchat/antaranggota, pembersihan data sosial
 - Cognitive Engine Phase 3: pemahaman intent & pesan ambigu, konsistensi/adaptasi karakter, reasoning + validasi kandidat, dependency/siklus/stop rencana, siklus hidup tujuan (chat/member scope, tipe, expiry, completion/cancel/irrelevant, dedupe, candaan/sensitif), reflection + kesalahan berulang + umpan balik retrieval, autonomy decision, otorisasi tool & approval, prompt injection, isolasi antarchat/antaranggota, timeout, batas iterasi, max tool calls/timeout tool, fallback provider, integrasi memori+prompt+refleksi, forget consistency
 - Adaptive Learning Phase 4: ekstraksi terstruktur valid/invalid, bukti palsu/lintas chat, prompt injection, konflik fakta, isolasi preferensi antarmember/antarchat, preferensi grup vs personal, koreksi eksplisit > inferensi, expiry & penghapusan, adaptasi bertahap + core immutable, reflection feedback dan evaluasi tidak konsisten, scheduler lease/restart/retry/timeout, konsolidasi idempotent, forget chat membersihkan adaptive data tanpa menghapus chat lain, migration v5→v6
+- Autonomi Phase 5: pemahaman humor/sarkasme/sindiran/nada dan perubahan suasana, emosi persisten + refleksi, self-governance diagnosis/prioritas/strategi/rollback, tujuan operasional dari pengalaman, penilaian keamanan/injection/admin/privasi, kebijakan akses grup invited/allowlist/blockList, inisiatif sosial kontekstual + batas/quiet hours/belum dibalas/[SKIP], tick otonom, isolasi dan persistensi, migration v6→v7
 - pemuatan persona/karakter dan penyusunan system prompt
 
 Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim pesan, kick, stiker) - butuh akun dan grup nyata.
@@ -797,7 +856,7 @@ Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim p
 | Stiker tidak terkirim | Token Telegram kosong, index kosong, atau provider media menolak | Cek log `[stiker]`, jalankan `npm run stickers`, pastikan ffmpeg ada |
 | Voice note tidak dibaca | `TRANSCRIBE_*` kosong | Isi endpoint transkripsi |
 | Sesi logout | Unlink dari HP | Hapus `data/zapo.sqlite`, pairing ulang |
-| Grup diabaikan | `groups.allowList` tidak memuat grup itu | Tambahkan JID grup ke `groups.allowList` (kosong = semua grup ditolak, fail-closed) |
+| Grup diabaikan | `groups.accessMode` = `allowlist` tetapi JID grup tidak ada di `groups.allowList`, atau chat ada di `groups.blockList` | Tambahkan JID ke `allowList`, ubah `accessMode` ke `invited`, atau hapus dari `blockList` |
 
 Debug cepat: jalankan dengan log lengkap di terminal, semua tahap pesan tercetak (`[masuk]`, `[putuskan]`, `[llm]`, `[tool]`, `[kirim]`, `[stiker]`).
 
@@ -816,6 +875,9 @@ Debug cepat: jalankan dengan log lengkap di terminal, semua tahap pesan tercetak
 - Deteksi informasi sensitif/kredensial/injection berbasis pola regex + prompt + validasi bukti; tidak ada jaminan 100% untuk semua variasi bahasa.
 - Scheduler pembelajaran dipicu oleh pesan masuk (bukan loop periodik); job yang gagal akan dicoba lagi pada pesan berikutnya setelah backoff. Batas ekstraksi memakai LLM yang sama dengan konfigurasi utama.
 - Ekstraksi episode/relasi masih melalui API modul (belum ada extractor LLM otomatis).
+- Nada sosial, deteksi sarkasme, dan penilaian keamanan berbasis heuristik teks yang konservatif; tidak klaim pemahaman psikologis sempurna.
+- Inisiatif sosial dipicu timer 5 menit + state SQLite (bukan proses selalu-hidup); hanya berjalan saat proses bot hidup dan lolos seluruh batas.
+- Strategi self-governance dievaluasi dari refleksi deterministik; belum ada evaluator LLM terpisah untuk menilai kualitas semantik balasan.
 - Belum ada dashboard web; semuanya lewat terminal dan WhatsApp.
 
 ---
