@@ -1,4 +1,4 @@
-import { jidToPhone, normalizeJid, phoneToJid, sameUser } from './util.js'
+import { jidToPhone, knownMentionJids, normalizeJid, phoneToJid, resolveMentionJids, sameUser } from './util.js'
 
 const err = (text) => `GAGAL: ${text}`
 
@@ -168,7 +168,13 @@ export function buildAgentTools({
       if (used >= 2) return err('batas pesan tambahan tercapai.')
       store?.setKV?.(key, String(used + 1))
       await wa.typing(chatJid, Math.min(1500, 300 + text.length * 15))
-      await wa.send(chatJid, { text })
+      await wa.send(chatJid, {
+        text,
+        mentions: resolveMentionJids(
+          text,
+          knownMentionJids(metadata, [chatJid, senderJid, ...(wa.selfJids || [])])
+        )
+      })
       return 'Pesan tambahan terkirim.'
     }
   )

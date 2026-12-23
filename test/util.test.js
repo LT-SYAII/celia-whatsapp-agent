@@ -3,13 +3,16 @@ import assert from 'node:assert/strict'
 import {
   collectSenderJids,
   detectReplyToBot,
+  extractMentionTargets,
   extractText,
   jidToPhone,
+  knownMentionJids,
   looksLikeCorrection,
   normalizeJid,
   normalizePhone,
   parseJsonLoose,
   phoneToJid,
+  resolveMentionJids,
   sameUser,
   splitBubbles
 } from '../src/util.js'
@@ -104,6 +107,34 @@ test('splitBubbles membagi balasan panjang maksimal 2 bubble', () => {
   assert.equal(bubbles.join(' ').replace(/\s+/g, ' '), long)
 
   assert.equal(splitBubbles('a. b. c. d.', 3, 2).length, 3)
+})
+
+test('resolveMentionJids menerjemahkan @nomor menjadi JID mention', () => {
+  const known = [
+    '6281234567890@s.whatsapp.net',
+    '6281234567890@lid',
+    '6289876543210@s.whatsapp.net'
+  ]
+  assert.deepEqual(resolveMentionJids('halo @6281234567890', known), [
+    '6281234567890@s.whatsapp.net',
+    '6281234567890@lid'
+  ])
+  // nomor tak dikenal tetap dipakai sebagai JID PN
+  assert.deepEqual(resolveMentionJids('@6281111111111', known), ['6281111111111@s.whatsapp.net'])
+  // format @nomor@server dihormati
+  assert.deepEqual(resolveMentionJids('@6281234567890@lid', known), ['6281234567890@lid'])
+  assert.deepEqual(resolveMentionJids('tanpa tag', known), [])
+})
+
+test('extractMentionTargets dan knownMentionJids bekerja sama', () => {
+  assert.deepEqual(extractMentionTargets('@6281111111111 dan @6281111111111 lagi'), [
+    { number: '6281111111111', server: null }
+  ])
+  const jids = knownMentionJids(
+    { participants: [{ jid: '1@s.whatsapp.net', lid: '2@lid', phoneNumber: '3@s.whatsapp.net' }] },
+    ['4@g.us']
+  )
+  assert.deepEqual(jids.sort(), ['1@s.whatsapp.net', '2@lid', '3@s.whatsapp.net', '4@g.us'])
 })
 
 test('looksLikeCorrection mendeteksi ralat', () => {

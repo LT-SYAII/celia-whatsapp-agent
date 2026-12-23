@@ -17,8 +17,10 @@ import {
   detectReplyToBot,
   extractText,
   jidToPhone,
+  knownMentionJids,
   looksLikeCorrection,
   normalizeJid,
+  resolveMentionJids,
   sleep,
   splitBubbles,
   unwrapMessage
@@ -220,10 +222,16 @@ async function respond(batch) {
     ? splitBubbles(reply, config.persona.maxBubbles)
     : [reply]
 
+  const mentionPool = knownMentionJids(metadata, [chatJid, senderJid, ...(wa.selfJids || [])])
+
   for (const [index, bubble] of bubbles.entries()) {
     if (index > 0) await wa.startTyping(chatJid)
     await sleep(discussion.humanDelay(bubble))
-    await wa.send(chatJid, { text: bubble, quote: index === 0 ? event : null })
+    await wa.send(chatJid, {
+      text: bubble,
+      quote: index === 0 ? event : null,
+      mentions: resolveMentionJids(bubble, mentionPool)
+    })
   }
 
   // Kirim stiker: selalu (mode uji) atau saat lawan bicara mengirim stiker,

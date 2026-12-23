@@ -142,6 +142,53 @@ export function mentionTag(jid) {
   return `@${jidToPhone(jid)}`
 }
 
+/** Cari target mention di teks: @6281... atau @6281...@s.whatsapp.net */
+export function extractMentionTargets(text = '') {
+  const seen = new Set()
+  const out = []
+  for (const match of String(text).matchAll(/@(\d{5,16})(?:@([a-z.]+))?/gi)) {
+    const number = match[1]
+    const server = match[2] || null
+    const key = `${number}@${server || ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ number, server })
+  }
+  return out
+}
+
+/** Kumpulan JID yang dikenal untuk resolusi mention (varian PN/LID + chat). */
+export function knownMentionJids(metadata, extra = []) {
+  return [
+    ...(metadata?.participants || []).flatMap((p) => [p.phoneNumber, p.jid, p.lid]),
+    ...extra
+  ]
+    .map(normalizeJid)
+    .filter(Boolean)
+}
+
+/**
+ * Terjemahkan @<nomor> di teks menjadi daftar JID untuk opsi `mentions`.
+ * Semua varian JID (PN/LID) dari nomor yang sama ikut disertakan.
+ */
+export function resolveMentionJids(text, knownJids = []) {
+  const known = knownJids.map(normalizeJid).filter(Boolean)
+  const result = new Set()
+
+  for (const { number, server } of extractMentionTargets(text)) {
+    if (server) {
+      const jid = normalizeJid(`${number}@${server}`)
+      if (jid) result.add(jid)
+      continue
+    }
+    const variants = known.filter((jid) => jid.split('@')[0] === number)
+    if (variants.length) for (const jid of variants) result.add(jid)
+    else result.add(`${number}@s.whatsapp.net`)
+  }
+
+  return [...result]
+}
+
 /** Pesan terlihat seperti koreksi/ralat dari pesan sebelumnya. */
 export function looksLikeCorrection(text = '') {
   return /^(eh+|maksud(ku|nya)?|ralat|koreksi|salah|bukan itu|typo|edit)\b/i.test(String(text).trim())
