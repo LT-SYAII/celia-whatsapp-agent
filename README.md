@@ -8,7 +8,7 @@ Celia adalah agen AI yang hidup di akun WhatsApp Anda. Dia bisa ikut ngobrol den
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 167 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 206 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -29,6 +29,7 @@ Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**
 - [Persona](#persona)
 - [Mood Celia](#mood-celia)
 - [Memori dan konteks](#memori-dan-konteks)
+- [Social Intelligence](#social-intelligence)
 - [Media: gambar, voice note, dokumen](#media-gambar-voice-note-dokumen)
 - [Stiker anime](#stiker-anime)
 - [Agent dan katalog tool](#agent-dan-katalog-tool)
@@ -56,6 +57,7 @@ Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**
 | **Agent tools** | 49 tool di atas socket zapo: pesan, reaksi, poll, stiker, profil, privasi, blokir, pengaturan chat, grup, dan lainnya |
 | **Media** | Vision gambar, transkripsi voice note (opsional), deteksi video/dokumen |
 | **Memori** | Riwayat percakapan per chat disimpan di SQLite dan dimuat lagi setelah restart |
+| **Sosial** | Mengingat relasi antaranggota, pola interaksi, preferensi/batasan eksplisit, dan kesinambungan percakapan per anggota tanpa mencampur data antar-chat |
 | **Ekspresi** | Emoji, kaomoji, multi-bubble reply, stiker anime otomatis (bisa diatur), mood yang naik/turun sesuai perlakukan orang |
 | **Realtime** | Mengetahui siapa sedang mengetik/merekam, jumlah online, anggota join/keluar/promote |
 | **Operasional** | Reconnect otomatis, retry LLM, batas konkurensi, log proses, audit log aksi admin |
@@ -157,10 +159,10 @@ Alur satu pesan masuk:
 1. event 'message' dari zapo
 2. filter status/newsletter, allowList grup
 3. resolusi pengirim (PN/LID → nomor telepon via metadata grup)
-4. catat ke konteks + memori SQLite
+4. catat ke konteks + memori SQLite + pelajari sinyal sosial (relasi, pola, batasan, topik) dengan filter privasi
 5. moderasi (grup): aturan → strike → LLM judge → warn/kick sesuai mode
 6. putuskan ikut obrolan: mention / quote ke Celia / autoChatGroups / otonomi
-7. susun prompt: karakter + persona + transkrip + konteks realtime + media
+7. susun prompt: karakter + persona + transkrip + konteks sosial/kesinambungan + episode relevan + konteks realtime + media
 8. agent loop: LLM boleh memanggil tool (admin, reaksi, stiker, poll, ...)
 9. kirim balasan (multi-bubble) + stiker opsional
 ```
@@ -197,11 +199,20 @@ openwa/
 │   ├── memory/
 │   │   ├── working.js      konteks aktif per chat + identitas pengirim
 │   │   ├── episodic.js     memori peristiwa + validasi + dedupe
-│   │   └── retrieval.js    retrieval deterministik & terisolasi
-│   ├── db.js               SQLite: strike, audit, pending, kv, memori
+│   │   ├── retrieval.js    retrieval deterministik, sadar konteks sosial
+│   │   └── importance.js   penilaian kepentingan + filter info sensitif
+│   ├── social/
+│   │   ├── text.js         helper teks, topik, deteksi info sensitif
+│   │   ├── relationships.js relasi antaranggota + konflik + tautan episode
+│   │   ├── interaction.js  pola komunikasi, humor, topik, deteksi perubahan
+│   │   ├── boundaries.js   preferensi & larangan interaksi eksplisit
+│   │   └── context.js      facade belajar sosial + format prompt
+│   ├── conversation/
+│   │   └── continuity.js   topik berjalan, pertanyaan terjawab, episode
+│   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   167 unit test (node:test)
+├── test/                   206 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -282,6 +293,8 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.maxContextChars` | `12000` | Batas total karakter konteks aktif per chat (pesan terbaru selalu dipertahankan) |
 | `persona.memoryRecallEnabled` | `true` | Sertakan episode memori relevan di prompt balasan |
 | `persona.memoryRecallEpisodes` | `3` | Maksimal episode yang di-recall per balasan |
+| `persona.socialEnabled` | `true` | Aktifkan pembelajaran & konteks Social Intelligence |
+| `persona.socialMaxItems` | `5` | Maksimal item sosial per kategori di prompt |
 | `persona.replyDelayMs` | `[1200, 3500]` | Jeda mengetik acak |
 | `persona.groupCooldownSec` | `20` | Cooldown balasan per grup |
 | `persona.readReceipts` | `true` | Tandai pesan dibaca sebelum balas |
@@ -326,7 +339,7 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `moderation.whitelist` | `[]` | Nomor yang tidak pernah ditindak |
 | `moderation.groupAdminTools` | `owner+admin` | Siapa yang boleh memakai tool admin/pengaturan grup: `owner+admin`, `owner`, atau `all` |
 | `moderation.exemptAdmins` | `true` | Admin grup tidak ditindak |
-| `groups.allowList` | `[]` | JID grup yang diawasi; kosong = semua |
+| `groups.allowList` | `[]` | JID grup yang diproses; **fail-closed**, kosong = semua grup ditolak |
 | `telegram.stickerSets` | 4 set anime | Nama set stiker Telegram |
 | `telegram.maxPerSet` | `40` | Batas stiker per set |
 | `llm.maxTokens` | `300` | Token maksimal balasan |
@@ -401,16 +414,30 @@ Implementasi: `src/mood.js` (deteksi perlakuan, decay, prompt), dipakai di `src/
 
 ## Memori dan konteks
 
-Phase 1 Celia 2.0 menyiapkan fondasi memori persisten yang modular (belum termasuk high-autonomy engine, identitas karakter baru, atau reflection engine):
+Fase 1 (persistent memory) + Fase 2 (social intelligence) menyiapkan fondasi memori yang modular (belum termasuk high-autonomy engine, identitas karakter baru, atau reflection engine):
 
-- **Database & migration**: skema dikelola lewat `PRAGMA user_version` di `src/migrations.js` (versi sekarang 3), berjalan berurutan dalam transaksi dan aman diulang. Versi 2 menambahkan `chat_memory.sender_jid`, tabel episodic memory, dan index retrieval; versi 3 menambahkan `chat_memory.message_id` + unique index per chat untuk deduplikasi pesan. Data lama tetap utuh; `sender_jid` dan `message_id` historis dibiarkan `NULL` (tanpa backfill tebakan).
+- **Database & migration**: skema dikelola lewat `PRAGMA user_version` di `src/migrations.js` (versi sekarang 4), berjalan berurutan dalam transaksi dan aman diulang. Versi 2 menambahkan `chat_memory.sender_jid`, tabel episodic memory, dan index retrieval; versi 3 menambahkan `chat_memory.message_id` + unique index per chat untuk deduplikasi pesan; versi 4 menambahkan tabel Social Intelligence (`member_relationships`, `episode_members`, `interaction_patterns`, `member_boundaries`, `conversation_continuity`) dan mengisi `episode_members` dari `episodic_participants` yang sudah ada. Data lama tetap utuh; `sender_jid` dan `message_id` historis dibiarkan `NULL` (tanpa backfill tebakan).
 - **Identitas pengirim**: `Discussion.record()` dan `Store.appendMemory()` menyimpan `sender_jid` dan `message_id`; `recentMemory()`/`memoryAfter()` mengembalikannya dan hidrasi konteks mempertahankannya. Pesan bot dibedakan lewat `role = assistant` + `senderJid` bot, dan profil member hanya memakai pesan dari `senderJid` yang sama. Deduplikasi pesan memakai ID pesan WhatsApp, bukan isi teks: pesan identik yang dikirim sengaja dua kali tetap tersimpan.
 - **Working memory** (`src/memory/working.js`): konteks aktif per `chatJid`, urutan kronologis, batas `maxContextMessages` dan `maxContextChars`, terisolasi antarchat, terhidrasi dari `chat_memory` setelah restart. Reset lewat `lupakan chat ini` mengosongkan konteks di RAM sekaligus SQLite.
 - **Episodic memory** (`src/memory/episodic.js`): episode peristiwa dengan `event_type`, `topic`, `description`, `participants`, `importance`, `confidence`, `occurred_at`, dan `source_memory_ids` yang wajib menunjuk pesan dari chat yang sama. Ada validasi input, deduplikasi, serta penyimpanan confidence/sumber; hasil ekstraksi LLM tidak dianggap fakta pasti.
 - **Retrieval** (`src/memory/retrieval.js`): mengambil pesan terbaru + episode relevan dengan filter `chatJid`, peserta, tipe, dan rentang waktu; skor deterministik (relevansi teks, waktu, importance, confidence), limit hasil, dan terisolasi antarchat/antaranggota. Tidak memakai embedding/vector database. `Discussion` sudah memakainya saat menyusun balasan (`recallEpisodes`): episode relevan untuk chat tsb dan melibatkan pengirim disisipkan ke prompt lewat `formatEpisodePrompt`, lengkap dengan tanggal, confidence, dan catatan bahwa episode bukan kepastian.
 - **Siklus hidup**: `clearMemory()`, `clearChatData()`, `pruneOldMemory()`, dan pemangkasan riwayat `appendMemory()` menghapus episode yatim dan memperbarui `source_memory_ids`; junction table memakai foreign key `ON DELETE CASCADE`.
 - Setiap pesan yang diproses disimpan ke `chat_memory` (maksimal 200 baris per chat). Saat restart, riwayat dimuat kembali otomatis.
-- Konteks yang dikirim ke LLM: transkrip terbaru + konteks realtime + catatan media. Gunakan `lupakan chat ini` dari owner untuk menghapus memori, episode, ringkasan, profil, gaya, feedback, pengingat, dan mood chat tersebut — termasuk konteks working memory di RAM.
+- Konteks yang dikirim ke LLM: transkrip terbaru + konteks realtime + catatan media. Gunakan `lupakan chat ini` dari owner untuk menghapus memori, episode, relasi sosial, pola interaksi, batasan, kesinambungan, ringkasan, profil, gaya, feedback, pengingat, dan mood chat tersebut — termasuk konteks working memory di RAM.
+
+---
+
+## Social Intelligence
+
+Phase 2 menambahkan pemahaman konteks sosial per anggota tanpa keluar dari isolasi chat:
+
+- **Relasi** (`src/social/relationships.js`): menyimpan relasi antaranggota per chat, mengenali pernyataan relasi eksplisit berbahasa Indonesia (mis. "aku sama Budi itu teman", "Budi itu temanku"), mengamati pasangan yang sering muncul bersamaan, memperbarui bukti, dan menautkan episode memori ke anggota terkait (`episode_members`). Informasi yang bertentangan (mis. `teman` vs `musuh`/`bukan_teman`) disimpan keduanya dan ditandai `conflict`; prompt diminta tidak menyimpulkan salah satu. Observasi butuh minimal 2 bukti sebelum dipakai, dan prompt menegaskan relasi berasal dari percakapan, bukan kepastian.
+- **Pola interaksi** (`src/social/interaction.js`): mengklasifikasikan pola komunikasi (humor, emoji, bertanya, singkat/panjang, formal/santai), mengingat topik non-sensitif, memisahkan pola per anggota, dan mendeteksi perubahan pola dibanding jendela waktu. Satu kejadian hanya disimpan sebagai hitungan, tidak ditampilkan sebagai pola sampai muncul minimal 2 kali.
+- **Batasan** (`src/social/boundaries.js`): menangkap preferensi/batasan eksplisit seperti "jangan bahas anime", "stop bercanda", "pakai bahasa formal", "jangan panggil aku ...", "boleh bahas anime lagi"/"hapus batasan ...". Batasan eksplisit diprioritaskan di prompt dan memfilter episode/pola/topik yang dilarang. Semua batasan bisa diubah, dihapus per anggota, atau dihapus per chat.
+- **Kesinambungan** (`src/conversation/continuity.js`): menyimpan topik aktif dan topik sebelumnya per `(chat, member)`, mendeteksi pergantian topik, mengenali pertanyaan serupa yang sudah dijawab oleh bot untuk anggota yang sama (tidak meminjam jawaban anggota lain), serta menautkan episode relevan. State tidak pernah berbagi kunci antar-chat atau antaranggota.
+- **Penilaian kepentingan** (`src/memory/importance.js`): skor 0-1 dari pernyataan eksplisit, relevansi, frekuensi (bobot kecil, jenuh), konsistensi, keterkaitan anggota, dan kesegaran/batas waktu. Frekuensi saja tidak pernah melewati ambang. Informasi sensitif (agama, kesehatan, politik, suku/ras, orientasi, keuangan pribadi, data hukum, dokumen identitas) selalu ditolak dari penyimpanan otomatis; parser batasan eksplisit tetap boleh menyimpan perintah seperti "jangan bahas agama" tanpa menyimpan atribut siapa pun.
+- **Relationship-aware retrieval** (`MemoryRetrieval.retrieveForMember`): semua query wajib `chatJid`, relasi/pola/batasan dibatasi pada anggota yang sedang berbicara, episode diblokir bila melanggar batasan, dan hasilnya dibatasi agar prompt tidak membengkak. `Discussion` memakai jalur ini saat menyusun balasan.
+- **Isolasi & penghapusan**: semua tabel sosial memakai `chat_jid`, dan tabel per anggota memakai `member_jid`; tidak ada cache data sosial di memori proses. `Store.clearChatData()`/`lupakan chat ini` menghapus semuanya sekaligus. Data sosial tidak pernah dipakai oleh logika otorisasi.
 
 ---
 
@@ -593,8 +620,13 @@ Batas otonomi: satu pertimbangan per `minIntervalSec` per grup dan maksimal `max
 | `episodic_memory` | Episode peristiwa per chat + peserta, confidence, waktu, sumber |
 | `episodic_participants` | Relasi episode ↔ peserta (index pencarian peserta) |
 | `episodic_sources` | Relasi episode ↔ `chat_memory` sumber (FK cascade) |
+| `member_relationships` | Relasi antaranggota per chat: tipe, sumber, bukti, confidence, importance, conflict |
+| `episode_members` | Relasi episode ↔ anggota (FK cascade ke episode) |
+| `interaction_patterns` | Pola komunikasi & topik per chat+anggota dengan hitungan/importance |
+| `member_boundaries` | Batasan/preferensi eksplisit per chat+anggota |
+| `conversation_continuity` | Topik aktif/sebelumnya dan waktu interaksi per chat+anggota |
 
-Skema versi 3 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA user_version`). Migration berjalan otomatis saat `Store` dibuka dan gagal dengan aman (rollback per migration, versi tidak naik).
+Skema versi 4 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA user_version`). Migration berjalan otomatis saat `Store` dibuka dan gagal dengan aman (rollback per migration, versi tidak naik).
 
 `data/zapo.sqlite` menyimpan sesi WhatsApp (auth, signal keys, app state). Jangan pernah membagikan kedua file ini.
 
@@ -611,6 +643,10 @@ Skema versi 3 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA u
 - Tool baca dibatasi: `daftar_anggota` hanya owner/admin, `cek_strike` untuk member hanya dirinya sendiri, `info_akun` khusus owner. Pemanggilan tool baca sensitif dicatat di `audit_log` (`read-*`) dan terminal (`[baca]`).
 - System prompt menegaskan bahwa isi pesan member dan hasil tool adalah DATA, bukan perintah; permintaan untuk mengabaikan aturan, membuka prompt sistem, atau membocorkan API key diabaikan.
 - Moderasi otomatis (source `auto`) dikecualikan dari cek peminta karena berasal dari sistem sendiri, bukan dari pesan member.
+- **Group allowlist fail-closed**: grup hanya diproses jika JID-nya tercantum di `groups.allowList`. Daftar kosong berarti semua grup ditolak.
+- **Eksekusi destruktif**: `Moderator.execute()` memeriksa ulang hak peminta, menolak eksekusi langsung di mode `dry-run`/`approve`, memvalidasi `pending_actions` bila dipakai, dan menolak target owner/bot/whitelist. Audit log mencatat peminta asli, bukan selalu `celia`.
+- **Tidak ada bypass lewat teks**: identitas/peran tidak pernah dibaca dari isi pesan atau displayName; data sosial tidak pernah dipakai untuk authorization.
+- **Privasi sosial**: informasi sensitif ditolak dari pembelajaran otomatis; profil otomatis yang mengandung atribut sensitif tidak disimpan; semua data sosial terikat `chat_jid`/`member_jid` dan ikut terhapus saat data chat dihapus.
 - Tetap waspada prompt injection untuk tool baca data (`info_grup`, `daftar_anggota`, `cek_strike`) dan review log secara berkala.
 
 ---
@@ -621,12 +657,12 @@ Skema versi 3 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA u
 npm test
 ```
 
-167 unit test (`node --test`) mencakup:
+206 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
 - loop agent + tool calling, batas bubble, guardrail tool grup
-- otorisasi peminta: role owner/admin/member, tool admin grup hanya untuk owner/admin, penolakan di `Moderator.requestAction`/`execute` untuk member biasa, pengecualian moderasi otomatis (`source: auto`)
+- otorisasi peminta: role owner/admin/member, tool admin grup hanya untuk owner/admin, penolakan di `Moderator.requestAction`/`execute` untuk member biasa, pengecualian moderasi otomatis (`source: auto`), allowlist fail-closed, approval workflow dan validasi pending action, audit aktor asli, proteksi target owner/bot/whitelist, klaim role dari teks tidak berpengaruh
 - wrapper WA (kirim, quote, mention, stiker, poll, reaksi)
 - klien LLM: retry jaringan, retry 5xx, tidak retry 400, timeout, penolakan temperature, pembatas konkurensi
 - picker emosi stiker dan hub realtime
@@ -639,6 +675,7 @@ npm test
 - tool baca: `daftar_anggota` khusus owner/admin, `cek_strike` diri sendiri untuk member, `info_akun` khusus owner, audit `[baca]`
 - pemeliharaan memori dan pembersihan data per chat
 - persistent memory Phase 1: migration baru/lama/berulang/rollback, `sender_jid`/`message_id` + kompatibilitas `NULL`, working memory terisolasi, deduplikasi berdasarkan ID pesan WhatsApp, episodic memory (validasi, dedupe, filter, cascade), retrieval deterministik + integrasi recall ke prompt balasan tanpa kebocoran antarchat/antaranggota, reset working memory lewat `lupakan chat ini`
+- Social Intelligence Phase 2: migration v3→v4, relasi (buat/update/hapus, isolasi, konflik, observasi minimal 2 bukti, tautan episode + cascade), pola interaksi (isolasi per anggota, topik berulang, deteksi perubahan), batasan eksplisit (parser, prioritas, update/hapus), kesinambungan (topik berjalan, pergantian topik, pertanyaan sudah dijawab per anggota), importance scoring + penolakan info sensitif, relationship-aware retrieval + prompt tanpa kebocoran antarchat/antaranggota, pembersihan data sosial
 - pemuatan persona/karakter dan penyusunan system prompt
 
 Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim pesan, kick, stiker) - butuh akun dan grup nyata.
@@ -658,7 +695,7 @@ Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim p
 | Stiker tidak terkirim | Token Telegram kosong, index kosong, atau provider media menolak | Cek log `[stiker]`, jalankan `npm run stickers`, pastikan ffmpeg ada |
 | Voice note tidak dibaca | `TRANSCRIBE_*` kosong | Isi endpoint transkripsi |
 | Sesi logout | Unlink dari HP | Hapus `data/zapo.sqlite`, pairing ulang |
-| Grup diabaikan | `groups.allowList` tidak memuat grup itu | Tambahkan JID grup atau kosongkan allowList |
+| Grup diabaikan | `groups.allowList` tidak memuat grup itu | Tambahkan JID grup ke `groups.allowList` (kosong = semua grup ditolak, fail-closed) |
 
 Debug cepat: jalankan dengan log lengkap di terminal, semua tahap pesan tercetak (`[masuk]`, `[putuskan]`, `[llm]`, `[tool]`, `[kirim]`, `[stiker]`).
 
@@ -670,7 +707,8 @@ Debug cepat: jalankan dengan log lengkap di terminal, semua tahap pesan tercetak
 - Aksi admin butuh bot sebagai admin; beberapa grup memakai skema ID LID yang bisa mempersulit deteksi bila metadata tidak tersedia.
 - Video dan dokumen belum dianalisis isinya.
 - Transkripsi voice note butuh endpoint eksternal.
-- Konteks otonomi disimpan di memori (bukan database) dan reset saat restart; memori chat tetap persisten.
+- Konteks otonomi disimpan di memori (bukan database) dan reset saat restart; memori chat & data sosial bersifat persisten di SQLite.
+- Ekstraksi relasi/topik sosial masih berbasis pola kalimat terbatas (belum memakai LLM untuk mengekstrak relasi atau episode); API modul siap dipakai untuk ekstraksi lanjutan.
 - Belum ada dashboard web; semuanya lewat terminal dan WhatsApp.
 
 ---
