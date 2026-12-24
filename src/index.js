@@ -25,6 +25,7 @@ import { canUseGroupAdminTools, resolveRequesterRole } from './authz.js'
 import { AutonomousMind } from './cognitive/autonomous-mind.js'
 import { GroupReporter } from './group/reporting.js'
 import { membersFromMetadata } from './group/context.js'
+import { resolveMentions } from './mentions.js'
 import {
   detectReplyToBot,
   extractText,
@@ -168,10 +169,14 @@ function scheduleBatch(key, payload) {
   if (existing) {
     existing.text = [existing.text, payload.text].filter(Boolean).join('\n')
     existing.mentioned = existing.mentioned || payload.mentioned
+    existing.mentionedJids = [
+      ...new Set([...(existing.mentionedJids || []), ...(payload.mentionedJids || [])])
+    ]
     existing.repliedToBot = existing.repliedToBot || payload.repliedToBot
     existing.quotedText = payload.quotedText || existing.quotedText
     existing.event = payload.event
     existing.metadata = payload.metadata || existing.metadata
+    existing.groupMembers = payload.groupMembers || existing.groupMembers
     if (payload.media) {
       existing.media = payload.media
       existing.mediaEvent = payload.mediaEvent || payload.event
@@ -294,8 +299,10 @@ async function respond(batch) {
     mediaEvent,
     event,
     mentioned,
+    mentionedJids = [],
     repliedToBot,
     quotedText,
+    groupMembers: batchGroupMembers = null,
     isFollowUp = false,
     correlationId = null
   } = batch
@@ -384,7 +391,8 @@ async function respond(batch) {
     senderRole,
     settings?.groupAdminTools ?? config.moderation.groupAdminTools
   )
-  const groupMembers = isGroup ? membersFromMetadata(metadata) : []
+  const groupMembers =
+    batchGroupMembers || (isGroup ? membersFromMetadata(metadata) : [])
   const groupDescription = isGroup ? metadata?.desc || '' : ''
 
   const reply = await discussion.generateReply({
@@ -403,6 +411,7 @@ async function respond(batch) {
     situation,
     isGroup,
     mentioned,
+    mentionedJids,
     repliedToBot,
     senderRole,
     canUseAdminTools,
@@ -537,7 +546,7 @@ async function handleMessage(msg) {
   const ownerMessage = ownerSelfMessage || isOwnerJid(senderJid)
 
   const ctxInfo = getContextInfo(msg.message)
-  const mentionedJid = (ctxInfo?.mentionedJid || []).map(normalizeJid).filter(Boolean)
+  const mentionedJids = (ctxInfo?.mentionedJid || []).map(normalizeJid).filter(Boolean)
   const quotedParticipant = normalizeJid(ctxInfo?.participant)
   const quotedText = ctxInfo?.quotedMessage
     ? extractText(ctxInfo.quotedMessage).trim().slice(0, 300)
@@ -547,6 +556,23 @@ async function handleMessage(msg) {
   const effectiveMedia = media || quotedMedia
   const mediaEvent = media ? msg : ctxInfo?.quotedMessage
   const senderName = msg.pushName || jidToPhone(senderJid)
+  const groupMembers = isGroup ? membersFromMetadata(metadata) : []
+  const mentionResult = resolveMentions({
+    text: text || '',
+    mentionedJids,
+    groupMembers,
+    entries: [
+      ...discussion.recent(chatJid, 50),
+      ...(store.listMemberNames?.(chatJid) || []).map((row) => ({
+        senderJid: row.jid,
+        name: row.name
+      })),
+      { senderJid, name: senderName }
+    ],
+    botJids: wa.selfJids,
+    isBot: (jid) => wa.isBot(jid),
+    botName: config.botName
+  })
 
   log(
     `[masuk]${cid} ${isGroup ? 'grup' : 'dm'} ${chatJid} dari ${senderName} (${senderJid}): ${
@@ -559,7 +585,7 @@ async function handleMessage(msg) {
     discussion.record(chatJid, {
       id: msg.key.id,
       name: ownerSelfMessage ? config.persona.ownerName || 'Pemilik akun' : senderName,
-      text: text || `[${media?.kind}]`,
+      text: text ? mentionResult.text || text : `[${media?.kind}]`,
       senderJid: ownerSelfMessage ? wa.botJid : senderJid
     })
   }
@@ -639,7 +665,7 @@ async function handleMessage(msg) {
   }
 
   const mentioned =
-    mentionedJid.some((jid) => wa.isBot(jid)) ||
+    mentionedJids.some((jid) => wa.isBot(jid)) ||
     text.toLowerCase().includes(config.botName.toLowerCase())
 
   const repliedToBot = detectReplyToBot({
@@ -689,8 +715,10 @@ async function handleMessage(msg) {
     mediaEvent,
     event: msg,
     mentioned,
+    mentionedJids,
     repliedToBot,
-    quotedText
+    quotedText,
+    groupMembers
   }
 
   if (!eligible && !activeBatch) {

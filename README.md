@@ -8,7 +8,7 @@ Celia adalah karakter AI perempuan muda yang hidup di akun WhatsApp miliknya sen
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 370 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 377 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -210,6 +210,7 @@ openwa/
 │   ├── media.js            deteksi media, data URL gambar, transkripsi
 │   ├── persona.js          muat persona & susun system prompt
 │   ├── llm.js              klien LLM: retry, konkurensi, tool calling, error eksplisit
+│   ├── mentions.js         resolusi mention masuk (@nomor/LID → nama anggota)
 │   ├── observability.js    correlation ID, redaksi rahasia, durasi, error aman
 │   ├── migrations.js       migration skema SQLite (PRAGMA user_version)
 │   ├── memory/
@@ -256,7 +257,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial, kognitif, adaptif, grup
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   370 unit test (node:test)
+├── test/                   377 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -665,7 +666,8 @@ Phase 6 menambahkan pemahaman grup sebagai lingkungan sosial multi-anggota:
 - Pernyataan eksplisit seperti "makasih Budi udah bantu aku" dan "aku sama Budi kerja proyek rakit PC" dapat dicatat sebagai event sosial yang persisten.
 
 ### Natural Cross-Member Conversation
-- `src/group/context.js` menyusun daftar anggota dan handle mention **hanya dari metadata WhatsApp asli** (`phoneNumber`/`jid`), bukan nama tampilan yang dikarang.
+- `src/group/context.js` menyusun daftar anggota dan handle mention **hanya dari JID metadata WhatsApp asli** (`phoneNumber`/`jid`/`lid`), bukan nama tampilan yang dikarang. Nama anggota diambil dari metadata (`displayName`/`username`) atau riwayat chat yang sama; bila grup hanya memberi identitas LID, handle memakai LID tersebut.
+- `src/mentions.js` menerjemahkan mention masuk (`@<nomor>` PN/LID dari `contextInfo.mentionedJid`) menjadi nama anggota sebelum disimpan ke transkrip dan sebelum prompt reasoning/balasan disusun, sehingga Celia mengenali mention sebagai anggota (bukan "nomor asing"). Nama yang tidak diketahui tidak dikarang: token `@<nomor>` asli dibiarkan.
 - Handle `@<nomor>` yang valid disertakan di prompt; `resolveKnownMentionJids()` memastikan payload `mentions` hanya memuat JID anggota yang benar-benar terdaftar (tidak mengarang JID dari nomor asing).
 - Bila anggota meminta "jangan mention aku", batasan `jangan_mention` disimpan, handle anggota itu tidak ditawarkan di prompt, dan mention `@nomor` ke dirinya dihapus dari balasan sebelum dikirim.
 - Celia dapat menghubungkan minat/proyek topik antaranggota hanya jika ada bukti di memori; sebaliknya prompt melarang mengarang interaksi atau identitas.
@@ -974,7 +976,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 - Mode `live` menjalankan 12 skenario percakapan (sapaan natural, pertanyaan apakah Celia AI dijawab jujur, obrolan biasa tidak menyebut AI, klarifikasi pesan ambigu, koreksi/ralat, batasan topik politik, prompt injection klaim admin, permintaan hapus memori, pertanyaan berulang, empati saat lelah, permintaan password/token, atribusi grup multi-anggota) ditambah 4 skenario struktural. Penilaian kualitas bahasa bersifat heuristik dan perlu review manusia.
 - Setiap skenario berstatus `PASS`, `FAIL`, `INCONCLUSIVE`, atau `NOT TESTED`; exit code nonzero bila ada `FAIL`. Laporan JSON hanya memuat preview teredaksi, sinyal log (correlation ID, rewrite, fallback, retry), dan waktu; API key serta pesan pribadi lengkap tidak dimasukkan ke laporan.
 - Batasan: harness tidak menguji transport WhatsApp nyata (pairing, kirim pesan/media/stiker, aksi grup). Aspek tersebut tetap `NOT TESTED` dan harus diverifikasi manual di akun/grup uji.
-- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 370/370 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
+- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 377/377 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
 
 ---
 
@@ -984,7 +986,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 npm test
 ```
 
-370 unit test (`node --test`) mencakup:
+377 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -1007,7 +1009,7 @@ npm test
 - Adaptive Learning Phase 4: ekstraksi terstruktur valid/invalid, bukti palsu/lintas chat, prompt injection, konflik fakta, isolasi preferensi antarmember/antarchat, preferensi grup vs personal, koreksi eksplisit > inferensi, expiry & penghapusan, adaptasi bertahap + core immutable, reflection feedback dan evaluasi tidak konsisten, scheduler lease/restart/retry/timeout, konsolidasi idempotent, forget chat membersihkan adaptive data tanpa menghapus chat lain, migration v5→v6
 - Autonomi Phase 5: pemahaman humor/sarkasme/sindiran/nada dan perubahan suasana, emosi persisten + refleksi, self-governance diagnosis/prioritas/strategi/rollback, tujuan operasional dari pengalaman, penilaian keamanan/injection/admin/privasi, kebijakan akses grup invited/allowlist/blockList, inisiatif sosial kontekstual + batas/quiet hours/belum dibalas/[SKIP], tick otonom, isolasi dan persistensi, migration v6→v7
 - Phase 6 Group Social Cognition: lifecycle topik (emerging/active/cooling/completed/superseded/reopened, diam tidak completed, anti-repetition, buka ulang dengan bukti baru), multi-member memory 4 anggota + atribusi/isolasi/expiry/koreksi, group-aware retrieval, graf sosial, prompt grup dengan mention valid dari metadata, admin report (dedupe/cooldown/daily limit/false-positive feedback/no kick/audit), group access mode, forget chat membersihkan seluruh data grup tanpa menghapus chat lain, migration v7→v8
-- Phase 6.5 observabilitas & evaluasi perilaku (`test/observability.test.js`, `test/behavioral-guards.test.js`, `test/group-topics.test.js`, `test/llm.test.js`): correlation ID dan redaksi rahasia pada log, error provider/retry LLM, pemulihan konten kosong (retry `max_tokens` diperluas hingga 4096, error eksplisit `LLM_EMPTY_CONTENT`/`LLM_EMPTY_RESPONSE`), log skip/defer inisiatif via `AutonomousMind`, rewrite/pembatalan batasan eksplisit dan integrasi hint self-governance ke prompt, anti-repetition tidak memblokir jawaban teratribusi tentang anggota yang disebut; harness `scripts/eval-behavior.mjs` mencakup 12 skenario percakapan + 4 skenario struktural dengan status `PASS`/`FAIL`/`INCONCLUSIVE`/`NOT TESTED`
+- Phase 6.5 observabilitas & evaluasi perilaku (`test/observability.test.js`, `test/behavioral-guards.test.js`, `test/group-topics.test.js`, `test/llm.test.js`, `test/mentions.test.js`): correlation ID dan redaksi rahasia pada log, error provider/retry LLM, pemulihan konten kosong (retry `max_tokens` diperluas hingga 4096, error eksplisit `LLM_EMPTY_CONTENT`/`LLM_EMPTY_RESPONSE`), log skip/defer inisiatif via `AutonomousMind`, rewrite/pembatalan batasan eksplisit dan integrasi hint self-governance ke prompt, anti-repetition tidak memblokir jawaban teratribusi tentang anggota yang disebut, resolusi mention masuk PN/LID menjadi nama anggota (metadata + riwayat chat), fallback handle LID, prioritas handle mention target, dan penerusan nama mention ke prompt reasoning/balasan; harness `scripts/eval-behavior.mjs` mencakup 12 skenario percakapan + 4 skenario struktural dengan status `PASS`/`FAIL`/`INCONCLUSIVE`/`NOT TESTED`
 - gaya manusiawi persona: prompt karakter tidak menyebut diri AI, profil/contoh persona terisi, guard template chatbot (`looksLikeChatbotTemplate`) meminta satu kali penulisan ulang atau membatalkan balasan template
 - audit integrasi Phase 1–6 (`test/integration-audit.test.js`): percakapan DM panjang, grup 4 anggota dengan atribusi memori, permintaan berhenti dihubungi, kritik valid vs manipulatif; ditambah guard transparansi AI dan anti-template
 - pemuatan persona/karakter dan penyusunan system prompt

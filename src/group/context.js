@@ -51,12 +51,15 @@ export function membersFromMetadata(metadata = null) {
 
 export function mentionHandleForMember(member) {
   if (!member) return null
-  const phoneJid =
-    member.phoneNumber ||
-    (String(member.jid || '').endsWith('@s.whatsapp.net') ? member.jid : null)
-  if (!phoneJid) return null
-  const phone = jidToPhone(phoneJid)
-  return phone ? `@${phone}` : null
+  const candidates = [member.phoneNumber, member.jid, member.lid]
+    .map(normalizeJid)
+    .filter(Boolean)
+  if (!candidates.length) return null
+  // Utamakan JID telepon; jika grup hanya memberi identitas LID, pakai LID.
+  const target =
+    candidates.find((jid) => jid.endsWith('@s.whatsapp.net')) || candidates[0]
+  const number = jidToPhone(target)
+  return number ? `@${number}` : null
 }
 
 function matchesMentionBoundary(boundary) {
@@ -82,15 +85,34 @@ export function selectMentionHandles({
   const relevant = new Set((relevantJids || []).map((jid) => String(jid).toLowerCase()))
   const blocked = []
   const candidates = []
+  const memberName = (member) => {
+    if (member?.name) return member.name
+    const variants = [member?.jid, member?.phoneNumber, member?.lid, ...(member?.variants || [])]
+      .map(normalizeJid)
+      .filter(Boolean)
+    for (const variant of variants) {
+      const name = memberNames[variant] || memberNames[variant.toLowerCase()]
+      if (name) return name
+    }
+    return jidToPhone(member?.jid)
+  }
   groupMembers.forEach((member, index) => {
     const jid = member?.jid
     if (!jid) return
-    const key = String(jid).toLowerCase()
-    const memberBoundaries = boundariesByMember[key] || []
+    const variants = [
+      ...new Set(
+        [member?.jid, member?.phoneNumber, member?.lid, ...(member?.variants || [])]
+          .map(normalizeJid)
+          .filter(Boolean)
+      )
+    ]
+    const memberBoundaries = variants.flatMap(
+      (variant) => boundariesByMember[variant.toLowerCase()] || []
+    )
     if (memberBoundaries.some(matchesMentionBoundary)) {
       blocked.push({
         jid,
-        name: member.name || memberNames[jid] || memberNames[key] || jidToPhone(jid)
+        name: memberName(member)
       })
       return
     }
@@ -98,10 +120,10 @@ export function selectMentionHandles({
     if (!handle) return
     candidates.push({
       jid,
-      name: member.name || memberNames[jid] || memberNames[key] || jidToPhone(jid),
+      name: memberName(member),
       handle,
       isAdmin: Boolean(member.isAdmin),
-      relevant: relevant.has(key) || relevant.has(String(member.phoneNumber || '').toLowerCase()),
+      relevant: variants.some((variant) => relevant.has(variant.toLowerCase())),
       index
     })
   })
@@ -149,7 +171,16 @@ export class GroupContextService {
     for (const [jid, name] of Object.entries(memberNames || {})) put(jid, name)
     for (const row of this.store.listMemberProfiles?.(chatJid) || []) put(row.member_jid, row.name)
     for (const row of this.store.listMemberNames?.(chatJid) || []) put(row.jid, row.name)
-    for (const member of groupMembers) put(member.jid, member.name)
+    for (const member of groupMembers) {
+      for (const variant of [
+        member.jid,
+        member.phoneNumber,
+        member.lid,
+        ...(member.variants || [])
+      ]) {
+        put(variant, member.name)
+      }
+    }
     return map
   }
 
@@ -166,6 +197,7 @@ export class GroupContextService {
     groupSettings = null,
     groupDescription = '',
     groupMemories = [],
+    mentionedJids = [],
     limit = 4,
     at = this.now()
   } = {}) {
@@ -217,6 +249,7 @@ export class GroupContextService {
 
     const relevantJids = [
       memberJid,
+      ...(mentionedJids || []),
       ...admins.map((admin) => admin.jid),
       ...(groupMemories || []).map((row) => row.member_jid),
       ...topicInfo.activeTopics.flatMap((topic) =>

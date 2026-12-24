@@ -26,6 +26,7 @@ import { GroupTopicManager } from './group/topics.js'
 import { GroupSocialGraph } from './group/social-graph.js'
 import { GroupContextService, formatGroupContextPrompt } from './group/context.js'
 import { isTextBlockedByBoundaries } from './social/boundaries.js'
+import { formatMentionPrompt, resolveMentions } from './mentions.js'
 import { cidTag, durationMs, redactSecrets, safeError } from './observability.js'
 
 function parseList(value) {
@@ -686,6 +687,7 @@ export class Discussion {
     situation = '',
     isGroup = false,
     mentioned = false,
+    mentionedJids = [],
     repliedToBot = false,
     senderRole = 'member',
     canUseAdminTools = false,
@@ -697,9 +699,33 @@ export class Discussion {
     correlationId = null
   }) {
     const cid = cidTag(correlationId)
-    const entries = this.workingMemory.entries(chatJid)
-    if (!entries.length && !imageDataUrl && !mediaNote) return null
-
+    const rawEntries = this.workingMemory.entries(chatJid)
+    if (!rawEntries.length && !imageDataUrl && !mediaNote) return null
+    const lastEntryIndex = rawEntries.length - 1
+    const mentionResult = resolveMentions({
+      text: lastEntryIndex >= 0 ? rawEntries[lastEntryIndex].text : '',
+      mentionedJids,
+      groupMembers,
+      entries: [
+        ...rawEntries,
+        ...(this.store?.listMemberNames?.(chatJid) || []).map((row) => ({
+          senderJid: row.jid,
+          name: row.name
+        }))
+      ],
+      botJids: Array.isArray(this.wa?.selfJids)
+        ? this.wa.selfJids
+        : [this.wa?.botJid].filter(Boolean),
+      isBot: typeof this.wa?.isBot === 'function' ? (jid) => this.wa.isBot(jid) : null,
+      botName: this.config.botName
+    })
+    const mentionPrompt = formatMentionPrompt(mentionResult.mentions)
+    const entries =
+      lastEntryIndex >= 0 && mentionResult.text !== rawEntries[lastEntryIndex].text
+        ? rawEntries.map((entry, index) =>
+            index === lastEntryIndex ? { ...entry, text: mentionResult.text } : entry
+          )
+        : rawEntries
     const transcript = entries.map((e) => `${e.name}: ${e.text}`).join('\n').slice(-6000)
     const styleEntries = entries.filter((entry) => entry.name !== this.config.botName).slice(-20)
     const styleRow = this.store?.getStyleRow?.(chatJid) ?? null
@@ -825,6 +851,7 @@ export class Discussion {
             groupSettings,
             groupDescription,
             groupMemories: memoryResult.groupMemories || [],
+            mentionedJids: mentionResult.mentions.map((item) => item.jid),
             limit: socialMaxItems,
             at: Math.floor(Date.now() / 1000)
           })
@@ -881,6 +908,7 @@ export class Discussion {
           governanceHints,
           socialTone,
           initiative,
+          mentionPrompt,
           usageContext
         })
       : null
@@ -969,6 +997,7 @@ export class Discussion {
         planPrompt,
         initiativePrompt,
         governancePrompt,
+        mentionPrompt,
         securityPrompt,
         allowSkip,
         isReplyToBot,
@@ -991,6 +1020,7 @@ export class Discussion {
         governancePrompt,
         `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
         transcript,
+        mentionPrompt,
         socialTonePrompt,
         summary ? `\n[Ringkasan percakapan sebelumnya]: ${summary}` : '',
         socialPrompt ? `\n${socialPrompt}` : '',

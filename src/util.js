@@ -146,7 +146,7 @@ export function mentionTag(jid) {
 export function extractMentionTargets(text = '') {
   const seen = new Set()
   const out = []
-  for (const match of String(text).matchAll(/@(\d{5,16})(?:@([a-z.]+))?/gi)) {
+  for (const match of String(text).matchAll(/@(\d{5,20})(?:@([a-z.]+))?/gi)) {
     const number = match[1]
     const server = match[2] || null
     const key = `${number}@${server || ''}`
