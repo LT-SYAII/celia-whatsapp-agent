@@ -8,7 +8,7 @@ Celia adalah karakter AI perempuan muda yang hidup di akun WhatsApp miliknya sen
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 350 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 352 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -253,7 +253,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial, kognitif, adaptif, grup
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   350 unit test (node:test)
+├── test/                   352 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -433,7 +433,7 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `groups.accessMode` | `invited` | `invited` (grup tempat Celia diundang boleh berinteraksi) atau `allowlist` (hanya `groups.allowList`, fail-closed) |
 | `groups.allowList` | `[]` | JID grup yang diizinkan eksplisit; dipakai di mode `allowlist` (atau sebagai daftar eksplisit di mode `invited`) |
 | `groups.blockList` | `[]` | JID grup/kontak yang selalu ditolak |
-| `telegram.stickerSets` | `["marinkitagawas2"]` | Nama set stiker Telegram |
+| `telegram.stickerSets` | `["marinkitagawas2", "p_uNBehWg2Xu0DimYicdiC_by_SigStick7Bot", "ws_L2B4J_by_SoylanetAI_bot", "FrierenAnim", "MeguminKS", "Forger_Anya", "GSSipm"]` | Nama set stiker Telegram (Marin Kitagawa, Hiura Mihate, Frieren, Megumin, Anya Forger, Hu Tao) |
 | `telegram.maxPerSet` | `120` | Batas stiker per set |
 | `llm.maxTokens` | `2048` | Token maksimal balasan |
 | `llm.temperature` | `0.8` | Kreativitas balasan |
@@ -711,7 +711,16 @@ Prompt grup menyertakan secara terbatas:
 
 ## Stiker anime
 
-Sumber stiker: Telegram Bot API.
+Sumber stiker: Telegram Bot API. Library Celia mencakup beberapa set anime (bukan hanya Marin Kitagawa):
+- `marinkitagawas2` — Marin Kitagawa
+- `p_uNBehWg2Xu0DimYicdiC_by_SigStick7Bot` — Hiura Mihate
+- `ws_L2B4J_by_SoylanetAI_bot` — Hiura Mihate
+- `FrierenAnim` — Frieren
+- `MeguminKS` — Megumin
+- `Forger_Anya` — Anya Forger
+- `GSSipm` — Hu Tao
+
+Daftar set dapat diubah di `config/config.json` pada `telegram.stickerSets`; maksimal stiker per set diatur `telegram.maxPerSet` (default 120). Jika daftar set berubah, `StickerLibrary.ensureSynced()` otomatis melakukan sync ulang tanpa menunggu cache 24 jam.
 
 ```bash
 npm run stickers
@@ -722,9 +731,11 @@ Prosesnya:
 2. Lewati stiker `.tgs` (Lottie, tidak bisa dikonversi).
 3. Unduh file lewat `getFile`.
 4. Konversi dengan ffmpeg ke **WebP 512×512, <100KB** (kualitas diturunkan otomatis bila terlalu besar).
-5. Simpan ke `data/stickers/` + `index.json` berisi emoji tiap stiker.
+5. Simpan ke `data/stickers/<nama-set>/` + `index.json` berisi emoji dan nama set tiap stiker.
 
-Saat percakapan, tool `kirim_stiker(emosi)` memilih stiker yang emojinya cocok dengan emosi (senang, sedih, marah, kaget, lucu, sayang, bingung, malu, kesal, semangat), lalu mengirim lewat `client.message.send(jid, { type: 'sticker', media, mimetype: 'image/webp' })`.
+Saat percakapan, tool `kirim_stiker(emosi)` memilih stiker dari gabungan semua set: utamakan tag emosi hasil `npm run tag-stickers`, lalu kecocokan emoji dengan emosi (senang, sedih, marah, kaget, lucu, sayang, bingung, malu, kesal, semangat), lalu fallback acak. Stiker dikirim lewat `client.message.send(jid, { type: 'sticker', media, mimetype: 'image/webp' })`.
+
+> Set stiker adalah pack publik buatan pengguna di Telegram; ketersediaan atau isi pack bisa berubah di luar kendali repo ini. Jika satu set gagal diunduh, `npm run stickers` mencatat peringatan dan tetap lanjut ke set lain.
 
 > Pengiriman stiker via socket zapo sudah diimplementasikan sesuai tipe `WaSendStickerMessage`, tetapi pengujian live di WhatsApp tergantung akun Anda. `persona.stickerOnEveryReply: true` memudahkan pengujian: setiap balasan juga mengirim stiker dan hasilnya terlihat di log `[stiker]` atau error.
 
@@ -941,7 +952,7 @@ Skema versi 8 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA u
 npm test
 ```
 
-350 unit test (`node --test`) mencakup:
+352 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -949,7 +960,7 @@ npm test
 - otorisasi peminta: role owner/admin/member, tool admin grup hanya untuk owner/admin, penolakan di `Moderator.requestAction`/`execute` untuk member biasa, pengecualian moderasi otomatis (`source: auto`), allowlist fail-closed, approval workflow dan validasi pending action, audit aktor asli, proteksi target owner/bot/whitelist, klaim role dari teks tidak berpengaruh
 - wrapper WA (kirim, quote, mention, stiker, poll, reaksi)
 - klien LLM: retry jaringan, retry 5xx, tidak retry 400, timeout, penolakan temperature, pembatas konkurensi
-- picker emosi stiker dan hub realtime
+- picker emosi stiker (termasuk sync ulang saat daftar set berubah) dan hub realtime
 - pembelajaran gaya chat (agregat `chat_style`, profil dari DB, catatan refleksi)
 - ringkasan konteks, profil member, anti-ulang prompt, dan deteksi koreksi
 - resolusi timezone dari kode negara

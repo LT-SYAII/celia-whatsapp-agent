@@ -65,7 +65,7 @@ export function shouldSendSticker({
  * stiker WhatsApp (512x512, WebP < 100KB) memakai ffmpeg.
  */
 export class StickerLibrary {
-  constructor({ token = '', dir = '', sets = [], maxPerSet = 40, logger = console } = {}) {
+  constructor({ token = '', dir = '', sets = [], maxPerSet = 120, logger = console } = {}) {
     this.token = token
     this.dir = dir
     this.sets = sets
@@ -94,6 +94,14 @@ export class StickerLibrary {
 
   async ensureSynced({ maxAgeMs = 24 * 60 * 60 * 1000 } = {}) {
     if (!this.enabled) return this.index
+    const configured = [...(this.sets || [])].map(String).sort()
+    const indexed = [...(this.index?.sets || [])].map(String).sort()
+    const sameSets =
+      configured.length === indexed.length &&
+      configured.every((set, index) => set === indexed[index])
+    // Kalau daftar set di config berubah, segera sync agar set baru terunduh
+    // tanpa menunggu cache 24 jam.
+    if (!sameSets) return this.sync()
     if (this.index.updatedAt && Date.now() - this.index.updatedAt < maxAgeMs) return this.index
     return this.sync()
   }

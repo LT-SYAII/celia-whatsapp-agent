@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { emojiForEmotion, pickStickerFromIndex, shouldSendSticker } from '../src/stickers.js'
+import {
+  StickerLibrary,
+  emojiForEmotion,
+  pickStickerFromIndex,
+  shouldSendSticker
+} from '../src/stickers.js'
 
 test('shouldSendSticker mengirim stiker saat lawan kirim stiker', () => {
   assert.equal(shouldSendSticker({ mediaKind: 'sticker' }), true)
@@ -42,4 +47,62 @@ test('pickStickerFromIndex mengutamakan tag emosi hasil vision', () => {
 test('pickStickerFromIndex fallback saat emosi tidak punya stiker', () => {
   const index = { all: [{ file: 'a.webp', emoji: '😀' }] }
   assert.equal(pickStickerFromIndex(index, 'marah', () => 0).file, 'a.webp')
+})
+
+test('ensureSynced langsung sync bila daftar set stiker di config berubah', async () => {
+  const dir = '/tmp/opencode/sticker-test-' + Date.now()
+  const library = new StickerLibrary({
+    token: 'token',
+    dir,
+    sets: ['marinkitagawas2', 'FrierenAnim'],
+    maxPerSet: 120
+  })
+  library.index = {
+    updatedAt: Date.now(),
+    sets: ['marinkitagawas2'],
+    all: [{ file: 'lama.webp', set: 'marinkitagawas2', emoji: '😀' }]
+  }
+  let synced = 0
+  library.sync = async () => {
+    synced += 1
+    library.index = {
+      updatedAt: Date.now(),
+      sets: ['marinkitagawas2', 'FrierenAnim'],
+      all: [
+        { file: 'lama.webp', set: 'marinkitagawas2', emoji: '😀' },
+        { file: 'baru.webp', set: 'FrierenAnim', emoji: '😌' }
+      ]
+    }
+    return library.index
+  }
+  const result = await library.ensureSynced()
+  assert.equal(synced, 1)
+  assert.equal(result.all.length, 2)
+  assert.deepEqual(
+    result.sets.sort(),
+    ['FrierenAnim', 'marinkitagawas2'].sort()
+  )
+
+  // Setelah set sama dan masih segar, tidak sync ulang.
+  await library.ensureSynced()
+  assert.equal(synced, 1)
+})
+
+test('ensureSynced menganggap perubahan urutan set sama, tetapi set berbeda memicu sync', async () => {
+  const library = new StickerLibrary({
+    token: 'token',
+    dir: '/tmp/opencode/sticker-test-order-' + Date.now(),
+    sets: ['b', 'a']
+  })
+  library.index = { updatedAt: Date.now(), sets: ['a', 'b'], all: [] }
+  let synced = 0
+  library.sync = async () => {
+    synced += 1
+    return library.index
+  }
+  await library.ensureSynced()
+  assert.equal(synced, 0)
+  library.sets = ['a', 'c']
+  await library.ensureSynced()
+  assert.equal(synced, 1)
 })

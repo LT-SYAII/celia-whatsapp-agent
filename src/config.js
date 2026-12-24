@@ -151,7 +151,15 @@ const DEFAULTS = {
   },
   telegram: {
     token: '',
-    stickerSets: ['marinkitagawas2'],
+    stickerSets: [
+      'marinkitagawas2',
+      'p_uNBehWg2Xu0DimYicdiC_by_SigStick7Bot',
+      'ws_L2B4J_by_SoylanetAI_bot',
+      'FrierenAnim',
+      'MeguminKS',
+      'Forger_Anya',
+      'GSSipm'
+    ],
     maxPerSet: 120
   },
   llm: {
