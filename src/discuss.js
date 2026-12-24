@@ -22,6 +22,7 @@ import { isSensitiveInfo } from './social/text.js'
 import { analyzeSocialTone, formatTonePrompt } from './social/tone.js'
 import { SocialInitiativeEngine } from './social/initiative.js'
 import { SelfGovernance } from './cognitive/self-governance.js'
+import { SelfState } from './cognitive/self-state.js'
 import { GroupTopicManager } from './group/topics.js'
 import { GroupSocialGraph } from './group/social-graph.js'
 import { GroupContextService, formatGroupContextPrompt } from './group/context.js'
@@ -190,6 +191,13 @@ export class Discussion {
     this.extractor =
       this.learning?.extractor ||
       new SemanticExtractor({ llm: this.llm, config: this.config })
+    this.selfState = new SelfState({
+      store: this.store,
+      config: this.config,
+      mood: this.mood,
+      goals: this.cognitive?.goals || null,
+      topics: this.groupTopics
+    })
     this.botSentIds = new Set()
     this.lastReplyAt = new Map()
     this.lastAttemptAt = new Map()
@@ -223,6 +231,20 @@ export class Discussion {
       return
     }
     this.workingMemory.append(chatJid, { ...entry, senderJid, role })
+
+    if (role !== 'assistant') {
+      try {
+        this.selfState?.observe({
+          chatJid,
+          senderJid,
+          senderName: entry.name || null,
+          text: entry.text || '',
+          isGroup: String(chatJid).endsWith('@g.us')
+        })
+      } catch (e) {
+        log(`[keadaan] gagal memperbarui keadaan diri: ${safeError(e)}`)
+      }
+    }
 
     if (this.social && entry?.text && !this.wa.isBot(senderJid)) {
       try {
@@ -580,6 +602,7 @@ export class Discussion {
     )
     times.push(at)
     this.replyTimes.set(chatJid, times)
+    this.selfState?.noteAction({ chatJid, kind: 'sticker', at })
   }
 
   #applyShortSlang(text, profile) {
@@ -606,7 +629,7 @@ export class Discussion {
     sent.push(reply.replace(/\s+/g, ' ').slice(0, 120))
     while (sent.length > 8) sent.shift()
     this.recentSent.set(chatJid, sent)
-
+    this.selfState?.noteAction({ chatJid, kind: 'text' })
     log(`[llm]${cid} ${chatJid}: balasan ${reply.length} karakter`)
     return reply.slice(0, 8000)
   }
@@ -769,6 +792,7 @@ export class Discussion {
     const feedback = this.#feedback(chatJid)
     const feedbackMood = this.feedbackMood(chatJid)
     const moodPrompt = this.mood?.formatPrompt?.(chatJid) || ''
+    const selfStatePrompt = this.selfState?.formatPrompt({ chatJid }) || ''
     const recentSent = this.recentSent.get(chatJid) || []
     const usageContext = { chatJid, purpose: 'reply', correlationId }
 
@@ -936,6 +960,7 @@ export class Discussion {
           socialTone,
           initiative,
           mentionPrompt,
+          selfStatePrompt,
           usageContext
         })
       : null
@@ -1025,6 +1050,7 @@ export class Discussion {
         initiativePrompt,
         governancePrompt,
         mentionPrompt,
+        selfStatePrompt,
         securityPrompt,
         allowSkip,
         isReplyToBot,
@@ -1045,6 +1071,7 @@ export class Discussion {
       promptText = [
         initiativePrompt,
         governancePrompt,
+        selfStatePrompt,
         `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
         transcript,
         mentionPrompt,

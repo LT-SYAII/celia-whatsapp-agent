@@ -111,6 +111,7 @@ export class CognitiveEngine {
     socialTone = null,
     initiative = null,
     mentionPrompt = '',
+    selfStatePrompt = '',
     attempt
   }) {
     const boundaries = memoryResult?.boundaries || []
@@ -253,6 +254,7 @@ export class CognitiveEngine {
     }
 
     const user = [
+      selfStatePrompt || '',
       '<data_percakapan>',
       summarizeEntries(entries, 10) || '(tidak ada riwayat)',
       `Pesan terakhir dari ${senderName}${groupName ? ` di grup "${groupName}"` : ''}: ${String(text || '').slice(0, 1000)}`,
@@ -289,6 +291,7 @@ export class CognitiveEngine {
     socialTone = null,
     initiative = null,
     mentionPrompt = '',
+    selfStatePrompt = '',
     usageContext
   }) {
     let raw = null
@@ -319,6 +322,7 @@ export class CognitiveEngine {
               socialTone,
               initiative,
               mentionPrompt,
+              selfStatePrompt,
               attempt: iterations
             }),
             maxTokens: this.maxTokens,
@@ -381,6 +385,7 @@ export class CognitiveEngine {
     socialTone = null,
     initiative = null,
     mentionPrompt = '',
+    selfStatePrompt = '',
     usageContext = null
   } = {}) {
     if (!chatJid) throw new Error('chatJid wajib diisi untuk cognitive analyze')
@@ -413,6 +418,7 @@ export class CognitiveEngine {
       socialTone,
       initiative,
       mentionPrompt,
+      selfStatePrompt,
       usageContext
     })
 

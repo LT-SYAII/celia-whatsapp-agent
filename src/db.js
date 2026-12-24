@@ -2670,7 +2670,8 @@ export class Store {
         style: Number(db.prepare('DELETE FROM chat_style WHERE chat_jid = ?').run(chatJid).changes),
         feedback: Number(db.prepare('DELETE FROM chat_feedback WHERE chat_jid = ?').run(chatJid).changes),
         reminders: Number(db.prepare('DELETE FROM reminders WHERE chat_jid = ?').run(chatJid).changes),
-        mood: Number(db.prepare('DELETE FROM chat_mood WHERE chat_jid = ?').run(chatJid).changes)
+        mood: Number(db.prepare('DELETE FROM chat_mood WHERE chat_jid = ?').run(chatJid).changes),
+        selfState: Number(db.prepare('DELETE FROM kv WHERE k = ?').run(`self_state:${chatJid}`).changes)
       }
       db.exec('COMMIT')
       return result

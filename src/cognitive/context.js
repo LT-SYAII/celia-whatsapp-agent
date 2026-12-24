@@ -85,6 +85,7 @@ export class CognitiveContextBuilder {
     initiativePrompt = '',
     governancePrompt = '',
     mentionPrompt = '',
+    selfStatePrompt = '',
     securityPrompt = '',
     allowSkip = false,
     isReplyToBot = false,
@@ -110,6 +111,7 @@ export class CognitiveContextBuilder {
     sectionsMap.set('boundaries', boundaryText)
 
     const conversationParts = [
+      selfStatePrompt ? `\n${clean(selfStatePrompt)}` : '',
       `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
       '<data_percakapan>',
       clean(transcript) || '(tidak ada transkrip)',

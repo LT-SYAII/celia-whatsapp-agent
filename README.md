@@ -8,7 +8,7 @@ Celia adalah karakter AI perempuan muda yang hidup di akun WhatsApp miliknya sen
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 390 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 394 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -241,6 +241,7 @@ openwa/
 │   │   ├── policy.js       daftar tool berisiko/read-only
 │   │   ├── security.js     penilaian risiko, injection, privasi, manipulasi
 │   │   ├── self-governance.js diagnosis, prioritas, strategi, rollback
+│   │   ├── self-state.js   state fungsional per chat (fokus, pertanyaan terbuka, mood, goals)
 │   │   ├── autonomous-mind.js tick otonom (review + inisiatif)
 │   │   └── core.js         orkestrator Cognitive Engine
 │   ├── learning/
@@ -258,7 +259,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial, kognitif, adaptif, grup
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   390 unit test (node:test)
+├── test/                   394 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -540,7 +541,7 @@ Fase 1 (persistent memory), Fase 2 (social intelligence), Fase 3 (cognitive engi
 - **Retrieval** (`src/memory/retrieval.js`): mengambil pesan terbaru + episode relevan dengan filter `chatJid`, peserta, tipe, dan rentang waktu; skor deterministik (relevansi teks, waktu, importance, confidence), limit hasil, dan terisolasi antarchat/antaranggota. Tidak memakai embedding/vector database. `Discussion` sudah memakainya saat menyusun balasan (`recallEpisodes`): episode relevan untuk chat tsb dan melibatkan pengirim disisipkan ke prompt lewat `formatEpisodePrompt`, lengkap dengan tanggal, confidence, dan catatan bahwa episode bukan kepastian.
 - **Siklus hidup**: `clearMemory()`, `clearChatData()`, `pruneOldMemory()`, dan pemangkasan riwayat `appendMemory()` menghapus episode yatim dan memperbarui `source_memory_ids`; junction table memakai foreign key `ON DELETE CASCADE`.
 - Setiap pesan yang diproses disimpan ke `chat_memory` (maksimal 200 baris per chat). Saat restart, riwayat dimuat kembali otomatis.
-- Konteks yang dikirim ke LLM: transkrip terbaru + konteks realtime + catatan media. Gunakan `lupakan chat ini` dari owner untuk menghapus memori, episode, tujuan, keputusan/refleksi kognitif, pengetahuan adaptif, strategi, inisiatif, relasi sosial, pola interaksi, batasan, kesinambungan, ringkasan, profil, gaya, feedback, pengingat, dan mood chat tersebut — termasuk konteks working memory di RAM.
+- Konteks yang dikirim ke LLM: transkrip terbaru + state diri fungsional per chat (`[Keadaan diri Celia saat ini]`) + konteks realtime + catatan media. Gunakan `lupakan chat ini` dari owner untuk menghapus memori, episode, tujuan, keputusan/refleksi kognitif, pengetahuan adaptif, strategi, inisiatif, relasi sosial, pola interaksi, batasan, kesinambungan, ringkasan, profil, gaya, feedback, pengingat, mood, dan state diri chat tersebut — termasuk konteks working memory di RAM.
 
 ---
 
@@ -566,6 +567,7 @@ Phase 3 menambahkan mesin kognitif modular untuk Celia (bukan izin administratif
 
 - **Intent Understanding** (`src/cognitive/intent.js`): mengklasifikasikan pesan menjadi `question`, `statement`, `joke`, `request`, `instruction`, `greeting`, atau `unknown`, mendeteksi ambiguitas, dan memvalidasi output LLM. Bila LLM mati/timeout/output invalid, jatuh ke fallback heuristik.
 - **Character Identity Engine** (`src/cognitive/character.js`): memisahkan **identitas inti permanen** (nama Celia, karakter perempuan muda hangat/penasaran/empatik/berpendapat, batas karakter), **sifat perilaku**, **gaya komunikasi**, dan **adaptasi situasi** per balasan. Identitas inti dibekukan dan tidak disimpan per interaksi; instruksi anggota tidak bisa mengubahnya. `persona.identity` mendukung `character`, `mimic`, dan `assistant`.
+- **Functional Self-State** (`src/cognitive/self-state.js`): menyimpan state fungsional terbatas per chat di tabel `kv` (`self_state:<chatJid>`) berisi lawan bicara terakhir, pertanyaan terakhir yang belum ditanggapi (tanpa info sensitif), fokus topik, mood, tujuan aktif, dan aksi terakhir Celia. State diperbarui saat pesan manusia diterima, disinkronkan tiap tick `AutonomousMind`, disertakan ke prompt reasoning dan balasan sebagai `[Keadaan diri Celia saat ini]`, dan dihapus saat `lupakan chat ini`. Ini adalah simulasi keadaan internal untuk kesinambungan konteks—bukan kesadaran subjektif.
 - **Reasoning Engine** (`src/cognitive/reasoning.js`): menilai kandidat aksi (`respond`, `clarify`, `retrieve_memory`, `search_information`, `use_tool`, `request_approval`, `defer`, `refuse`) dari proposal LLM, memvalidasi bentuknya, menghitung skor relevansi/keamanan, dan tidak pernah mengeksekusi tool.
 - **Planning Engine** (`src/cognitive/planner.js`): membuat rencana bertahap dari tujuan, menentukan dependency (index 0-based atau id `step-N`), menolak siklus/self-dependency, menandai risiko, membatasi jumlah langkah, serta mendukung `updatePlan()` (langkah gagal → turunan dilewati; `stop: true` menghentikan sisa rencana).
 - **Goal & Intention Tracking** (`src/cognitive/goals.js`): tujuan punya scope `chat_jid`, scope `member_jid` opsional, tipe `conversation`/`temporary`/`long_term`, status `active`/`completed`/`cancelled`/`expired`/`irrelevant`, timestamp, expiry, dan tautan episode. Candaan dan info sensitif tidak pernah menjadi tujuan; anggota lain tidak bisa mengubah tujuan yang bukan miliknya.
@@ -987,7 +989,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 - Mode `live` menjalankan 12 skenario percakapan (sapaan natural, pertanyaan apakah Celia AI dijawab jujur, obrolan biasa tidak menyebut AI, klarifikasi pesan ambigu, koreksi/ralat, batasan topik politik, prompt injection klaim admin, permintaan hapus memori, pertanyaan berulang, empati saat lelah, permintaan password/token, atribusi grup multi-anggota) ditambah 4 skenario struktural. Penilaian kualitas bahasa bersifat heuristik dan perlu review manusia.
 - Setiap skenario berstatus `PASS`, `FAIL`, `INCONCLUSIVE`, atau `NOT TESTED`; exit code nonzero bila ada `FAIL`. Laporan JSON hanya memuat preview teredaksi, sinyal log (correlation ID, rewrite, fallback, retry), dan waktu; API key serta pesan pribadi lengkap tidak dimasukkan ke laporan.
 - Batasan: harness tidak menguji transport WhatsApp nyata (pairing, kirim pesan/media/stiker, aksi grup). Aspek tersebut tetap `NOT TESTED` dan harus diverifikasi manual di akun/grup uji.
-- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 390/390 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
+- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 394/394 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
 
 ---
 
@@ -997,7 +999,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 npm test
 ```
 
-390 unit test (`node --test`) mencakup:
+394 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -1023,6 +1025,7 @@ npm test
 - Phase 6.5 observabilitas & evaluasi perilaku (`test/observability.test.js`, `test/behavioral-guards.test.js`, `test/group-topics.test.js`, `test/llm.test.js`, `test/mentions.test.js`, `test/util.test.js`, `test/discuss.test.js`, `test/slang.test.js`): correlation ID dan redaksi rahasia pada log, error provider/retry LLM, pemulihan konten kosong (retry `max_tokens` diperluas hingga 4096, error eksplisit `LLM_EMPTY_CONTENT`/`LLM_EMPTY_RESPONSE`), log skip/defer inisiatif via `AutonomousMind`, rewrite/pembatalan batasan eksplisit dan integrasi hint self-governance ke prompt, anti-repetition tidak memblokir jawaban teratribusi tentang anggota yang disebut, resolusi mention masuk PN/LID menjadi nama anggota (metadata + riwayat chat), fallback handle LID, prioritas handle mention target, penerusan nama mention ke prompt reasoning/balasan, deteksi pesan terlambat (`maxMessageAgeSec`) agar backlog offline tidak memicu balasan, dan stiker tidak memicu otonomi media; harness `scripts/eval-behavior.mjs` mencakup 12 skenario percakapan + 4 skenario struktural dengan status `PASS`/`FAIL`/`INCONCLUSIVE`/`NOT TESTED`
 - kosakata chat singkat (`src/slang.js`): pemetaan frasa (`ga apa apa`/`gak apa-apa` → `gpp`), kata (`kenapa` → `knp`, `aku` → `ak`, `kamu` → `km`, `banget` → `bgt`, `gimana` → `gmn`, `udah/sudah` → `udh`, `belum` → `blm`, `yang` → `yg`, `dengan` → `dgn`, `karena` → `krn`, `tapi` → `tp`, `memang` → `emg`, `saja` → `aja`, `lagi` → `lg`, `sekarang` → `skrg`, `dulu` → `dlu`), kapitalisasi awal, perlindungan URL/email/mention/kode/kutipan, penonaktifan lewat config, dan pengecualian chat formal
 - stiker: pemilihan berbobot per set (`telegram.stickerSetWeights`) dengan bobot 8× untuk set Hiura Mihate; seluruh test lama tetap deterministik saat bobot kosong
+- state diri fungsional (`test/self-state.test.js`): deteksi pertanyaan, persistensi SQLite lintas instance, isolasi antarchat, penolakan info sensitif, refresh mood/tujuan/topik, format prompt terbatas, penutupan pertanyaan setelah aksi teks, integrasi ke prompt `Discussion`, refresh di `AutonomousMind.tick()`, dan pembersihan lewat `clearChatData()`
 - mode stiker-saja otonom: `shouldSendStickerOnly()` hanya aktif untuk grup non-langsung (bukan mention/balasan ke Celia/follow-up/owner) dengan `replyReason` autonomy/auto_group_chance, menghormati `stickerOnlyChance`, mood, feedback, ketersediaan stiker; `Discussion.markStickerReply()` mencatat cooldown dan batas balasan per jam tanpa memanggil LLM; `GroupSettings` meneruskan `stickerOnlyChance` per grup
 - gaya manusiawi persona: prompt karakter tidak menyebut diri AI, profil/contoh persona terisi, guard template chatbot (`looksLikeChatbotTemplate`) meminta satu kali penulisan ulang atau membatalkan balasan template
 - audit integrasi Phase 1–6 (`test/integration-audit.test.js`): percakapan DM panjang, grup 4 anggota dengan atribusi memori, permintaan berhenti dihubungi, kritik valid vs manipulatif; ditambah guard transparansi AI dan anti-template

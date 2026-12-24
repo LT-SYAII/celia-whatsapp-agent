@@ -94,6 +94,16 @@ export class AutonomousMind {
         }
       }
 
+      const selfStates = []
+      for (const chatJid of chatJids.slice(0, 10)) {
+        try {
+          const state = this.discussion?.selfState?.refresh({ chatJid, at: now })
+          if (state) selfStates.push(state)
+        } catch (error) {
+          log(`[otonomi] gagal memperbarui keadaan diri di ${chatJid}: ${safeError(error)}`)
+        }
+      }
+
       for (const chatJid of chatJids) {
         if (initiatives >= maxInitiatives) break
         if (!this.initiative) break
@@ -138,6 +148,7 @@ export class AutonomousMind {
         chats: chatJids.length,
         initiatives,
         reviews: reviewResults.length,
+        selfStates: selfStates.length,
         prunedKnowledge
       }
     } finally {
