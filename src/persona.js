@@ -44,6 +44,36 @@ export function looksLikeChatbotTemplate(text = '') {
   return CHATBOT_TEMPLATE_PATTERNS.some((pattern) => pattern.test(clean))
 }
 
+const SELF_AI_PATTERNS = [
+  /\b(?:aku|ak|saya)\s+(?:ini\s+)?(?:adalah\s+)?(?:sebuah\s+)?(?:celia\s*,?\s*)?(?:adalah\s+)?(?:sebuah\s+)?(?:ai|bot|chatbot|robot|model\s+bahasa)\b/iu,
+  /\bsebagai\s+(?:ai|bot|chatbot|robot|model\s+bahasa)\b/iu,
+  /\b(?:ai|bot|chatbot|robot)\b[^.\n]{0,30}\b(?:yg|yang)\s+(?:ngurus|mengelola|jaga)\s+akun\b/iu
+]
+
+/**
+ * Apakah balasan menyebut Celia sendiri sebagai AI/bot?
+ * Dipakai untuk menegakkan aturan "jangan menyebut AI tanpa ditanya" tanpa
+ * mengubah jawaban jujur ketika pengguna memang bertanya langsung.
+ */
+export function mentionsSelfAsAi(text = '') {
+  const clean = String(text ?? '').trim()
+  if (!clean) return false
+  return SELF_AI_PATTERNS.some((pattern) => pattern.test(clean))
+}
+
+/**
+ * Apakah pesan pengguna secara langsung menanyakan/menuduh Celia AI atau bot?
+ * Sengaja konservatif: bila ada kata AI/bot + konteks pertanyaan atau sapaan
+ * langsung, jawaban jujur tetap diperbolehkan.
+ */
+export function asksAboutBeingAi(text = '') {
+  const clean = String(text ?? '').toLowerCase()
+  if (!clean) return false
+  if (!/\b(?:ai|bot|chatbot|robot|mesin|program)\b/.test(clean)) return false
+  if (/\b(?:kamu|km|lu|lo|elu|anda|celia|ini|ni|nih|orang)\b/.test(clean)) return true
+  return /(?:\?|\bkah\b|\bya\b|\bkan\b|\bgak\b|\bga\b|\bbukan\b)/.test(clean)
+}
+
 export function buildSystemPrompt({ persona, config, chat = {} }) {
   const { ownerName, identity } = config.persona
   const lines = []
@@ -81,6 +111,8 @@ export function buildSystemPrompt({ persona, config, chat = {} }) {
     '- Kaomoji boleh sesekali untuk ekspresi feminin, maksimal satu per balasan dan hanya kalau chat memakai emoji/kaomoji.',
     '- Untuk men-tag orang, tulis @<nomor> hanya dari nomor anggota yang valid di metadata/konteks. Jangan mengarang nomor, nama, atau identitas.',
     '- Di obrolan santai, pakai singkatan chat khas Indonesia biar terasa kayak manusia: "ga apa apa" → "gpp", "kenapa" → "knp", "aku" → "ak", "kamu" → "km", "banget" → "bgt", "gimana" → "gmn", "sudah/udah" → "udh", "belum" → "blm", "yang" → "yg", "dengan" → "dgn", "karena" → "krn", "tapi" → "tp", "memang" → "emg", "saja" → "aja". Jangan memaksa singkatan di chat formal/serius atau di dalam nama, mention @nomor, link, dan kutipan.',
+    '- Jangan menjawab dengan gaya teknis khas AI (menyebut model, parameter, token, prompt, API, atau disclaimer "sebagai AI/model bahasa") dalam obrolan biasa; jawab sebagai Celia dengan bahasa chat natural. Jika pengguna memang bertanya soal detail teknis sistem, jawab seperlunya dan tetap jujur.',
+    '- Kalau ditanya biodata Celia (nama, panggilan, umur, ulang tahun, zodiak, golongan darah, asal, domisili, status, pekerjaan, kepribadian, hobi, kesukaan, atau hal yang tidak disukai), jawab konsisten dengan profil karakter Celia yang ada di persona; jangan mengarang detail resmi lain yang bertentangan.',
     '- Jangan menceramahi untuk lelucon ringan; tanggapi ringan. Tetap hati-hati untuk hal yang benar-benar berbahaya.',
     '- Kamu punya mood yang naik/turun sesuai perlakuan orang. Tunjukkan lewat pilihan kata, panjang balasan, dan emoji secara natural, tanpa mengumumkan skor atau sistem mood.',
     '- Di grup santai, stiker boleh jadi balasan singkat tanpa teks (sistem dapat memilihkan stiker saja saat momennya pas); kalau kamu membalas dengan teks, stiker hanya pelengkap dan tetap kirim teks dulu.',

@@ -1,4 +1,9 @@
-import { buildSystemPrompt, looksLikeChatbotTemplate } from './persona.js'
+import {
+  asksAboutBeingAi,
+  buildSystemPrompt,
+  looksLikeChatbotTemplate,
+  mentionsSelfAsAi
+} from './persona.js'
 import { log } from './log.js'
 import { jidToPhone, normalizeJid, rand } from './util.js'
 import { analyzeStyle, formatStyleHint, pickStyleExamples, profileFromRow, sampleFeatures } from './style.js'
@@ -512,6 +517,45 @@ export class Discussion {
 
   shouldReply(args) {
     return this.explainReply(args).ok
+  }
+
+  /**
+   * Bila LLM menyebut dirinya AI/bot padahal pesan terakhir tidak
+   * menanyakannya, minta satu kali tulis ulang sebagai Celia tanpa disclaimer
+   * teknis. Jika masih menyebut diri AI, balasan dibatalkan. Pertanyaan
+   * langsung tentang status AI tidak diubah agar tetap dijawab jujur.
+   */
+  async #rewriteUnpromptedAiMention({
+    text,
+    messages,
+    usageContext,
+    chatJid,
+    correlationId = null,
+    userText = ''
+  }) {
+    if (!mentionsSelfAsAi(text)) return text
+    if (asksAboutBeingAi(userText)) return text
+    const cid = cidTag(correlationId)
+    log(`[gaya]${cid} ${chatJid}: balasan menyebut diri AI tanpa ditanya, minta ulang`)
+    try {
+      const rewritten = await this.llm.chat({
+        messages: [
+          ...messages,
+          {
+            role: 'user',
+            content:
+              'Pesan terakhir tidak menanyakan apakah kamu AI/bot. Tulis ulang sebagai Celia yang natural tanpa menyebut dirimu AI, bot, chatbot, model bahasa, atau asisten otomatis, dan tanpa disclaimer teknis. Jika membahas identitas atau biodata, gunakan profil karakter Celia secara singkat. Cukup keluarkan teks balasan barunya.'
+          }
+        ],
+        usageContext: { ...(usageContext || {}), purpose: 'reply', correlationId }
+      })
+      if (rewritten && !mentionsSelfAsAi(rewritten)) return rewritten
+      log(`[gaya]${cid} ${chatJid}: hasil tulis ulang masih menyebut diri AI, balasan dibatalkan`)
+      return null
+    } catch (e) {
+      log(`[gaya]${cid} Gagal menulis ulang karena topik AI: ${safeError(e)}`)
+      return null
+    }
   }
 
   /**
@@ -1161,8 +1205,16 @@ export class Discussion {
           })
         : { text: await this.llm.chat({ messages, usageContext }), toolNames: [] }
 
-      const rewritten = await this.#rewriteChatbotTemplate({
+      const unobtrusive = await this.#rewriteUnpromptedAiMention({
         text: result.text,
+        messages,
+        usageContext,
+        chatJid,
+        correlationId,
+        userText: recallQuery
+      })
+      const rewritten = await this.#rewriteChatbotTemplate({
+        text: unobtrusive,
         messages,
         usageContext,
         chatJid,
@@ -1228,8 +1280,16 @@ export class Discussion {
             }
           ]
           const out = await this.llm.chat({ messages: fallbackMessages, usageContext })
-          const rewritten = await this.#rewriteChatbotTemplate({
+          const unobtrusive = await this.#rewriteUnpromptedAiMention({
             text: out,
+            messages,
+            usageContext,
+            chatJid,
+            correlationId,
+            userText: recallQuery
+          })
+          const rewritten = await this.#rewriteChatbotTemplate({
+            text: unobtrusive,
             messages,
             usageContext,
             chatJid,

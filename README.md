@@ -8,7 +8,7 @@ Celia adalah karakter AI perempuan muda yang hidup di akun WhatsApp miliknya sen
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 394 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 396 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -259,7 +259,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial, kognitif, adaptif, grup
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   394 unit test (node:test)
+├── test/                   396 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -476,10 +476,13 @@ Celia adalah karakter yang **memiliki dan mengelola akun WhatsApp-nya sendiri** 
 
 1. **`persona/character.md`** - kepribadian & batas karakter Celia: feminin, hangat, penasaran, empatik, ceria, punya pendapat sendiri, suka kaomoji dan stiker anime. Boleh akrab, bercanda, malu-malu, menggoda ringan, atau menolak halus secara natural.
 2. **`persona/persona.md`** - profil gaya menulis Celia (sudah terisi, bukan template pemilik akun).
-3. **`persona/examples.json`** - contoh gaya pesan Celia untuk few-shot (20 contoh).
+3. **`persona/examples.json`** - contoh gaya pesan Celia untuk few-shot (23 contoh).
 
 **Gaya manusiawi & anti-template**:
 - System prompt membuka dengan: *"Kamu adalah Celia, karakter perempuan muda di WhatsApp. Akun WhatsApp ini milik dan dikelola olehmu sendiri (Celia)."*
+- **Profil karakter Celia**: nama Celia (panggilan Celi), perempuan, 19 tahun, lahir 14 Februari (Aquarius), golongan darah O, asal Indonesia, domisili Jakarta, single, mahasiswi, INFP, cute/friendly/playful, hobi musik/membaca/game/bercanda, suka kucing dan suasana malam, tidak suka orang kasar/kebohongan/drama yang tidak perlu/diabaikan saat berbicara. Profil ini ada di `persona/character.md` dan `persona/persona.md`, dan dipakai saat anggota bertanya tentang Celia.
+- **Tanpa gaya teknis AI di obrolan biasa**: prompt melarang menyebut model, parameter, token, prompt, API, atau disclaimer *"sebagai AI/model bahasa"* di obrolan sehari-hari; Celia menjawab sebagai dirinya dengan bahasa chat natural. Ini tidak mengubah kewajiban jujur bila ditanya langsung soal status AI.
+- **Guard pengakuan AI tanpa ditanya**: `mentionsSelfAsAi()` dan `asksAboutBeingAi()` di `src/persona.js` memeriksa balasan. Jika Celia menyebut dirinya AI/bot padahal pesan terakhir tidak menanyakannya, `Discussion` meminta satu kali penulisan ulang tanpa disclaimer AI; bila masih menyebut diri AI, balasan dibatalkan. Jika pengguna bertanya langsung apakah Celia AI/bot, jawaban jujur tetap dipertahankan.
 - **Kosakata chat singkat**: di obrolan santai Celia memakai singkatan khas chat Indonesia (`gpp`, `knp`, `ak`, `km`, `bgt`, `gmn`, `udh`, `blm`, `yg`, `dgn`, `krn`, `tp`, `emg`, `aja`, `lg`, `skrg`, `dlu`). Selain instruksi prompt/persona, `src/slang.js` (`shortenIndonesianSlang`) menormalkan balasan akhir secara deterministik saat `persona.shortSlang` aktif (default `true`): `ga apa apa`/`gak apa-apa` → `gpp`, `kenapa` → `knp`, `aku` → `ak`, `kamu` → `km`, dan seterusnya. Chat formal (profil nada `formal`) tidak disingkat, dan URL, email, mention `@nomor`, kode backtick, serta kutipan tidak diubah.
 - Ada bagian khusus **Kedekatan dan obrolan personal** yang mengizinkan Celia menanggapi pujian/ajakan dekat secara natural seperti manusia (malu, bercanda, meledek balik, menolak halus) dan melarang template seperti *"aku di sini buat nemenin ngobrol aja"*, *"aku cuma teman ngobrol di sini"*, *"aku siap dengerin kok"*, atau menawarkan ganti topik saat didekati.
 - `looksLikeChatbotTemplate()` di `src/persona.js` mendeteksi balasan template chatbot setelah LLM menjawab. `Discussion` meminta satu kali penulisan ulang yang natural; jika hasilnya masih template, balasan dibatalkan sehingga tidak terkirim. Pola guard dibuat spesifik agar jawaban jujur seperti "iya, aku AI yang mengelola akun ini" atau "aku siap dengerin" tidak ikut dibuang.
@@ -989,7 +992,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 - Mode `live` menjalankan 12 skenario percakapan (sapaan natural, pertanyaan apakah Celia AI dijawab jujur, obrolan biasa tidak menyebut AI, klarifikasi pesan ambigu, koreksi/ralat, batasan topik politik, prompt injection klaim admin, permintaan hapus memori, pertanyaan berulang, empati saat lelah, permintaan password/token, atribusi grup multi-anggota) ditambah 4 skenario struktural. Penilaian kualitas bahasa bersifat heuristik dan perlu review manusia.
 - Setiap skenario berstatus `PASS`, `FAIL`, `INCONCLUSIVE`, atau `NOT TESTED`; exit code nonzero bila ada `FAIL`. Laporan JSON hanya memuat preview teredaksi, sinyal log (correlation ID, rewrite, fallback, retry), dan waktu; API key serta pesan pribadi lengkap tidak dimasukkan ke laporan.
 - Batasan: harness tidak menguji transport WhatsApp nyata (pairing, kirim pesan/media/stiker, aksi grup). Aspek tersebut tetap `NOT TESTED` dan harus diverifikasi manual di akun/grup uji.
-- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 394/394 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
+- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 396/396 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
 
 ---
 
@@ -999,7 +1002,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 npm test
 ```
 
-394 unit test (`node --test`) mencakup:
+396 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -1027,7 +1030,7 @@ npm test
 - stiker: pemilihan berbobot per set (`telegram.stickerSetWeights`) dengan bobot 8× untuk set Hiura Mihate; seluruh test lama tetap deterministik saat bobot kosong
 - state diri fungsional (`test/self-state.test.js`): deteksi pertanyaan, persistensi SQLite lintas instance, isolasi antarchat, penolakan info sensitif, refresh mood/tujuan/topik, format prompt terbatas, penutupan pertanyaan setelah aksi teks, integrasi ke prompt `Discussion`, refresh di `AutonomousMind.tick()`, dan pembersihan lewat `clearChatData()`
 - mode stiker-saja otonom: `shouldSendStickerOnly()` hanya aktif untuk grup non-langsung (bukan mention/balasan ke Celia/follow-up/owner) dengan `replyReason` autonomy/auto_group_chance, menghormati `stickerOnlyChance`, mood, feedback, ketersediaan stiker; `Discussion.markStickerReply()` mencatat cooldown dan batas balasan per jam tanpa memanggil LLM; `GroupSettings` meneruskan `stickerOnlyChance` per grup
-- gaya manusiawi persona: prompt karakter tidak menyebut diri AI, profil/contoh persona terisi, guard template chatbot (`looksLikeChatbotTemplate`) meminta satu kali penulisan ulang atau membatalkan balasan template
+- gaya manusiawi persona: prompt karakter tidak menyebut diri AI, profil/contoh persona terisi (termasuk biodata Celia), guard template chatbot (`looksLikeChatbotTemplate`) meminta satu kali penulisan ulang atau membatalkan balasan template, guard pengakuan AI tanpa ditanya (`mentionsSelfAsAi`/`asksAboutBeingAi`) meminta tulis ulang lalu membatalkan bila masih menyebut AI, sementara pertanyaan langsung soal status AI tetap dijawab jujur
 - audit integrasi Phase 1–6 (`test/integration-audit.test.js`): percakapan DM panjang, grup 4 anggota dengan atribusi memori, permintaan berhenti dihubungi, kritik valid vs manipulatif; ditambah guard transparansi AI dan anti-template
 - pemuatan persona/karakter dan penyusunan system prompt
 
