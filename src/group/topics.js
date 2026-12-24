@@ -15,6 +15,7 @@ import { nowSec } from '../util.js'
 import {
   cleanText,
   isSensitiveInfo,
+  looksLikePromptInjection,
   normalizeTopic,
   textSimilarity,
   topicHints
@@ -84,7 +85,7 @@ function displayTopic(key) {
  */
 export function extractTopicsFromText(text = '') {
   const clean = cleanText(text)
-  if (!clean || isSensitiveInfo(clean)) return []
+  if (!clean || isSensitiveInfo(clean) || looksLikePromptInjection(clean)) return []
   const found = new Map()
   for (const topic of topicHints(clean)) {
     found.set(topic, displayTopic(topic))

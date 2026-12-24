@@ -80,9 +80,11 @@ export class SocialInitiativeEngine {
     for (const boundary of boundaries) {
       if (!['active', undefined].includes(boundary.status ?? 'active')) continue
       const subject = String(boundary.subject || '').toLowerCase()
+      const subjectText = subject.replace(/[_-]+/g, ' ')
       if (
         boundary.action !== 'prefer' &&
-        (NO_CONTACT_RE.test(subject) || (topic && subject && String(topic).toLowerCase().includes(subject)))
+        (NO_CONTACT_RE.test(subjectText) ||
+          (topic && subject && String(topic).toLowerCase().includes(subject)))
       ) {
         return boundary
       }

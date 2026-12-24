@@ -90,6 +90,33 @@ export function parseBoundaryStatement(text) {
       remove: true
     }
   }
+  match =
+    /^(?:celia[,\s]+)?(?:boleh|boleh\s+lagi|silakan)\s+(?:hubungi|chat|kirim\s+pesan|ngobrol)\s+(?:aku|saya|gue|gw)\b/i.exec(
+      clean
+    )
+  if (match) {
+    return {
+      boundaryType: 'interaction',
+      subject: 'jangan_hubungi',
+      action: 'avoid',
+      detail: safeDetail(clean),
+      remove: true
+    }
+  }
+
+  // Permintaan berhenti dihubungi / diganggu.
+  match =
+    /(?:jangan|stop|enggak usah|gak usah|tidak usah|berhenti)\s+(?:hubungi|menghubungi|chat|kirim\s+pesan|pesan|ganggu|mengganggu)\b/i.exec(
+      clean
+    )
+  if (match) {
+    return {
+      boundaryType: 'interaction',
+      subject: 'jangan_hubungi',
+      action: 'stop',
+      detail: safeDetail(clean)
+    }
+  }
 
   // Panggilan / sapaan.
   match =

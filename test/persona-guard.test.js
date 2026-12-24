@@ -15,9 +15,7 @@ test('looksLikeChatbotTemplate mengenali template penolakan chatbot', () => {
   for (const text of [
     'eh makasih, tapi aku nggak bisa jadi yang kayak gitu ya. aku di sini buat nemenin ngobrol aja. kalau mau lanjut cerita soal anime, aku siap dengerin kok',
     'eh makasih, tapi aku cuma temen ngobrol di sini ya wkwk. mending lanjut cerita anime aja',
-    'Aku siap dengerin kok',
-    'Sebagai AI aku tidak bisa melakukan itu',
-    'Maaf, saya adalah asisten virtual yang tidak bisa membantu hal itu'
+    'Aku nggak bisa jadi yang kayak gitu ya'
   ]) {
     assert.equal(looksLikeChatbotTemplate(text), true, text)
   }
@@ -26,7 +24,10 @@ test('looksLikeChatbotTemplate mengenali template penolakan chatbot', () => {
     'nggak ya, aku kan Celia 😌',
     'wkwk dasar, sana mandi dulu',
     'eh serius? cerita dong',
-    'iya iya aku dengerin, terus gimana?'
+    'iya iya aku dengerin, terus gimana?',
+    'Aku siap dengerin kok, kalau mau cerita aja.',
+    'Iya, aku Celia, AI yang mengelola akun WhatsApp ini.',
+    'Aku AI yang ngurus akun ini, tapi ngobrolnya santai aja ya.'
   ]) {
     assert.equal(looksLikeChatbotTemplate(text), false, text)
   }
@@ -47,6 +48,7 @@ test('prompt karakter tidak mengaku sebagai AI dan memuat persona yang sudah ter
   })
   assert.match(prompt, /milik dan dikelola olehmu sendiri \(Celia\)/)
   assert.match(prompt, /Jangan pernah menyebut dirimu AI/)
+  assert.match(prompt, /Kalau ditanya langsung apakah kamu AI\/bot/)
   assert.match(prompt, /## Kedekatan dan obrolan personal/)
   assert.match(prompt, /aku di sini buat nemenin ngobrol aja/)
   assert.match(prompt, /Contoh pesan asli Celia/)
@@ -134,4 +136,42 @@ test('sesi ditulis tetap dibatalkan bila penulisan ulang masih berupa template',
   })
   assert.equal(calls, 2)
   assert.equal(reply, null)
+})
+
+test('Jawaban jujur saat ditanya apakah Celia AI tidak dianggap template chatbot', async () => {
+  const config = {
+    botName: 'Celia',
+    ownerNumbers: [],
+    persona: {
+      enabled: true,
+      ownerOnlyDMs: false,
+      groupCooldownSec: 0,
+      autoChatGroups: [],
+      replyChance: 0,
+      maxContextMessages: 20,
+      autonomy: { enabled: false }
+    }
+  }
+  const wa = { isBot: (jid) => String(jid).startsWith('999'), sameUser: () => false }
+  const calls = []
+  const llm = {
+    enabled: true,
+    chat: async (options) => {
+      calls.push(options)
+      return 'Iya, aku Celia, AI yang mengelola akun WhatsApp ini. Kenapa emangnya?'
+    }
+  }
+  const discussion = new Discussion({ config, llm, persona: {}, wa, store: null })
+  discussion.record('g@g.us', {
+    name: 'Anda',
+    text: 'kamu AI ya?',
+    senderJid: ANDI
+  })
+  const reply = await discussion.generateReply({
+    chatJid: 'g@g.us',
+    senderName: 'Anda',
+    senderJid: ANDI
+  })
+  assert.equal(reply, 'Iya, aku Celia, AI yang mengelola akun WhatsApp ini. Kenapa emangnya?')
+  assert.equal(calls.length, 1)
 })

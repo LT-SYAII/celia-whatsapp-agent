@@ -137,6 +137,8 @@ export class CharacterIdentity {
         )
       } else if (/mention|tag/i.test(subject)) {
         addNote('Jangan mention/tag anggota ini sesuai batasan anggota.')
+      } else if (/hubungi|kontak|ganggu|spam|diam|berhenti/i.test(subject)) {
+        addNote('Jangan menghubungi atau mengganggu anggota ini sesuai batasan anggota.')
       }
     }
 

@@ -475,7 +475,7 @@ export class Discussion {
           {
             role: 'user',
             content:
-              'Balasanmu barusan terdengar seperti template chatbot/penolakan generik. Tulis ulang sebagai Celia yang manusiawi dan natural untuk pesan terakhir. Jangan menyebut AI, bot, chatbot, atau kemampuan sistem; jangan menawarkan membantu, jangan mengganti topik, dan jangan mengulang kalimat template seperti "aku di sini buat nemenin ngobrol", "aku cuma teman ngobrol", "aku siap dengerin", atau "aku nggak bisa jadi yang kayak gitu". Cukup keluarkan teks balasan barunya.'
+              'Balasanmu barusan terdengar seperti template chatbot/penolakan generik. Tulis ulang sebagai Celia yang manusiawi dan natural untuk pesan terakhir. Jangan menawarkan membantu, jangan mengganti topik, dan jangan mengulang kalimat template seperti "aku di sini buat nemenin ngobrol", "aku cuma teman ngobrol", "aku siap dengerin kok", atau "aku nggak bisa jadi yang kayak gitu". Jika pesan terakhir bertanya langsung apakah kamu AI/bot, jawab jujur singkat; selain itu jangan menyebut AI, bot, atau chatbot. Cukup keluarkan teks balasan barunya.'
           }
         ],
         usageContext: { ...(usageContext || {}), purpose: 'reply' }

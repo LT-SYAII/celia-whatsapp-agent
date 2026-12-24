@@ -8,7 +8,7 @@ Celia adalah karakter AI perempuan muda yang hidup di akun WhatsApp miliknya sen
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 344 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 349 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -253,7 +253,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial, kognitif, adaptif, grup
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   344 unit test (node:test)
+├── test/                   349 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -471,7 +471,8 @@ Celia adalah karakter yang **memiliki dan mengelola akun WhatsApp-nya sendiri** 
 **Gaya manusiawi & anti-template**:
 - System prompt membuka dengan: *"Kamu adalah Celia, karakter perempuan muda di WhatsApp. Akun WhatsApp ini milik dan dikelola olehmu sendiri (Celia)."*
 - Ada bagian khusus **Kedekatan dan obrolan personal** yang mengizinkan Celia menanggapi pujian/ajakan dekat secara natural seperti manusia (malu, bercanda, meledek balik, menolak halus) dan melarang template seperti *"aku di sini buat nemenin ngobrol aja"*, *"aku cuma teman ngobrol di sini"*, *"aku siap dengerin kok"*, atau menawarkan ganti topik saat didekati.
-- `looksLikeChatbotTemplate()` di `src/persona.js` mendeteksi balasan template chatbot setelah LLM menjawab. `Discussion` meminta satu kali penulisan ulang yang natural; jika hasilnya masih template, balasan dibatalkan sehingga tidak terkirim.
+- `looksLikeChatbotTemplate()` di `src/persona.js` mendeteksi balasan template chatbot setelah LLM menjawab. `Discussion` meminta satu kali penulisan ulang yang natural; jika hasilnya masih template, balasan dibatalkan sehingga tidak terkirim. Pola guard dibuat spesifik agar jawaban jujur seperti "iya, aku AI yang mengelola akun ini" atau "aku siap dengerin" tidak ikut dibuang.
+- Kalau ditanya langsung apakah Celia AI/bot, system prompt mewajibkan jawaban jujur singkat; di obrolan biasa Celia tidak mengumumkan status AI-nya.
 - Contoh percakapan dan profil gaya sudah diisi, dan ambang belajar diturunkan (`summarizeEvery: 20`, `profileEvery: 15`, `selfLearn.reflectEvery: 20`) agar adaptasi lebih cepat muncul di grup kecil.
 - Batas teknis keamanan (otorisasi, approval admin, privasi, anti-spam) tetap berlaku; yang dihapus adalah batasan/pola penolakan yang membuat Celia terdengar seperti asisten.
 
@@ -540,6 +541,7 @@ Phase 2 menambahkan pemahaman konteks sosial per anggota tanpa keluar dari isola
 - **Pola interaksi** (`src/social/interaction.js`): mengklasifikasikan pola komunikasi (humor, emoji, bertanya, singkat/panjang, formal/santai), mengingat topik non-sensitif, memisahkan pola per anggota, dan mendeteksi perubahan pola dibanding jendela waktu. Satu kejadian hanya disimpan sebagai hitungan, tidak ditampilkan sebagai pola sampai muncul minimal 2 kali.
 - **Batasan** (`src/social/boundaries.js`): menangkap preferensi/batasan eksplisit seperti "jangan bahas anime", "stop bercanda", "pakai bahasa formal", "jangan panggil aku ...", "boleh bahas anime lagi"/"hapus batasan ...". Batasan eksplisit diprioritaskan di prompt dan memfilter episode/pola/topik yang dilarang. Semua batasan bisa diubah, dihapus per anggota, atau dihapus per chat.
 - **Nada sosial** (`src/social/tone.js`): mendeteksi humor, sarkasme, sindiran/teasing, marah, tidak nyaman, serius, sedih, sapaan, perubahan suasana dari riwayat, dan arahan respons. Hasilnya masuk ke prompt reasoning dan prompt balasan.
+- **Permintaan berhenti dihubungi** (`src/social/boundaries.js`): "jangan hubungi aku", "berhenti chat aku", "jangan ganggu aku" disimpan sebagai batasan `jangan_hubungi` yang diblokir `SocialInitiativeEngine`; "boleh hubungi aku lagi" mencabutnya.
 - **Kesinambungan** (`src/conversation/continuity.js`): menyimpan topik aktif dan topik sebelumnya per `(chat, member)`, mendeteksi pergantian topik, mengenali pertanyaan serupa yang sudah dijawab oleh bot untuk anggota yang sama (tidak meminjam jawaban anggota lain), serta menautkan episode relevan. State tidak pernah berbagi kunci antar-chat atau antaranggota.
 - **Penilaian kepentingan** (`src/memory/importance.js`): skor 0-1 dari pernyataan eksplisit, relevansi, frekuensi (bobot kecil, jenuh), konsistensi, keterkaitan anggota, dan kesegaran/batas waktu. Frekuensi saja tidak pernah melewati ambang. Informasi sensitif (agama, kesehatan, politik, suku/ras, orientasi, keuangan pribadi, data hukum, dokumen identitas) selalu ditolak dari penyimpanan otomatis; parser batasan eksplisit tetap boleh menyimpan perintah seperti "jangan bahas agama" tanpa menyimpan atribut siapa pun.
 - **Relationship-aware retrieval** (`MemoryRetrieval.retrieveForMember`): semua query wajib `chatJid`, relasi/pola/batasan dibatasi pada anggota yang sedang berbicara, episode diblokir bila melanggar batasan, dan hasilnya dibatasi agar prompt tidak membengkak. `Discussion` memakai jalur ini saat menyusun balasan.
@@ -939,7 +941,7 @@ Skema versi 8 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA u
 npm test
 ```
 
-344 unit test (`node --test`) mencakup:
+349 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -963,6 +965,7 @@ npm test
 - Autonomi Phase 5: pemahaman humor/sarkasme/sindiran/nada dan perubahan suasana, emosi persisten + refleksi, self-governance diagnosis/prioritas/strategi/rollback, tujuan operasional dari pengalaman, penilaian keamanan/injection/admin/privasi, kebijakan akses grup invited/allowlist/blockList, inisiatif sosial kontekstual + batas/quiet hours/belum dibalas/[SKIP], tick otonom, isolasi dan persistensi, migration v6→v7
 - Phase 6 Group Social Cognition: lifecycle topik (emerging/active/cooling/completed/superseded/reopened, diam tidak completed, anti-repetition, buka ulang dengan bukti baru), multi-member memory 4 anggota + atribusi/isolasi/expiry/koreksi, group-aware retrieval, graf sosial, prompt grup dengan mention valid dari metadata, admin report (dedupe/cooldown/daily limit/false-positive feedback/no kick/audit), group access mode, forget chat membersihkan seluruh data grup tanpa menghapus chat lain, migration v7→v8
 - gaya manusiawi persona: prompt karakter tidak menyebut diri AI, profil/contoh persona terisi, guard template chatbot (`looksLikeChatbotTemplate`) meminta satu kali penulisan ulang atau membatalkan balasan template
+- audit integrasi Phase 1–6 (`test/integration-audit.test.js`): percakapan DM panjang, grup 4 anggota dengan atribusi memori, permintaan berhenti dihubungi, kritik valid vs manipulatif; ditambah guard transparansi AI dan anti-template
 - pemuatan persona/karakter dan penyusunan system prompt
 
 Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim pesan, kick, stiker) - butuh akun dan grup nyata.
