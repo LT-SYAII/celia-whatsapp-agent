@@ -13,6 +13,7 @@
  */
 
 import { log } from '../log.js'
+import { cidTag, redactSecrets, safeError } from '../observability.js'
 import { parseJsonLoose, withTimeout } from '../util.js'
 import { cleanText } from '../social/text.js'
 import { CharacterIdentity } from './character.js'
@@ -378,6 +379,7 @@ export class CognitiveEngine {
     usageContext = null
   } = {}) {
     if (!chatJid) throw new Error('chatJid wajib diisi untuk cognitive analyze')
+    const cid = cidTag(usageContext?.correlationId || null)
     const now = this.now()
     const cleanName = cleanText(senderName) || cleanText(senderJid) || 'pengguna'
     const direct = !isGroup || mentioned || repliedToBot || isOwner
@@ -411,7 +413,10 @@ export class CognitiveEngine {
     const fallback = !proposal.raw
     if (fallback) {
       log(
-        `[kognitif] ${chatJid}: fallback heuristik (${proposal.providerFailed ? proposal.error : 'output tidak valid'})`
+        `[kognitif]${cid} ${chatJid}: fallback heuristik (${redactSecrets(
+          proposal.providerFailed ? proposal.error : 'output tidak valid',
+          160
+        )})`
       )
     }
 
@@ -545,7 +550,7 @@ export class CognitiveEngine {
           })
         }
       } catch (error) {
-        log(`[kognitif] ${chatJid}: gagal memperbarui tujuan: ${error.message}`)
+        log(`[kognitif]${cid} ${chatJid}: gagal memperbarui tujuan: ${safeError(error)}`)
       }
     }
 
@@ -573,7 +578,7 @@ export class CognitiveEngine {
         })
         decisionId = row?.id ?? null
       } catch (error) {
-        log(`[kognitif] ${chatJid}: gagal menyimpan keputusan: ${error.message}`)
+        log(`[kognitif]${cid} ${chatJid}: gagal menyimpan keputusan: ${safeError(error)}`)
       }
     }
     decision.decisionId = decisionId
@@ -640,7 +645,8 @@ export class CognitiveEngine {
     feedback = null,
     outcome = {},
     chatJid,
-    memberJid = null
+    memberJid = null,
+    correlationId = null
   } = {}) {
     if (!this.reflection || !chatJid) return null
     try {
@@ -664,7 +670,7 @@ export class CognitiveEngine {
         at: this.now()
       })
     } catch (reflectionError) {
-      log(`[refleksi] gagal: ${reflectionError.message}`)
+      log(`[refleksi]${cidTag(correlationId)} ${chatJid || '-'}: gagal: ${safeError(reflectionError)}`)
       return null
     }
   }

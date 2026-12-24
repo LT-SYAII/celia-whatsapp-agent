@@ -1,5 +1,6 @@
 import { withTimeout } from './util.js'
 import { log } from './log.js'
+import { cidTag, safeError } from './observability.js'
 
 const FORBIDDEN_TOOL_ARGS = new Set(['__proto__', 'constructor', 'prototype'])
 const MAX_TOOL_ARGS_CHARS = 4000
@@ -46,6 +47,7 @@ export async function runAgent({
   const byName = new Map(tools.map((tool) => [tool.schema.function.name, tool]))
   const working = [...messages]
   const toolNames = []
+  const cid = cidTag(usageContext?.correlationId || null)
   const maxCalls = Math.max(0, Number(maxToolCalls) || 0)
   const stepLimit = Math.max(1, Number(maxSteps) || 1)
   let steps = 0
@@ -78,18 +80,23 @@ export async function runAgent({
         output = `Tool "${call.name}" tidak tersedia.`
       } else {
         executedToolCalls += 1
-        log(`[tool] ${call.name}(${String(call.arguments).slice(0, 160)})`)
+        const toolStarted = Date.now()
+        let toolStatus = 'ok'
         try {
           const args = sanitizeToolArgs(call.arguments)
+          log(`[tool]${cid} ${call.name} argumen=[${Object.keys(args).slice(0, 6).join(', ')}]`)
           output = await withTimeout(
             Promise.resolve().then(() => tool.handler(args)),
             toolTimeoutMs,
             `Tool ${call.name}`
           )
         } catch (e) {
-          output = `Gagal menjalankan ${call.name}: ${e.message}`
+          toolStatus = 'error'
+          output = `Gagal menjalankan ${call.name}: ${safeError(e)}`
         }
-        log(`[tool] ${call.name} -> ${String(output ?? '').replace(/\s+/g, ' ').slice(0, 160)}`)
+        log(
+          `[tool]${cid} ${call.name} status=${toolStatus} durasi=${Date.now() - toolStarted}ms`
+        )
       }
 
       working.push({

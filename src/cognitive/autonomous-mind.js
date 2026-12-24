@@ -13,6 +13,7 @@
 
 import { nowSec } from '../util.js'
 import { log } from '../log.js'
+import { cidTag, durationMs, newCorrelationId, redactSecrets, safeError } from '../observability.js'
 import { evaluateGroupAccess } from '../group-access.js'
 import { membersFromMetadata } from '../group/context.js'
 import { LEARNING_JOBS } from '../learning/scheduler.js'
@@ -69,11 +70,26 @@ export class AutonomousMind {
         if (!this.governance) continue
         const members = this.store.listReflectionMembers?.(chatJid) || []
         for (const memberJid of members.slice(0, 5)) {
+          const reviewStarted = Date.now()
+          const reviewCid = newCorrelationId()
+          const tag = cidTag(reviewCid)
           try {
             const reviewed = await this.governance.maybeReview({ chatJid, memberJid, at: now })
-            if (reviewed?.ran) reviewResults.push({ chatJid, memberJid, result: reviewed.result })
+            if (reviewed?.ran) {
+              reviewResults.push({ chatJid, memberJid, result: reviewed.result })
+              const strategy = reviewed.result?.strategy || null
+              log(
+                `[strategi]${tag} ${chatJid}: status=reviewed strategi=${
+                  strategy?.strategy_key || '-'
+                } status_strategi=${strategy?.status || '-'} goal=${
+                  reviewed.result?.goal ? 'ya' : 'tidak'
+                } durasi=${durationMs(reviewStarted)}ms`
+              )
+            } else if (reviewed?.reason) {
+              log(`[strategi]${tag} ${chatJid}: status=lewati alasan=${reviewed.reason}`)
+            }
           } catch (error) {
-            log(`[otonomi] review gagal di ${chatJid}: ${error.message}`)
+            log(`[otonomi]${tag} review gagal di ${chatJid}: ${safeError(error)}`)
           }
         }
       }
@@ -89,12 +105,31 @@ export class AutonomousMind {
           allowList: this.config?.groups?.allowList,
           blockList: this.config?.groups?.blockList
         })
-        if (!access.canInitiate) continue
+        const accessTag = newCorrelationId()
+        const accessCid = cidTag(accessTag)
+        if (!access.canInitiate) {
+          log(
+            `[inisiatif]${accessCid} ${chatJid}: status=lewati alasan=akses:${access.reason}`
+          )
+          continue
+        }
+        const started = Date.now()
+        const initiativeCid = newCorrelationId()
+        const tag = cidTag(initiativeCid)
         try {
-          const sent = await this.#maybeInitiate({ chatJid, isGroup, access, at: now })
+          const sent = await this.#maybeInitiate({
+            chatJid,
+            isGroup,
+            access,
+            at: now,
+            correlationId: initiativeCid
+          })
           if (sent) initiatives += 1
+          log(
+            `[inisiatif]${tag} ${chatJid}: status=${sent ? 'terkirim' : 'tidak_terkirim'} durasi=${durationMs(started)}ms`
+          )
         } catch (error) {
-          log(`[inisiatif] gagal di ${chatJid}: ${error.message}`)
+          log(`[inisiatif]${tag} gagal di ${chatJid}: ${safeError(error)}`)
         }
       }
 
@@ -110,10 +145,19 @@ export class AutonomousMind {
     }
   }
 
-  async #maybeInitiate({ chatJid, isGroup, access, at }) {
+  async #maybeInitiate({ chatJid, isGroup, access, at, correlationId = null }) {
     if (!this.discussion || !this.send) return false
+    const cid = cidTag(correlationId)
     const firstCheck = this.initiative.evaluate({ chatJid, isGroup, access, at })
-    if (!firstCheck.shouldInitiate) return false
+    if (!firstCheck.shouldInitiate) {
+      log(
+        `[inisiatif]${cid} ${chatJid}: status=lewati alasan=${redactSecrets(
+          firstCheck.reason || 'tidak_ada_alasan',
+          100
+        )}`
+      )
+      return false
+    }
 
     const scheduler = this.discussion.learning?.scheduler || null
     const run = async () => {
@@ -125,6 +169,12 @@ export class AutonomousMind {
         at: this.now()
       })
       if (!assessment.shouldInitiate) {
+        log(
+          `[inisiatif]${cid} ${chatJid}: status=lewati alasan=${redactSecrets(
+            assessment.reason || 'tidak_ada_alasan',
+            100
+          )}`
+        )
         return { sent: false, reason: assessment.reason }
       }
 
@@ -137,6 +187,7 @@ export class AutonomousMind {
       const groupDescription = isGroup ? metadata?.desc || '' : ''
       const reply = await this.discussion.generateReply({
         chatJid,
+        correlationId,
         groupName: isGroup ? metadata?.subject || undefined : undefined,
         senderName: assessment.memberName || 'anggota',
         senderJid: assessment.memberJid,
@@ -166,6 +217,9 @@ export class AutonomousMind {
           status: 'skipped',
           at: this.now()
         })
+        log(
+          `[inisiatif]${cid} ${chatJid}: status=skip alasan=cognitive_skip jenis=${assessment.kind}`
+        )
         return { sent: false, reason: 'cognitive_skip' }
       }
 
@@ -187,6 +241,7 @@ export class AutonomousMind {
           status: 'failed',
           at: this.now()
         })
+        log(`[inisiatif]${cid} ${chatJid}: status=gagal alasan=kirim:${safeError(error)}`)
         throw error
       }
 
@@ -199,7 +254,12 @@ export class AutonomousMind {
         status: 'sent',
         at: this.now()
       })
-      log(`[inisiatif] ${chatJid}: ${assessment.kind} terkirim (${assessment.reason})`)
+      log(
+        `[inisiatif]${cid} ${chatJid}: status=terkirim jenis=${assessment.kind} alasan=${redactSecrets(
+          assessment.reason || '',
+          100
+        )}`
+      )
       return { sent: true }
     }
 

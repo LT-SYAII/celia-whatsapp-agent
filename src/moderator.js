@@ -2,6 +2,7 @@ import { decideAction, FloodTracker, judgeMessage, ruleCheck } from './moderatio
 import { canUseGroupAdminTools, describeRole, resolveRequesterRole } from './authz.js'
 import { jidToPhone, mentionTag, nowSec, phoneToJid, sameUser } from './util.js'
 import { error, log } from './log.js'
+import { cidTag, redactSecrets, safeError } from './observability.js'
 
 const WARN_TEMPLATES = [
   '⚠️ {tag} peringatan ({total}/{kickAt} poin): {reason}.\nKalau masih dilanggar, bisa dikeluarkan dari grup.',
@@ -71,8 +72,18 @@ export class Moderator {
   }
 
   /** Dipanggil untuk setiap pesan grup yang bukan dari pemilik akun. */
-  async onGroupMessage({ groupJid, senderJid, senderName, text, isGroupAdmin, metadata, quote = null }) {
+  async onGroupMessage({
+    groupJid,
+    senderJid,
+    senderName,
+    text,
+    isGroupAdmin,
+    metadata,
+    quote = null,
+    correlationId = null
+  }) {
     const cfg = this.config.moderation
+    const cid = cidTag(correlationId)
     const settings = this.settingsFor(groupJid)
     if (!cfg.enabled || !text) return
     if (this.isExempt(senderJid, isGroupAdmin, groupJid)) return
@@ -136,10 +147,11 @@ export class Moderator {
           ruleResult: rule,
           floodCount,
           confidence: rule.points > 0 || floodCount > (effectiveRules.maxMessagesPerMinute || 0) ? 0.85 : 0.6,
-          messageId: quote?.key?.id || null
+          messageId: quote?.key?.id || null,
+          correlationId
         })
       } catch (reportError) {
-        error('Gagal mengirim laporan admin:', reportError.message)
+        error(`[lapor]${cid} Gagal mengirim laporan admin:`, safeError(reportError))
       }
     }
 
@@ -167,10 +179,10 @@ export class Moderator {
       warnCooldownSec: cfg.warnCooldownMin * 60
     })
 
-    log(`[moderasi] ${senderName} +${points} poin (total ${total}) -> ${action}: ${reasonText}`)
+    log(`[moderasi]${cid} ${senderName} +${points} poin (total ${total}) -> ${action}: ${redactSecrets(reasonText, 250)}`)
 
     if (action === 'warn') {
-      await this.warn({ groupJid, senderJid, total, reason: reasonText, quote })
+      await this.warn({ groupJid, senderJid, total, reason: reasonText, quote, correlationId })
     } else if (action === 'kick') {
       await this.requestAction({
         groupJid,
@@ -178,16 +190,18 @@ export class Moderator {
         action: 'kick',
         reason: `strike ${total}/${cfg.kickAt}: ${reasonText}`,
         requestedBy: 'celia',
-        source: 'auto'
+        source: 'auto',
+        correlationId
       })
     }
   }
 
-  async warn({ groupJid, senderJid, total, reason, quote = null }) {
+  async warn({ groupJid, senderJid, total, reason, quote = null, correlationId = null }) {
+    const cid = cidTag(correlationId)
     // Peringatan hanya dikirim kalau bot benar-benar admin di grup.
     const botAdmin = await this.wa.isBotAdmin(groupJid).catch(() => false)
     if (!botAdmin) {
-      log(`[moderasi] peringatan untuk ${jidToPhone(senderJid)} dilewati: bot bukan admin di ${groupJid}`)
+      log(`[moderasi]${cid} peringatan untuk ${jidToPhone(senderJid)} dilewati: bot bukan admin di ${groupJid}`)
       return
     }
 
@@ -278,8 +292,10 @@ export class Moderator {
     action,
     reason,
     requestedBy = 'celia',
-    source = 'agent'
+    source = 'agent',
+    correlationId = null
   }) {
+    const cid = cidTag(correlationId)
     const targetError = this.targetGuard(groupJid, memberJid)
     if (targetError) return { ok: false, message: `GAGAL: ${targetError}` }
 
@@ -299,7 +315,7 @@ export class Moderator {
         target: memberJid,
         detail: reason
       })
-      log(`[dry-run] ${action} ${jidToPhone(memberJid)}: ${reason}`)
+      log(`[dry-run]${cid} ${action} ${jidToPhone(memberJid)}: ${redactSecrets(reason, 250)}`)
       await this.notifyOwnersThrottled(
         `dryrun:${groupJid}:${memberJid}:${action}`,
         `[dry-run] Celia ingin ${action} ${jidToPhone(memberJid)} di grup ${groupJid}.\nAlasan: ${reason}`
@@ -423,7 +439,7 @@ export class Moderator {
           text: `${mentionTag(memberJid)} dikeluarkan dari grup.\nAlasan: ${reason}`,
           mentions: [memberJid]
         })
-        .catch((e) => error('Gagal mengirim pesan kick:', e.message))
+        .catch((e) => error('Gagal mengirim pesan kick:', safeError(e)))
 
       if (pendingId) this.store.resolvePending(pendingId, 'approved')
       return { ok: true, message: `Member ${jidToPhone(memberJid)} dikeluarkan.` }
@@ -449,13 +465,13 @@ export class Moderator {
 
   async notifyOwners(text) {
     if (!this.config.ownerNumbers.length) {
-      log(`[owner] ${text}`)
+      log(`[owner] ${redactSecrets(text, 300)}`)
       return
     }
     for (const owner of this.config.ownerNumbers) {
       await this.wa
         .send(phoneToJid(owner), { text })
-        .catch((e) => error(`Gagal mengirim notifikasi ke owner ${owner}:`, e.message))
+        .catch((e) => error(`Gagal mengirim notifikasi ke owner ${owner}:`, safeError(e)))
     }
   }
 

@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto'
 import { jidToPhone, nowSec, sameUser } from '../util.js'
 import { log } from '../log.js'
+import { cidTag, redactSecrets, safeError } from '../observability.js'
 import { resolveRequesterRole } from '../authz.js'
 import {
   evaluateRuleViolations,
@@ -181,6 +182,7 @@ export class GroupReporter {
   async handleViolation(input = {}) {
     const chatJid = String(input.chatJid || '').trim()
     if (!chatJid) throw new Error('chatJid wajib diisi')
+    const cid = cidTag(input.correlationId || null)
     const decision = this.decide(input)
     if (!decision.shouldReport) {
       return { ...decision, sent: false, report: null }
@@ -249,20 +251,20 @@ export class GroupReporter {
       actor: 'celia',
       action: 'report-admin',
       target: senderJid,
-      detail: `${decision.violationType}: ${reasonText}${sendError ? `; gagal kirim: ${sendError.message}` : ''}`.slice(
-        0,
+      detail: redactSecrets(
+        `${decision.violationType}: ${reasonText}${sendError ? `; gagal kirim: ${safeError(sendError)}` : ''}`,
         300
       )
     })
     log(
-      `[lapor] ${chatJid}: ${decision.violationType} dari ${jidToPhone(senderJid)} -> ${
-        sent ? 'terkirim ke admin' : `gagal (${sendError?.message || '-'})`
+      `[lapor]${cid} ${chatJid}: ${decision.violationType} dari ${jidToPhone(senderJid)} -> ${
+        sent ? 'terkirim ke admin' : `gagal (${sendError ? safeError(sendError) : '-'})`
       }`
     )
     return {
       ...decision,
       sent,
-      error: sendError ? sendError.message : null,
+      error: sendError ? safeError(sendError) : null,
       report,
       message,
       mentions

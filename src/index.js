@@ -41,6 +41,7 @@ import {
   unwrapMessage
 } from './util.js'
 import { error, log, warn } from './log.js'
+import { cidTag, durationMs, newCorrelationId, redactSecrets, safeError } from './observability.js'
 
 const config = loadConfig()
 const explicitTimezone = config.timezone
@@ -87,11 +88,11 @@ async function notifyOwnersThrottled(key, text, cooldownSec = 600) {
 
   const targets = config.ownerNumbers.map(phoneToJid).filter(Boolean)
   if (!targets.length) {
-    log(`[owner] ${text}`)
+    log(`[owner] ${redactSecrets(text, 300)}`)
     return
   }
   for (const jid of targets) {
-    await wa.send(jid, { text }).catch((e) => warn(`Gagal mengirim alert ke ${jid}:`, e.message))
+    await wa.send(jid, { text }).catch((e) => warn(`Gagal mengirim alert ke ${jid}:`, safeError(e)))
   }
 }
 
@@ -211,38 +212,63 @@ function recentFollowUps(chatJid, now = Date.now()) {
 
 function scheduleFollowUp({ chatJid, payload, settings }) {
   clearFollowUp(chatJid)
+  const cid = cidTag(payload.correlationId)
   if (!config.persona.followUpEnabled) return
   if (!settings?.autonomy?.enabled) return
   if (!payload.text || !payload.text.includes('?')) return
 
   const times = recentFollowUps(chatJid)
-  if (times.length >= config.persona.followUpMaxPerHour) return
-  if (mood.allowsAutonomy(chatJid) === false) return
+  if (times.length >= config.persona.followUpMaxPerHour) {
+    log(`[tindak lanjut]${cid} ${chatJid}: dilewati alasan=batas_per_jam`)
+    return
+  }
+  if (mood.allowsAutonomy(chatJid) === false) {
+    log(`[tindak lanjut]${cid} ${chatJid}: dilewati alasan=mood`)
+    return
+  }
 
   const timer = setTimeout(async () => {
     followUps.delete(chatJid)
     if (stopping || !discussion || !wa) return
-    if (store.getKV('paused') === '1') return
-    if (discussion.isBusy(chatJid)) return
+    if (store.getKV('paused') === '1') {
+      log(`[tindak lanjut]${cid} ${chatJid}: dilewati alasan=paused`)
+      return
+    }
+    if (discussion.isBusy(chatJid)) {
+      log(`[tindak lanjut]${cid} ${chatJid}: dilewati alasan=sibuk`)
+      return
+    }
 
     // Masih pesan yang sama (tidak ada aktivitas baru) sebelum menindaklanjuti.
     const lastEntry = discussion.recent(chatJid, 1)[0]
-    if (!lastEntry || lastEntry.id !== payload.event?.key?.id) return
+    if (!lastEntry || lastEntry.id !== payload.event?.key?.id) {
+      log(`[tindak lanjut]${cid} ${chatJid}: dilewati alasan=percakapan_berlanjut`)
+      return
+    }
     if (wa.isBot(lastEntry.senderJid)) return
 
     const currentSettings = groupSettings.get(chatJid)
-    if (!currentSettings?.autonomy?.enabled) return
-    if (mood.allowsAutonomy(chatJid) === false) return
+    if (!currentSettings?.autonomy?.enabled) {
+      log(`[tindak lanjut]${cid} ${chatJid}: dilewati alasan=otonomi_nonaktif`)
+      return
+    }
+    if (mood.allowsAutonomy(chatJid) === false) {
+      log(`[tindak lanjut]${cid} ${chatJid}: dilewati alasan=mood`)
+      return
+    }
 
     const budgetCheck = budget.check({ chatJid, priority: false, purpose: 'reply' })
-    if (!budgetCheck.allowed) return
+    if (!budgetCheck.allowed) {
+      log(`[tindak lanjut]${cid} ${chatJid}: dilewati alasan=budget:${budgetCheck.reason}`)
+      return
+    }
 
     const now = Date.now()
     const nextTimes = recentFollowUps(chatJid, now)
     nextTimes.push(now)
     followUpTimes.set(chatJid, nextTimes)
 
-    log(`[tindak lanjut] pertanyaan sepi di ${chatJid}, mencoba menjawab`)
+    log(`[tindak lanjut]${cid} ${chatJid}: pertanyaan sepi, mencoba menjawab`)
     scheduleBatch(`${chatJid}:${payload.senderJid}`, {
       ...payload,
       mentioned: false,
@@ -252,6 +278,7 @@ function scheduleFollowUp({ chatJid, payload, settings }) {
   }, Math.max(10000, (config.persona.followUpDelaySec || 180) * 1000))
 
   followUps.set(chatJid, timer)
+  log(`[tindak lanjut]${cid} ${chatJid}: dijadwalkan`)
 }
 
 // ---------- kirim balasan ----------
@@ -269,8 +296,11 @@ async function respond(batch) {
     mentioned,
     repliedToBot,
     quotedText,
-    isFollowUp = false
+    isFollowUp = false,
+    correlationId = null
   } = batch
+  const cid = cidTag(correlationId)
+  const startedAt = Date.now()
   const isGroup = Boolean(event?.key?.isGroup)
   const settings = groupSettings.get(chatJid)
 
@@ -285,7 +315,8 @@ async function respond(batch) {
         })
         imageDataUrl = toImageDataUrl(bytes, media.mimetype)
       } catch (e) {
-        mediaNote = `[gagal membaca ${media.kind}: ${e.message}]`
+        mediaNote = `[gagal membaca ${media.kind}: ${safeError(e)}]`
+        log(`[media]${cid} ${chatJid}: gagal membaca ${media.kind}: ${safeError(e)}`)
       }
     } else {
       mediaNote = `[${media.kind} diterima, vision nonaktif]`
@@ -305,7 +336,8 @@ async function respond(batch) {
         ? `[voice note] ${transcript}`
         : '[voice note diterima; transkripsi belum dikonfigurasi]'
     } catch (e) {
-      mediaNote = `[gagal membaca voice note: ${e.message}]`
+      mediaNote = `[gagal membaca voice note: ${safeError(e)}]`
+      log(`[media]${cid} ${chatJid}: gagal membaca voice note: ${safeError(e)}`)
     }
   } else if (media) {
     mediaNote = `[${media.kind} diterima, belum bisa diproses]`
@@ -357,6 +389,7 @@ async function respond(batch) {
 
   const reply = await discussion.generateReply({
     chatJid,
+    correlationId,
     groupName: metadata?.subject,
     senderName,
     senderJid,
@@ -381,6 +414,9 @@ async function respond(batch) {
 
   if (!reply) {
     await wa.stopTyping(chatJid)
+    log(
+      `[balas]${cid} ${chatJid}: status=tidak_ada_balasan durasi=${durationMs(startedAt)}ms`
+    )
     return
   }
 
@@ -426,7 +462,7 @@ async function respond(batch) {
     try {
       await wa.sticker(chatJid, sticker.file)
     } catch (e) {
-      error(`Gagal mengirim stiker (${sticker.file}):`, e.message)
+      error(`Gagal mengirim stiker (${sticker.file}):`, safeError(e))
     }
   }
 
@@ -436,7 +472,12 @@ async function respond(batch) {
     senderJid: wa.botJid
   })
 
-  if (isFollowUp) log(`[tindak lanjut] terkirim di ${chatJid}`)
+  if (isFollowUp) log(`[tindak lanjut]${cid} ${chatJid}: terkirim`)
+  log(
+    `[balas]${cid} ${chatJid}: status=terkirim bubbles=${bubbles.length} stiker=${
+      sticker ? 'ya' : 'tidak'
+    } durasi=${durationMs(startedAt)}ms`
+  )
 }
 
 // ---------- router pesan masuk ----------
@@ -449,6 +490,8 @@ async function handleMessage(msg) {
 
   const chatJid = normalizeJid(msg.key.remoteJid)
   if (!chatJid || chatJid === 'status@broadcast') return
+  const correlationId = newCorrelationId()
+  const cid = cidTag(correlationId)
 
   const isGroup = Boolean(msg.key.isGroup)
   const groupAccess = evaluateGroupAccess({
@@ -459,7 +502,7 @@ async function handleMessage(msg) {
     blockList: config.groups.blockList
   })
   if (!groupAccess.canReceiveMessages) {
-    log(`[lewati] ${chatJid}: ${groupAccess.reason}`)
+    log(`[lewati]${cid} ${chatJid}: status=ditolak alasan=${groupAccess.reason}`)
     return
   }
 
@@ -506,9 +549,9 @@ async function handleMessage(msg) {
   const senderName = msg.pushName || jidToPhone(senderJid)
 
   log(
-    `[masuk] ${isGroup ? 'grup' : 'dm'} ${chatJid} dari ${senderName} (${senderJid}): ${
-      text ? text.replace(/\s+/g, ' ').slice(0, 160) : `[${media?.kind}]`
-    }`
+    `[masuk]${cid} ${isGroup ? 'grup' : 'dm'} ${chatJid} dari ${senderName} (${senderJid}): ${
+      media ? `media=${media.kind}` : 'teks'
+    }${text ? ` panjang=${text.length}` : ''}`
   )
 
   // Simpan konteks. Pesan yang dikirim bot sendiri sudah dicatat saat dikirim.
@@ -542,7 +585,8 @@ async function handleMessage(msg) {
         budget,
         mood
       })
-      await wa.send(chatJid, { text: replyText, quote: msg }).catch((e) => warn('Gagal kirim balasan owner:', e.message))
+      log(`[owner]${cid} ${chatJid}: perintah=${parsed.command || 'owner'} status=dijalankan`)
+      await wa.send(chatJid, { text: replyText, quote: msg }).catch((e) => warn('Gagal kirim balasan owner:', safeError(e)))
       discussion.record(chatJid, { name: config.botName, text: replyText, senderJid: wa.botJid })
       return
     }
@@ -553,7 +597,7 @@ async function handleMessage(msg) {
 
   // Paused: tetap catat konteks, berhenti di sini.
   if (store.getKV('paused') === '1') {
-    log(`[pause] pesan di ${chatJid} diabaikan`)
+    log(`[pause]${cid} pesan di ${chatJid} diabaikan`)
     return
   }
 
@@ -567,7 +611,7 @@ async function handleMessage(msg) {
     if (allowedReminder) {
       const reminderReply = await reminderService.maybeCreate({ chatJid, senderJid, text })
       if (reminderReply) {
-        await wa.send(chatJid, { text: reminderReply, quote: msg }).catch((e) => warn('Gagal kirim konfirmasi pengingat:', e.message))
+        await wa.send(chatJid, { text: reminderReply, quote: msg }).catch((e) => warn('Gagal kirim konfirmasi pengingat:', safeError(e)))
         discussion.record(chatJid, { name: config.botName, text: reminderReply, senderJid: wa.botJid })
         return
       }
@@ -583,13 +627,14 @@ async function handleMessage(msg) {
       text,
       isGroupAdmin: senderIsAdmin,
       metadata,
-      quote: msg
+      quote: msg,
+      correlationId
     })
   }
 
   // Koreksi saat Celia masih menyusun balasan: catat saja, jangan balas dobel.
   if (text && looksLikeCorrection(text) && discussion.isBusy(chatJid)) {
-    log(`[koreksi] ${chatJid}: ${text.slice(0, 120)}`)
+    log(`[koreksi]${cid} ${chatJid}: diterima saat sibuk (panjang=${text.length})`)
     return
   }
 
@@ -610,7 +655,7 @@ async function handleMessage(msg) {
     const moodChange = mood.noteTreatment({ chatJid, text, directedAtBot })
     if (moodChange.changed) {
       log(
-        `[mood] ${chatJid}: ${moodChange.state.label} (${moodChange.state.score}) - ${moodChange.reason}`
+        `[mood]${cid} ${chatJid}: ${moodChange.state.label} (${moodChange.state.score}) - ${moodChange.reason}`
       )
     }
   }
@@ -618,7 +663,7 @@ async function handleMessage(msg) {
   const settings = isGroup ? groupSettings.get(chatJid) : null
   const key = `${chatJid}:${senderJid}`
   const activeBatch = replyBatches.has(key)
-  const eligible = discussion.shouldReply({
+  const decision = discussion.explainReply({
     chatJid,
     isGroup,
     text,
@@ -630,9 +675,11 @@ async function handleMessage(msg) {
     hasMedia: Boolean(effectiveMedia),
     settings
   })
+  const eligible = decision.ok
 
   const priority = !isGroup || mentioned || repliedToBot
   const payload = {
+    correlationId,
     chatJid,
     senderJid,
     senderName,
@@ -647,6 +694,7 @@ async function handleMessage(msg) {
   }
 
   if (!eligible && !activeBatch) {
+    log(`[putuskan]${cid} ${chatJid}: status=lewati alasan=${decision.reason}`)
     // Pertanyaan grup yang belum dijawab: coba tindak lanjuti setelah sepi.
     if (isGroup && text.includes('?') && !repliedToBot) {
       scheduleFollowUp({ chatJid, payload, settings })
@@ -656,11 +704,13 @@ async function handleMessage(msg) {
 
   const budgetCheck = budget.check({ chatJid, priority, owner: ownerMessage, purpose: 'reply' })
   if (!budgetCheck.allowed) {
-    log(`[budget] balasan di ${chatJid} dihentikan: ${budgetCheck.reason}`)
+    log(`[budget]${cid} balasan di ${chatJid} dihentikan: ${budgetCheck.reason}`)
     return
   }
 
-  log(`[putuskan] ikut obrolan di ${chatJid}${activeBatch ? ' (gabung batch)' : ''}`)
+  log(
+    `[putuskan]${cid} ${chatJid}: status=${activeBatch ? 'gabung_batch' : 'balas'} alasan=${decision.reason}`
+  )
   scheduleBatch(key, payload)
 }
 
@@ -680,7 +730,7 @@ async function doConnect() {
   try {
     await connection.connect()
   } catch (e) {
-    error('Koneksi gagal:', e.message)
+    error('Koneksi gagal:', safeError(e))
     scheduleReconnect()
   }
 }
@@ -765,7 +815,7 @@ async function main() {
     stickerLibrary
       .ensureSynced()
       .then((index) => log(`Stiker siap: ${index.all.length} (dari ${index.sets?.length || 0} set Telegram).`))
-      .catch((e) => warn('Gagal sinkron stiker:', e.message))
+      .catch((e) => warn('Gagal sinkron stiker:', safeError(e)))
   } else {
     warn('Stiker nonaktif: TELEGRAM_BOT_TOKEN kosong.')
   }
@@ -773,7 +823,7 @@ async function main() {
   try {
     await setupConnection()
   } catch (e) {
-    error('Gagal menyiapkan koneksi:', e.message)
+    error('Gagal menyiapkan koneksi:', safeError(e))
     process.exitCode = 1
     return
   }
@@ -785,7 +835,7 @@ async function main() {
       .then((count) => {
         if (count) log(`[pengingat] ${count} pengingat terkirim`)
       })
-      .catch((e) => warn('Gagal memproses pengingat:', e.message))
+      .catch((e) => warn('Gagal memproses pengingat:', safeError(e)))
   }, 15000)
   reminderTimer.unref?.()
 
@@ -802,7 +852,7 @@ async function main() {
           )
         }
       })
-      .catch((e) => warn('Gagal menjalankan tick otonom:', e.message))
+      .catch((e) => warn('Gagal menjalankan tick otonom:', safeError(e)))
   }, 5 * 60 * 1000)
   autonomousTimer.unref?.()
 
@@ -819,7 +869,7 @@ async function main() {
       const total = Object.values(removed).reduce((sum, n) => sum + n, 0)
       if (total) log(`[pemeliharaan] ${total} data lama dihapus: ${JSON.stringify(removed)}`)
     } catch (e) {
-      warn('Gagal menjalankan pemeliharaan memori:', e.message)
+      warn('Gagal menjalankan pemeliharaan memori:', safeError(e))
     }
   }, 60 * 60 * 1000)
   maintenanceTimer.unref?.()
@@ -827,7 +877,7 @@ async function main() {
   await doConnect()
 }
 
-process.on('unhandledRejection', (reason) => error('Unhandled rejection:', reason?.message || reason))
+process.on('unhandledRejection', (reason) => error('Unhandled rejection:', safeError(reason)))
 process.on('SIGINT', async () => {
   stopping = true
   if (reconnectTimer) clearTimeout(reconnectTimer)

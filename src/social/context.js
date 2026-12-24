@@ -161,6 +161,11 @@ export function formatBoundariesPrompt(
     }
   }
   lines.push('Batasan eksplisit mengalahkan pola kebiasaan atau asumsi lain.')
+  if (list.some((boundary) => boundary.action !== 'prefer')) {
+    lines.push(
+      'Saat menolak topik/interaksi yang dibatasi, jangan menyebut nama topik atau istilah terlarangnya; cukup sebut "itu".'
+    )
+  }
   return lines.join('\n')
 }
 

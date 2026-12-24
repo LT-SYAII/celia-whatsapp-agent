@@ -156,3 +156,147 @@ test('LLM membatasi request konkuren', async () => {
     }
   )
 })
+
+test('LLM memperluas max_tokens sekali saat reasoning model mengembalikan konten kosong terpotong', async () => {
+  const bodies = []
+  const usages = []
+  await withFetch(
+    async (_url, init) => {
+      const body = JSON.parse(init.body)
+      bodies.push(body)
+      if (bodies.length === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: 'length',
+                message: { role: 'assistant', content: null, reasoning: 'berpikir' }
+              }
+            ],
+            usage: {
+              prompt_tokens: 20,
+              completion_tokens: 30,
+              completion_tokens_details: { reasoning_tokens: 30 }
+            }
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            { finish_reason: 'stop', message: { role: 'assistant', content: ' halo ' } }
+          ],
+          usage: { prompt_tokens: 20, completion_tokens: 5 }
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    },
+    async () => {
+      const llm = makeLlm({ onUsage: (usage) => usages.push(usage) })
+      const result = await llm.chatMessage({
+        messages: [{ role: 'user', content: 'hai' }],
+        maxTokens: 30
+      })
+      assert.equal(result.content, 'halo')
+      assert.equal(bodies.length, 2)
+      assert.equal(bodies[0].max_tokens, 30)
+      assert.equal(bodies[1].max_tokens, 94)
+      assert.equal(usages.length, 2)
+    }
+  )
+})
+
+test('LLM melempar error provider eksplisit bila konten tetap kosong setelah perluasan', async () => {
+  let calls = 0
+  await withFetch(
+    async () => {
+      calls += 1
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'length',
+              message: { role: 'assistant', content: '   ', reasoning: 'masih berpikir' }
+            }
+          ],
+          usage: {
+            prompt_tokens: 10,
+            completion_tokens: 20,
+            completion_tokens_details: { reasoning_tokens: 20 }
+          }
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    },
+    async () => {
+      const llm = makeLlm()
+      await assert.rejects(
+        () => llm.chat({ messages: [], maxTokens: 40, usageContext: { correlationId: 'c1' } }),
+        (error) => {
+          assert.match(error.message, /konten kosong/)
+          assert.match(error.message, /reasoning_tokens=20/)
+          assert.equal(error.code, 'LLM_EMPTY_CONTENT')
+          assert.equal(error.correlationId, 'c1')
+          assert.doesNotMatch(error.message, /gagal terhubung/)
+          return true
+        }
+      )
+      assert.equal(calls, 2)
+    }
+  )
+})
+
+test('LLM tidak retry konten kosong bila finish_reason bukan length', async () => {
+  let calls = 0
+  await withFetch(
+    async () => {
+      calls += 1
+      return new Response(
+        JSON.stringify({
+          choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '' } }]
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    },
+    async () => {
+      const llm = makeLlm({ maxRetries: 2 })
+      await assert.rejects(() => llm.chat({ messages: [] }), /konten kosong/)
+      assert.equal(calls, 1)
+    }
+  )
+})
+
+test('LLM menerima konten kosong bila ada tool_calls', async () => {
+  await withFetch(
+    async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'tool_calls',
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call-1',
+                    type: 'function',
+                    function: { name: 'echo', arguments: '{"x":1}' }
+                  }
+                ]
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      ),
+    async () => {
+      const llm = makeLlm()
+      const result = await llm.chatMessage({ messages: [] })
+      assert.equal(result.content, null)
+      assert.equal(result.toolCalls.length, 1)
+      assert.equal(result.toolCalls[0].name, 'echo')
+    }
+  )
+})

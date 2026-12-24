@@ -25,6 +25,8 @@ import { SelfGovernance } from './cognitive/self-governance.js'
 import { GroupTopicManager } from './group/topics.js'
 import { GroupSocialGraph } from './group/social-graph.js'
 import { GroupContextService, formatGroupContextPrompt } from './group/context.js'
+import { isTextBlockedByBoundaries } from './social/boundaries.js'
+import { cidTag, durationMs, redactSecrets, safeError } from './observability.js'
 
 function parseList(value) {
   try {
@@ -231,7 +233,7 @@ export class Discussion {
           entries: this.workingMemory.entries(chatJid)
         })
       } catch (e) {
-        log('Gagal memperbarui memori sosial:', e.message)
+        log(`[sosial] gagal memperbarui memori sosial: ${safeError(e)}`)
       }
     }
 
@@ -265,7 +267,7 @@ export class Discussion {
               })
             }
           } catch (e) {
-            log('Gagal memperbarui konteks grup:', e.message)
+            log(`[sosial] gagal memperbarui konteks grup: ${safeError(e)}`)
           }
         }
         this.store.recordStyleSample?.({
@@ -397,7 +399,11 @@ export class Discussion {
     return (this.replyTimes.get(chatJid) || []).filter((at) => now - at < 60 * 60 * 1000)
   }
 
-  shouldReply({
+  /**
+   * Jelaskan keputusan balas/tidak beserta alasannya untuk observabilitas.
+   * @returns {{ ok: boolean, reason: string }}
+   */
+  explainReply({
     chatJid,
     isGroup,
     text = '',
@@ -409,18 +415,21 @@ export class Discussion {
     hasMedia = false,
     settings = null
   }) {
-    if (fromMe) return false
-    if (!this.config.persona.enabled || !this.llm.enabled) return false
-    if (settings && settings.conversationEnabled === false) return false
+    if (fromMe) return { ok: false, reason: 'from_me' }
+    if (!this.config.persona.enabled) return { ok: false, reason: 'persona_disabled' }
+    if (!this.llm.enabled) return { ok: false, reason: 'llm_disabled' }
+    if (settings && settings.conversationEnabled === false) {
+      return { ok: false, reason: 'conversation_disabled' }
+    }
 
     if (!isGroup) {
       if (this.config.persona.ownerOnlyDMs) {
-        return (
+        const allowed =
           this.config.ownerNumbers.length === 0 ||
           this.config.ownerNumbers.some((n) => this.wa.sameUser(senderJid || chatJid, n))
-        )
+        return allowed ? { ok: true, reason: 'dm' } : { ok: false, reason: 'owner_only_dm' }
       }
-      return true
+      return { ok: true, reason: 'dm' }
     }
 
     const cfg = this.config.persona
@@ -428,35 +437,51 @@ export class Discussion {
 
     // Prioritas tertinggi: ada yang membalas pesan Celia → selalu tanggapi,
     // walau cooldown grup sedang aktif.
-    if (repliedToBot || (quotedParticipant && this.wa.isBot(quotedParticipant))) return true
-    if (mentioned) return true
+    if (repliedToBot || (quotedParticipant && this.wa.isBot(quotedParticipant))) {
+      return { ok: true, reason: 'replied_to_bot' }
+    }
+    if (mentioned) return { ok: true, reason: 'mentioned' }
 
     // Saat mood sedang jengkel/kesal, Celia tidak proaktif ikut obrolan grup.
-    if (this.mood?.allowsAutonomy?.(chatJid) === false) return false
+    if (this.mood?.allowsAutonomy?.(chatJid) === false) {
+      return { ok: false, reason: 'mood_low' }
+    }
 
     if (
       this.config.persona.groupCooldownSec &&
       now - (this.lastReplyAt.get(chatJid) || 0) < this.config.persona.groupCooldownSec * 1000
     ) {
-      return false
+      return { ok: false, reason: 'group_cooldown' }
     }
 
     const autoGroups = cfg.autoChatGroups.map(normalizeJid).filter(Boolean)
-    if (autoGroups.includes(normalizeJid(chatJid)) && Math.random() < cfg.replyChance) return true
+    if (autoGroups.includes(normalizeJid(chatJid)) && Math.random() < cfg.replyChance) {
+      return { ok: true, reason: 'auto_group_chance' }
+    }
 
     // Otonomi: ikut obrolan bila pesan terasa menarik, dengan batas laju.
     const autonomy = settings?.autonomy || cfg.autonomy
-    if (!autonomy?.enabled) return false
-    if (now - (this.lastAttemptAt.get(chatJid) || 0) < autonomy.minIntervalSec * 1000) return false
-    if (this.#recentReplies(chatJid, now).length >= autonomy.maxRepliesPerHour) return false
+    if (!autonomy?.enabled) return { ok: false, reason: 'autonomy_disabled' }
+    if (now - (this.lastAttemptAt.get(chatJid) || 0) < autonomy.minIntervalSec * 1000) {
+      return { ok: false, reason: 'autonomy_interval' }
+    }
+    if (this.#recentReplies(chatJid, now).length >= autonomy.maxRepliesPerHour) {
+      return { ok: false, reason: 'autonomy_hourly_limit' }
+    }
     if (autonomy.prefilter) {
       const interesting = isInterestingMessage(text, autonomy.keywords || [])
       const mediaAllows = hasMedia && Math.random() < (autonomy.mediaChance ?? 0.25)
-      if (!interesting && !mediaAllows) return false
+      if (!interesting && !mediaAllows) {
+        return { ok: false, reason: 'autonomy_prefilter' }
+      }
     }
 
     this.lastAttemptAt.set(chatJid, now)
-    return true
+    return { ok: true, reason: 'autonomy' }
+  }
+
+  shouldReply(args) {
+    return this.explainReply(args).ok
   }
 
   /**
@@ -465,9 +490,10 @@ export class Discussion {
    * penulisan ulang yang natural. Jika masih template, batalkan balasan agar
    * template tidak terkirim.
    */
-  async #rewriteChatbotTemplate({ text, messages, usageContext, chatJid }) {
+  async #rewriteChatbotTemplate({ text, messages, usageContext, chatJid, correlationId = null }) {
     if (!looksLikeChatbotTemplate(text)) return text
-    log(`[gaya] ${chatJid}: balasan terdeteksi seperti template chatbot, minta ulang`)
+    const cid = cidTag(correlationId)
+    log(`[gaya]${cid} ${chatJid}: balasan terdeteksi seperti template chatbot, minta ulang`)
     try {
       const rewritten = await this.llm.chat({
         messages: [
@@ -478,36 +504,82 @@ export class Discussion {
               'Balasanmu barusan terdengar seperti template chatbot/penolakan generik. Tulis ulang sebagai Celia yang manusiawi dan natural untuk pesan terakhir. Jangan menawarkan membantu, jangan mengganti topik, dan jangan mengulang kalimat template seperti "aku di sini buat nemenin ngobrol", "aku cuma teman ngobrol", "aku siap dengerin kok", atau "aku nggak bisa jadi yang kayak gitu". Jika pesan terakhir bertanya langsung apakah kamu AI/bot, jawab jujur singkat; selain itu jangan menyebut AI, bot, atau chatbot. Cukup keluarkan teks balasan barunya.'
           }
         ],
-        usageContext: { ...(usageContext || {}), purpose: 'reply' }
+        usageContext: { ...(usageContext || {}), purpose: 'reply', correlationId }
       })
       if (rewritten && !looksLikeChatbotTemplate(rewritten)) return rewritten
-      log(`[gaya] ${chatJid}: hasil tulis ulang masih terdengar seperti template, balasan dibatalkan`)
+      log(`[gaya]${cid} ${chatJid}: hasil tulis ulang masih terdengar seperti template, balasan dibatalkan`)
       return null
     } catch (e) {
-      log('Gagal menulis ulang balasan:', e.message)
+      log(`[gaya]${cid} Gagal menulis ulang balasan: ${safeError(e)}`)
       return null
     }
   }
 
-  #finalizeReply(chatJid, raw) {
+  /**
+   * Pengaman batasan eksplisit sebelum kirim: bila balasan menyentuh topik atau
+   * interaksi yang dilarang anggota, minta satu kali tulis ulang. Jika masih
+   * melanggar, batalkan balasan agar batasan tidak dilanggar di chat.
+   */
+  async #rewriteBoundaryViolation({
+    text,
+    messages,
+    usageContext,
+    chatJid,
+    correlationId = null,
+    boundaries = []
+  }) {
+    if (!text || !boundaries?.length) return text
+    if (!isTextBlockedByBoundaries(text, boundaries)) return text
+    const cid = cidTag(correlationId)
+    const active = boundaries
+      .filter((row) => row && row.action !== 'prefer')
+      .map((row) => row.subject)
+      .filter(Boolean)
+    log(
+      `[batasan]${cid} ${chatJid}: balasan menyentuh batasan eksplisit (${active
+        .slice(0, 5)
+        .join(', ')}), minta ulang`
+    )
+    try {
+      const rewritten = await this.llm.chat({
+        messages: [
+          ...messages,
+          {
+            role: 'user',
+            content:
+              'Balasanmu barusan melanggar batasan eksplisit anggota pada percakapan ini. Tulis ulang sebagai Celia yang natural dan singkat tanpa membahas topik atau melakukan interaksi yang dilarang. Jangan menyebut nama topik atau istilah terlarang itu sama sekali, termasuk di kalimat penolakan; cukup sebut "itu". Jangan menyebut daftar batasan internal ini. Cukup keluarkan teks balasan barunya.'
+          }
+        ],
+        usageContext: { ...(usageContext || {}), purpose: 'reply', correlationId }
+      })
+      if (rewritten && !isTextBlockedByBoundaries(rewritten, boundaries)) return rewritten
+      log(`[batasan]${cid} ${chatJid}: hasil tulis ulang masih melanggar batasan, balasan dibatalkan`)
+      return null
+    } catch (e) {
+      log(`[batasan]${cid} Gagal menulis ulang karena batasan: ${safeError(e)}`)
+      return null
+    }
+  }
+
+  #finalizeReply(chatJid, raw, correlationId = null) {
+    const cid = cidTag(correlationId)
     let reply = String(raw ?? '').replace(/^["']|["']$/g, '').trim()
     if (!reply) return null
     if (/^\[SKIP\]$/i.test(reply)) {
-      log(`[llm] ${chatJid}: memilih diam ([SKIP])`)
+      log(`[llm]${cid} ${chatJid}: memilih diam ([SKIP])`)
       return null
     }
-    reply = this.#sanitizeBlockedMentions({ chatJid, text: reply })
+    reply = this.#sanitizeBlockedMentions({ chatJid, text: reply, correlationId })
 
     const times = this.#recentReplies(chatJid)
     times.push(Date.now())
     this.replyTimes.set(chatJid, times)
-
     const sent = this.recentSent.get(chatJid) || []
     sent.push(reply.replace(/\s+/g, ' ').slice(0, 120))
     while (sent.length > 8) sent.shift()
     this.recentSent.set(chatJid, sent)
 
-    log(`[llm] ${chatJid}: balasan ${reply.length} karakter`)
+    log(`[llm]${cid} ${chatJid}: balasan ${reply.length} karakter`)
     return reply.slice(0, 8000)
   }
 
@@ -516,7 +588,7 @@ export class Discussion {
    * di-mention/di-tag. Teks pengganti memakai nama (tetap bisa dipahami),
    * tetapi payload mentions tidak lagi menyertakan JID tersebut.
    */
-  #sanitizeBlockedMentions({ chatJid, text }) {
+  #sanitizeBlockedMentions({ chatJid, text, correlationId = null }) {
     if (!text || typeof this.social?.boundaries?.list !== 'function') return text
     let blocked = []
     try {
@@ -546,7 +618,7 @@ export class Discussion {
       const pattern = new RegExp(`@\\s*${phone}(?:@[a-zA-Z.]+)?\\b`, 'gi')
       if (pattern.test(output)) {
         output = output.replace(pattern, replacement)
-        log(`[privasi] mention untuk ${member} dihapus sesuai batasan anggota`)
+        log(`[privasi]${cidTag(correlationId)} mention untuk ${member} dihapus sesuai batasan anggota`)
       }
     }
     return output
@@ -576,10 +648,10 @@ export class Discussion {
    * dibuang saat satu permintaan masih berjalan. Maksimal 2 antrean.
    */
   async generateReply(args) {
-    const { chatJid } = args
+    const { chatJid, correlationId = null } = args
     const pending = this.pending.get(chatJid) || 0
     if (pending >= 2) {
-      log(`[llm] ${chatJid}: antrean penuh, permintaan dilewati`)
+      log(`[llm]${cidTag(correlationId)} ${chatJid}: antrean penuh, permintaan dilewati`)
       return null
     }
     this.pending.set(chatJid, pending + 1)
@@ -621,8 +693,10 @@ export class Discussion {
     initiative = null,
     groupMembers = [],
     groupDescription = '',
-    groupSettings = null
+    groupSettings = null,
+    correlationId = null
   }) {
+    const cid = cidTag(correlationId)
     const entries = this.workingMemory.entries(chatJid)
     if (!entries.length && !imageDataUrl && !mediaNote) return null
 
@@ -643,7 +717,7 @@ export class Discussion {
     const feedbackMood = this.feedbackMood(chatJid)
     const moodPrompt = this.mood?.formatPrompt?.(chatJid) || ''
     const recentSent = this.recentSent.get(chatJid) || []
-    const usageContext = { chatJid, purpose: 'reply' }
+    const usageContext = { chatJid, purpose: 'reply', correlationId }
 
     const lastHuman = [...entries].reverse().find((entry) => entry.role !== 'assistant')
     const recallQuery = [lastHuman?.text, quotedText].filter(Boolean).join(' ').slice(0, 1000)
@@ -660,27 +734,51 @@ export class Discussion {
         memberJid: senderJid,
         limit: 50
       }) || []
-    const memoryResult = this.memoryRetrieval?.retrieveForMember
-      ? this.memoryRetrieval.retrieveForMember({
+    const retrievalStarted = Date.now()
+    let retrievalStatus = 'ok'
+    let memoryResult = {
+      episodes: [],
+      boundaries: [],
+      relationships: [],
+      interactions: null,
+      continuity: null
+    }
+    try {
+      if (this.memoryRetrieval?.retrieveForMember) {
+        memoryResult =
+          this.memoryRetrieval.retrieveForMember({
+            chatJid,
+            memberJid: senderJid,
+            memberName: senderName,
+            query: recallQuery,
+            quotedText,
+            messageLimit: 0,
+            episodeLimit,
+            maxItems: this.config.persona?.socialMaxItems || 5,
+            avoidEpisodeIds
+          }) || memoryResult
+      } else if (recallEnabled) {
+        memoryResult.episodes = this.recallEpisodes({
           chatJid,
-          memberJid: senderJid,
-          memberName: senderName,
           query: recallQuery,
-          quotedText,
-          messageLimit: 0,
-          episodeLimit,
-          maxItems: this.config.persona?.socialMaxItems || 5,
-          avoidEpisodeIds
+          senderJid,
+          senderName
         })
-      : {
-          episodes: recallEnabled
-            ? this.recallEpisodes({ chatJid, query: recallQuery, senderJid, senderName })
-            : [],
-          boundaries: [],
-          relationships: [],
-          interactions: null,
-          continuity: null
-        }
+      }
+    } catch (e) {
+      retrievalStatus = 'error'
+      log(
+        `[memori]${cid} ${chatJid}: status=error durasi=${durationMs(retrievalStarted)}ms error=${safeError(e)}`
+      )
+      throw e
+    }
+    log(
+      `[memori]${cid} ${chatJid}: status=${retrievalStatus} episode=${
+        memoryResult.episodes?.length || 0
+      } batasan=${memoryResult.boundaries?.length || 0} relasi=${
+        memoryResult.relationships?.length || 0
+      } preferensi=${memoryResult.preferences?.length || 0} durasi=${durationMs(retrievalStarted)}ms`
+    )
     const recalledEpisodes = memoryResult.episodes || []
     const episodePrompt = formatEpisodePrompt(recalledEpisodes, {
       maxItems: maxEpisodes,
@@ -745,8 +843,22 @@ export class Discussion {
           .join('\n\n')
       : ''
     if (memoryResult) memoryResult.groupContext = groupContextData
+    const governancePrompt = [
+      governanceHints.strictBoundaries
+        ? '[Strategi batasan]: patuhi batasan eksplisit anggota dengan ketat; jangan menyentuh topik atau interaksi yang dilarang.'
+        : '',
+      governanceHints.strictCharacter
+        ? '[Strategi karakter]: jaga Celia tetap hangat, natural, dan konsisten sebagai karakter; hindari template chatbot.'
+        : '',
+      governanceHints.strictToolApproval
+        ? '[Strategi tool]: aksi berisiko tinggi wajib menunggu persetujuan owner; jangan menjalankannya tanpa izin.'
+        : ''
+    ]
+      .filter(Boolean)
+      .join('\n')
 
     const effectiveMode = mode || this.config.mode || 'dry-run'
+    const cognitiveStarted = Date.now()
     const cognitive = this.cognitive
       ? await this.cognitive.analyze({
           chatJid,
@@ -773,8 +885,26 @@ export class Discussion {
         })
       : null
 
+    if (cognitive) {
+      log(
+        `[kognitif]${cid} ${chatJid}: action=${cognitive.decision.action} intent=${
+          cognitive.intent?.intent || 'unknown'
+        } confidence=${cognitive.decision.confidence} fallback=${cognitive.fallback === true} governance=[${
+          governanceHints.activeKeys?.join(',') || '-'
+        }] security=${cognitive.security?.riskLevel || 'none'} alasan="${redactSecrets(
+          cognitive.decision.reason || '',
+          140
+        )}" durasi=${durationMs(cognitiveStarted)}ms`
+      )
+    }
+
     if (cognitive?.decision?.action === 'defer') {
-      log(`[kognitif] ${chatJid}: balasan ditunda - ${cognitive.decision.reason}`)
+      log(
+        `[kognitif]${cid} ${chatJid}: balasan ditunda - ${redactSecrets(
+          cognitive.decision.reason || '',
+          140
+        )}`
+      )
       return null
     }
 
@@ -838,6 +968,7 @@ export class Discussion {
         decision: cognitive.decision,
         planPrompt,
         initiativePrompt,
+        governancePrompt,
         securityPrompt,
         allowSkip,
         isReplyToBot,
@@ -857,6 +988,7 @@ export class Discussion {
       })
       promptText = [
         initiativePrompt,
+        governancePrompt,
         `Transkrip percakapan terbaru di ${groupName ? `grup "${groupName}"` : 'chat pribadi'}:`,
         transcript,
         socialTonePrompt,
@@ -949,9 +1081,18 @@ export class Discussion {
         text: result.text,
         messages,
         usageContext,
-        chatJid
+        chatJid,
+        correlationId
       })
-      const finalized = this.#finalizeReply(chatJid, rewritten)
+      const bounded = await this.#rewriteBoundaryViolation({
+        text: rewritten,
+        messages,
+        usageContext,
+        chatJid,
+        correlationId,
+        boundaries: memoryResult.boundaries || []
+      })
+      const finalized = this.#finalizeReply(chatJid, bounded, correlationId)
       const isSkip = /^\[SKIP\]$/i.test(String(result.text ?? '').trim())
       const repetition = this.#checkReplyRepetition({
         chatJid,
@@ -960,7 +1101,7 @@ export class Discussion {
         isGroupChat
       })
       if (repetition?.repeated) {
-        log(`[topik] ${chatJid}: balasan dihentikan - ${repetition.reason}`)
+        log(`[topik]${cid} ${chatJid}: balasan dihentikan - ${repetition.reason}`)
         if (cognitive && !isSkip) {
           this.#reflectCognitive({
             chatJid,
@@ -969,6 +1110,7 @@ export class Discussion {
             toolNames: result.toolNames || [],
             memoryResult,
             senderJid,
+            correlationId,
             outcomePatch: { success: false, contextRelevant: false, topicRepeated: true }
           })
         }
@@ -981,7 +1123,8 @@ export class Discussion {
           reply: finalized,
           toolNames: result.toolNames || [],
           memoryResult,
-          senderJid
+          senderJid,
+          correlationId
         })
       }
       return finalized
@@ -1001,9 +1144,18 @@ export class Discussion {
             text: out,
             messages,
             usageContext,
-            chatJid
+            chatJid,
+            correlationId
           })
-          const finalized = this.#finalizeReply(chatJid, rewritten)
+          const bounded = await this.#rewriteBoundaryViolation({
+            text: rewritten,
+            messages,
+            usageContext,
+            chatJid,
+            correlationId,
+            boundaries: memoryResult.boundaries || []
+          })
+          const finalized = this.#finalizeReply(chatJid, bounded, correlationId)
           const repetition = this.#checkReplyRepetition({
             chatJid,
             reply: finalized,
@@ -1011,7 +1163,7 @@ export class Discussion {
             isGroupChat
           })
           if (repetition?.repeated) {
-            log(`[topik] ${chatJid}: balasan dihentikan - ${repetition.reason}`)
+            log(`[topik]${cid} ${chatJid}: balasan dihentikan - ${repetition.reason}`)
             return null
           }
           if (cognitive) {
@@ -1020,12 +1172,13 @@ export class Discussion {
               cognition: cognitive,
               reply: finalized,
               memoryResult,
-              senderJid
+              senderJid,
+              correlationId
             })
           }
           return finalized
         } catch (fallbackError) {
-          log('LLM gagal membuat balasan:', fallbackError.message)
+          log(`[llm]${cid} ${chatJid}: gagal membuat balasan (fallback vision): ${safeError(fallbackError)}`)
           if (cognitive) {
             this.#reflectCognitive({
               chatJid,
@@ -1034,13 +1187,14 @@ export class Discussion {
               error: fallbackError,
               providerFailed: true,
               memoryResult,
-              senderJid
+              senderJid,
+              correlationId
             })
           }
           return null
         }
       }
-      log('LLM gagal membuat balasan:', e.message)
+      log(`[llm]${cid} ${chatJid}: gagal membuat balasan: ${safeError(e)}`)
       if (cognitive) {
         this.#reflectCognitive({
           chatJid,
@@ -1049,7 +1203,8 @@ export class Discussion {
           error: e,
           providerFailed: true,
           memoryResult,
-          senderJid
+          senderJid,
+          correlationId
         })
       }
       return null
@@ -1065,7 +1220,7 @@ export class Discussion {
         currentText
       })
     } catch (e) {
-      log('Gagal memeriksa pengulangan topik:', e.message)
+      log(`Gagal memeriksa pengulangan topik: ${safeError(e)}`)
       return null
     }
   }
@@ -1079,9 +1234,11 @@ export class Discussion {
     toolNames = [],
     memoryResult = null,
     senderJid = null,
-    outcomePatch = {}
+    outcomePatch = {},
+    correlationId = null
   }) {
     if (!cognition) return null
+    const cid = cidTag(correlationId)
     const fb = this.#feedback(chatJid)
     const feedback = fb ? { positive: fb.positif, negative: fb.negatif } : null
     const reflection = this.cognitive.reflect({
@@ -1094,14 +1251,43 @@ export class Discussion {
       feedback,
       outcome: { success: Boolean(reply), ...outcomePatch },
       chatJid,
-      memberJid: senderJid
+      memberJid: senderJid,
+      correlationId
     })
     if (reflection) {
+      log(
+        `[refleksi]${cid} ${chatJid}: status=${
+          reflection.answeredNeed && reflection.actionSucceeded ? 'sukses' : 'gagal'
+        } isu=[${(reflection.issues || []).join(',') || '-'}] keyakinan=${
+          reflection.confidenceBefore
+        }->${reflection.confidenceAfter}${
+          reflection.error ? ` error="${redactSecrets(reflection.error, 140)}"` : ''
+        }`
+      )
       this.mood?.noteExperience?.({ chatJid, evaluation: reflection, at: Date.now() })
       if (this.selfGovernance) {
         void this.selfGovernance
           .maybeReview({ chatJid, memberJid: senderJid })
-          .catch((e) => log('Gagal review otonom:', e.message))
+          .then((review) => {
+            if (!review) return
+            if (review.error) {
+              log(`[strategi]${cid} ${chatJid}: status=error error="${safeError(review.error)}"`)
+              return
+            }
+            if (review.ran) {
+              const strategy = review.result?.strategy || null
+              log(
+                `[strategi]${cid} ${chatJid}: status=reviewed strategi=${
+                  strategy?.strategy_key || '-'
+                } status_strategi=${strategy?.status || '-'} goal=${
+                  review.result?.goal ? 'ya' : 'tidak'
+                }`
+              )
+            } else if (review.reason) {
+              log(`[strategi]${cid} ${chatJid}: status=lewati alasan=${review.reason}`)
+            }
+          })
+          .catch((e) => log(`[strategi]${cid} ${chatJid}: gagal review: ${safeError(e)}`))
       }
     }
     return reflection
@@ -1166,7 +1352,7 @@ export class Discussion {
           }
         )
         .then((result) => {
-          if (result?.error) log('Gagal belajar gaya chat:', result.error.message)
+          if (result?.error) log(`[belajar] gagal belajar gaya chat: ${safeError(result.error)}`)
         })
       return
     }
@@ -1184,7 +1370,7 @@ export class Discussion {
         }
         log(`[belajar] catatan gaya grup ${chatJid} diperbarui`)
       })
-      .catch((e) => log('Gagal belajar gaya chat:', e.message))
+      .catch((e) => log(`[belajar] gagal belajar gaya chat: ${safeError(e)}`))
       .finally(() => this.reflecting.delete(chatJid))
   }
 
@@ -1248,7 +1434,7 @@ export class Discussion {
           return { cursor: generated.lastMemoryId }
         }
       )
-      if (result?.error) log('Gagal membuat ringkasan:', result.error.message)
+      if (result?.error) log(`[ringkasan] gagal membuat ringkasan: ${safeError(result.error)}`)
       return
     }
 
@@ -1260,7 +1446,7 @@ export class Discussion {
         this.store.setSummary(chatJid, generated.summary, generated.lastMemoryId)
         log(`[ringkasan] ${chatJid} diperbarui sampai pesan #${generated.lastMemoryId}`)
       })
-      .catch((e) => log('Gagal membuat ringkasan:', e.message))
+      .catch((e) => log(`[ringkasan] gagal membuat ringkasan: ${safeError(e)}`))
       .finally(() => this.summarizing.delete(chatJid))
   }
 
@@ -1270,7 +1456,7 @@ export class Discussion {
 
     if (this.learning) {
       const result = await this.learning.learnMember({ chatJid, memberJid, memberName })
-      if (result?.error) log('Gagal memperbarui profil member:', result.error.message)
+      if (result?.error) log(`[profil] gagal memperbarui profil member: ${safeError(result.error)}`)
       return
     }
 
@@ -1298,7 +1484,7 @@ export class Discussion {
     }))
     this.extractor
       .extract({ chatJid, memberJid, memberName, messages })
-      .catch((e) => log('Gagal mengekstrak profil member:', e.message))
+      .catch((e) => log(`[profil] gagal mengekstrak profil member: ${safeError(e)}`))
       .finally(() => this.profiling.delete(key))
   }
 

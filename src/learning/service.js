@@ -8,6 +8,7 @@
 
 import { nowSec } from '../util.js'
 import { log } from '../log.js'
+import { cidTag, newCorrelationId, redactSecrets } from '../observability.js'
 import { SemanticExtractor } from './extractor.js'
 import { AdaptivePreferences } from './preferences.js'
 import { KnowledgeConsolidator } from './consolidation.js'
@@ -101,7 +102,8 @@ export class LearningService {
    * Jika provider gagal / output schema invalid, cursor tidak maju dan job
    * dijadwalkan ulang (retry aman).
    */
-  async learnMember({ chatJid, memberJid, memberName = null } = {}) {
+  async learnMember({ chatJid, memberJid, memberName = null, correlationId = null } = {}) {
+    const cid = cidTag(correlationId || newCorrelationId())
     return this.scheduler.runExclusive(
       {
         job: LEARNING_JOBS.PROFILE,
@@ -177,11 +179,14 @@ export class LearningService {
         const nextCursor = Math.max(...messages.map((row) => Number(row.id) || 0))
         if (extraction.rejected.length) {
           log(
-            `[belajar] ${chatJid}: ${extraction.rejected.length} item ekstraksi ditolak validasi`
+            `[belajar]${cid} ${chatJid}: ${extraction.rejected.length} item ekstraksi ditolak validasi`
           )
         }
         log(
-          `[belajar] ${chatJid}: profil ${memberName || memberJid} diproses dari ${messages.length} pesan (${saved} item tersimpan)`
+          `[belajar]${cid} ${chatJid}: profil ${redactSecrets(
+            memberName || memberJid,
+            80
+          )} diproses dari ${messages.length} pesan (${saved} item tersimpan)`
         )
         return {
           cursor: nextCursor,

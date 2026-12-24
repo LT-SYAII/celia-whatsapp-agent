@@ -132,6 +132,14 @@ export function detectTopicClosure(text = '') {
   return null
 }
 
+function mentionNameInText(text, name) {
+  const clean = cleanText(text).toLowerCase()
+  const cleanName = cleanText(name).toLowerCase()
+  if (!clean || cleanName.length < 2) return false
+  const escaped = cleanName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu').test(clean)
+}
+
 function hasRelevantNewInfo(text, topicKey, topicName = topicKey) {
   const clean = cleanText(text).toLowerCase()
   if (!clean) return false
@@ -512,6 +520,16 @@ export class GroupTopicManager {
       if (currentKeys.has(topic.key)) continue
       const existing = this.store.getGroupTopicByKey(chat, topic.key)
       if (existing && CLOSED_STATUSES.includes(existing.status)) {
+        // Jawaban teratribusi tentang anggota yang sedang disebut pengirim
+        // (mis. ditanya hobi Andi lalu menjawab anime) bukan mengangkat ulang
+        // topik closed tanpa alasan.
+        const participants = this.store.listGroupTopicParticipants?.(existing.id) || []
+        const attributedAnswer = participants.some(
+          (participant) =>
+            mentionNameInText(currentText, participant.member_name) &&
+            mentionNameInText(cleanReply, participant.member_name)
+        )
+        if (attributedAnswer) continue
         return {
           repeated: true,
           topic: existing.name,

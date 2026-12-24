@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { safeError } from './observability.js'
 
 const run = promisify(execFile)
 
@@ -176,14 +177,14 @@ export class StickerLibrary {
             }
             if (fs.existsSync(output)) all.push({ file: output, set, emoji: sticker.emoji || '' })
           } catch (e) {
-            this.logger.warn?.(`stiker ${set}/${sticker.file_unique_id} gagal: ${e.message}`)
+            this.logger.warn?.(`stiker ${set}/${sticker.file_unique_id} gagal: ${safeError(e)}`)
           } finally {
             if (raw) fs.rmSync(raw, { force: true })
             if (tempOutput) fs.rmSync(tempOutput, { force: true })
           }
         }
       } catch (e) {
-        this.logger.warn?.(`sticker set "${set}" gagal: ${e.message}`)
+        this.logger.warn?.(`sticker set "${set}" gagal: ${safeError(e)}`)
       }
     }
 

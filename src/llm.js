@@ -1,7 +1,9 @@
 import { parseJsonLoose, sleep } from './util.js'
 import { log } from './log.js'
+import { cidTag, redactSecrets } from './observability.js'
 
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504])
+const MAX_EMPTY_RETRY_TOKENS = 4096
 const RETRYABLE_CAUSES = new Set([
   'ECONNRESET',
   'ECONNREFUSED',
@@ -20,12 +22,28 @@ function isRetryableError(error) {
   return RETRYABLE_CAUSES.has(error.cause?.code)
 }
 
-function describeError(error, timeoutMs) {
-  if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-    return new Error(`LLM timeout setelah ${timeoutMs}ms`)
+function providerError(message, code = 'LLM_PROVIDER_ERROR') {
+  const error = new Error(message)
+  error.isProviderError = true
+  error.code = code
+  return error
+}
+
+function describeError(error, timeoutMs, correlationId = null) {
+  let wrapped
+  if (error?.isProviderError) {
+    wrapped = new Error(redactSecrets(error.message, 300))
+    wrapped.code = error.code || 'LLM_PROVIDER_ERROR'
+  } else if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+    wrapped = new Error(`LLM timeout setelah ${timeoutMs}ms`)
+  } else {
+    const cause = error?.cause?.code || error?.cause?.message
+    wrapped = new Error(
+      `LLM gagal terhubung${cause ? ` (${cause})` : ''}: ${redactSecrets(error?.message || 'unknown', 200)}`
+    )
   }
-  const cause = error?.cause?.code || error?.cause?.message
-  return new Error(`LLM gagal terhubung${cause ? ` (${cause})` : ''}: ${error.message}`)
+  if (correlationId) wrapped.correlationId = correlationId
+  return wrapped
 }
 
 /**
@@ -117,17 +135,21 @@ export class LLM {
   }) {
     const url = `${String(this.baseUrl).replace(/\/+$/, '')}/chat/completions`
     const started = Date.now()
-    const baseBody = { model: this.model, messages, max_tokens: maxTokens }
-    if (tools?.length) {
-      baseBody.tools = tools
-      baseBody.tool_choice = toolChoice
-    }
+    const correlationId = usageContext?.correlationId || null
+    const cid = cidTag(correlationId)
+    let effectiveMaxTokens = Math.max(1, Math.floor(Number(maxTokens) || this.maxTokens || 300))
 
     const attempts = Math.max(1, this.maxRetries + 1)
     let temperatureRetried = false
+    let emptyRetryDone = false
     let lastError = null
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      const baseBody = { model: this.model, messages, max_tokens: effectiveMaxTokens }
+      if (tools?.length) {
+        baseBody.tools = tools
+        baseBody.tool_choice = toolChoice
+      }
       const body =
         temperature !== null && temperature !== undefined && this.supportsTemperature
           ? { ...baseBody, temperature }
@@ -154,17 +176,29 @@ export class LLM {
 
           if (RETRYABLE_STATUS.has(res.status) && attempt < attempts) {
             const delay = this.retryDelayMs * attempt
-            log(`[llm] HTTP ${res.status}, percobaan ${attempt}/${attempts}, ulangi dalam ${delay}ms`)
+            log(
+              `[llm]${cid} HTTP ${res.status}, percobaan ${attempt}/${attempts}, ulangi dalam ${delay}ms`
+            )
             await sleep(delay)
             continue
           }
 
-          throw new Error(`LLM error ${res.status}: ${errorBody.slice(0, 300)}`)
+          throw providerError(
+            `LLM error ${res.status}: ${redactSecrets(errorBody, 300)}`,
+            'LLM_HTTP_ERROR'
+          )
         }
 
         const data = await res.json()
-        const assistantMessage = data?.choices?.[0]?.message
-        if (!assistantMessage) return null
+        const choice = data?.choices?.[0] || null
+        const assistantMessage = choice?.message
+        const finishReason = choice?.finish_reason ?? null
+        if (!assistantMessage) {
+          throw providerError(
+            `LLM mengembalikan respons tanpa message (finish_reason=${finishReason || 'unknown'})`,
+            'LLM_EMPTY_RESPONSE'
+          )
+        }
 
         const usage = data?.usage
         if (this.onUsage) {
@@ -181,20 +215,58 @@ export class LLM {
             // pencatatan usage tidak boleh menggagalkan balasan
           }
         }
-        log(
-          `[llm] ${this.model} ${messages.length} pesan${tools?.length ? `, ${tools.length} tool` : ''} -> ${Date.now() - started}ms${
-            usage ? ` (${usage.prompt_tokens ?? '?'}/${usage.completion_tokens ?? '?'} token)` : ''
-          }`
-        )
 
         const toolCalls = (assistantMessage.tool_calls || []).map((call) => ({
           id: call.id,
           name: call.function?.name,
           arguments: call.function?.arguments || '{}'
         }))
+        const content =
+          typeof assistantMessage.content === 'string' && assistantMessage.content.trim()
+            ? assistantMessage.content.trim()
+            : null
+        const reasoningTokens =
+          Number(usage?.completion_tokens_details?.reasoning_tokens) || 0
+
+        if (!content && toolCalls.length === 0) {
+          if (
+            finishReason === 'length' &&
+            !emptyRetryDone &&
+            effectiveMaxTokens < MAX_EMPTY_RETRY_TOKENS
+          ) {
+            emptyRetryDone = true
+            const nextMaxTokens = Math.min(
+              MAX_EMPTY_RETRY_TOKENS,
+              Math.max(effectiveMaxTokens * 2, effectiveMaxTokens + 64)
+            )
+            log(
+              `[llm]${cid} ${this.model}${usageContext?.purpose ? ` (${usageContext.purpose})` : ''}: konten kosong (finish_reason=length, max_tokens=${effectiveMaxTokens}${
+                reasoningTokens ? `, reasoning_tokens=${reasoningTokens}` : ''
+              }), ulangi dengan max_tokens=${nextMaxTokens}`
+            )
+            effectiveMaxTokens = nextMaxTokens
+            attempt -= 1
+            continue
+          }
+          throw providerError(
+            `LLM mengembalikan konten kosong (finish_reason=${
+              finishReason || 'unknown'
+            }${reasoningTokens ? `, reasoning_tokens=${reasoningTokens}` : ''})`,
+            'LLM_EMPTY_CONTENT'
+          )
+        }
+
+        const duration = Date.now() - started
+        log(
+          `[llm]${cid} ${this.model}${usageContext?.purpose ? ` (${usageContext.purpose})` : ''} ${messages.length} pesan${
+            tools?.length ? `, ${tools.length} tool` : ''
+          } -> ${duration}ms${
+            usage ? ` (${usage.prompt_tokens ?? '?'}/${usage.completion_tokens ?? '?'} token)` : ''
+          }`
+        )
 
         return {
-          content: assistantMessage.content?.trim() ?? null,
+          content,
           toolCalls,
           assistantMessage
         }
@@ -202,15 +274,19 @@ export class LLM {
         lastError = e
         if (isRetryableError(e) && attempt < attempts) {
           const delay = this.retryDelayMs * attempt
-          log(`[llm] ${e.message}, percobaan ${attempt}/${attempts}, ulangi dalam ${delay}ms`)
+          log(
+            `[llm]${cid} ${redactSecrets(e.message, 160)}, percobaan ${attempt}/${attempts}, ulangi dalam ${delay}ms`
+          )
           await sleep(delay)
           continue
         }
-        throw describeError(e, timeoutMs)
+        const wrapped = describeError(e, timeoutMs, correlationId)
+        log(`[llm]${cid} gagal setelah ${attempt}/${attempts} percobaan: ${redactSecrets(wrapped.message, 180)}`)
+        throw wrapped
       }
     }
 
-    throw describeError(lastError, timeoutMs)
+    throw describeError(lastError, timeoutMs, correlationId)
   }
 
   async chat(options) {

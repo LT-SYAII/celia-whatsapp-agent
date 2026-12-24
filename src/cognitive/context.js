@@ -83,6 +83,7 @@ export class CognitiveContextBuilder {
     decision = null,
     planPrompt = '',
     initiativePrompt = '',
+    governancePrompt = '',
     securityPrompt = '',
     allowSkip = false,
     isReplyToBot = false,
@@ -140,6 +141,7 @@ export class CognitiveContextBuilder {
 
     const instructionParts = []
     if (initiativePrompt) instructionParts.push(initiativePrompt)
+    if (governancePrompt) instructionParts.push(governancePrompt)
     if (decision) {
       instructionParts.push(
         `[Keputusan Celia]: aksi=${decision.action}; alasan=${truncate(decision.reason || '-', 160)}; keyakinan=${Math.round(

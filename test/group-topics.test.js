@@ -251,6 +251,54 @@ test('anti-repetition mendeteksi topik selesai dan pertanyaan bot yang mirip', (
   }
 })
 
+test('jawaban teratribusi tentang anggota yang disebut tidak diblokir sebagai topik closed', () => {
+  const store = tempStore()
+  try {
+    const manager = makeManager(store)
+    say(store, manager, 'aku suka anime', {
+      senderJid: ANDI,
+      name: 'Andi',
+      messageId: 'ATTR-1',
+      at: 100
+    })
+    say(store, manager, 'aku lebih suka sepak bola', {
+      senderJid: BUDI,
+      name: 'Budi',
+      messageId: 'ATTR-2',
+      at: 100
+    })
+    say(store, manager, 'kalau aku suka masak', {
+      senderJid: CITRA,
+      name: 'Citra',
+      messageId: 'ATTR-3',
+      at: 100
+    })
+    assert.equal(
+      manager.getTopic({ chatJid: 'g@g.us', topicKey: 'anime' }).status,
+      'superseded'
+    )
+
+    const allowed = manager.checkReplyRepetition({
+      chatJid: 'g@g.us',
+      reply: 'Andi suka anime, Budi suka sepak bola, kamu biasanya masak apa?',
+      currentText: 'Celia, hobi Andi apa? terus Budi suka apa?',
+      at: 100
+    })
+    assert.equal(allowed.repeated, false)
+
+    const blocked = manager.checkReplyRepetition({
+      chatJid: 'g@g.us',
+      reply: 'ngomongin anime yuk',
+      currentText: 'film apa yang bagus?',
+      at: 100
+    })
+    assert.equal(blocked.repeated, true)
+    assert.equal(blocked.topic, 'Anime')
+  } finally {
+    store.close()
+  }
+})
+
 test('topik, peserta, dan sumber pesan bertahan setelah Store dibuka ulang', () => {
   fs.mkdirSync('/tmp/opencode', { recursive: true })
   const dir = fs.mkdtempSync(path.join('/tmp/opencode', 'celia-gtopics-reopen-'))

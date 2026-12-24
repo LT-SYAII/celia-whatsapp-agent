@@ -5,6 +5,7 @@ import qrcode from 'qrcode-terminal'
 import { createStore, WaClient } from 'zapo-js'
 import { createSqliteStore } from '@zapo-js/store-sqlite'
 import { log, warn } from './log.js'
+import { safeError, redactSecrets } from './observability.js'
 import { normalizePhone } from './util.js'
 
 /**
@@ -79,11 +80,11 @@ export async function createWhatsAppConnection({
     try {
       const code = await client.auth.requestPairingCode(phone)
       const pretty = code?.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code
-      log(`Kode pairing untuk +${phone}: ${pretty}`)
+      log(`Kode pairing sementara (masukkan di WhatsApp > Perangkat tertaut): ${String(pretty || '').replace(/[^0-9A-Za-z-]/g, '')}`)
       log('Buka WhatsApp > Perangkat tertaut > Tautkan dengan nomor telepon, lalu masukkan kode di atas.')
     } catch (e) {
       pairingRequested = false
-      warn('Gagal meminta kode pairing:', e.message)
+      warn('Gagal meminta kode pairing:', safeError(e))
     }
   }
 
@@ -125,15 +126,19 @@ export async function createWhatsAppConnection({
   })
 
   client.on('stream_failure', (event) => {
-    warn('Stream failure:', event.failureReason, event.failureMessage || '')
+    warn(
+      'Stream failure:',
+      redactSecrets(event.failureReason || 'unknown', 120),
+      redactSecrets(event.failureMessage || '', 240)
+    )
   })
 
   client.on('stanza_error', (event) => {
-    warn('Stanza error:', event.code, event.text || '')
+    warn('Stanza error:', event.code, redactSecrets(event.text || '', 240))
   })
 
   client.on('message', (event) => {
-    Promise.resolve(onMessage(event)).catch((e) => warn('Gagal memproses pesan:', e.message))
+    Promise.resolve(onMessage(event)).catch((e) => warn('Gagal memproses pesan:', safeError(e)))
   })
 
   const connect = () => client.connect()
