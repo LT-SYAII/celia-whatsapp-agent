@@ -569,6 +569,19 @@ export class Discussion {
     }
   }
 
+  /**
+   * Catat balasan berupa stiker saja agar cooldown grup dan batas balasan per
+   * jam tetap terhitung tanpa memanggil LLM.
+   */
+  markStickerReply(chatJid, at = Date.now()) {
+    this.lastReplyAt.set(chatJid, at)
+    const times = (this.replyTimes.get(chatJid) || []).filter(
+      (ts) => at - Number(ts) < 60 * 60 * 1000
+    )
+    times.push(at)
+    this.replyTimes.set(chatJid, times)
+  }
+
   #applyShortSlang(text, profile) {
     if (!text) return text
     if (this.config.persona?.shortSlang === false) return text

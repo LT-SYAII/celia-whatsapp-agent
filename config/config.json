@@ -90,6 +90,7 @@
       "maxRepliesPerHour": 12,
       "prefilter": true,
       "mediaChance": 0.25,
+      "stickerOnlyChance": 0.35,
       "keywords": []
     },
     "selfLearn": {

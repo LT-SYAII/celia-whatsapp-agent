@@ -11,7 +11,7 @@ import { createWhatsAppConnection } from './whatsapp.js'
 import { detectMedia, toImageDataUrl, transcribeAudio } from './media.js'
 import { buildAgentTools } from './tools.js'
 import { RealtimeHub } from './realtime.js'
-import { StickerLibrary, shouldSendSticker } from './stickers.js'
+import { StickerLibrary, shouldSendSticker, shouldSendStickerOnly } from './stickers.js'
 import { resolveTimezone } from './timezone.js'
 import { GroupSettings } from './group-settings.js'
 import { BudgetGuard } from './budget.js'
@@ -180,6 +180,7 @@ function scheduleBatch(key, payload) {
     existing.event = payload.event
     existing.metadata = payload.metadata || existing.metadata
     existing.groupMembers = payload.groupMembers || existing.groupMembers
+    existing.replyReason = payload.replyReason || existing.replyReason
     if (payload.media) {
       existing.media = payload.media
       existing.mediaEvent = payload.mediaEvent || payload.event
@@ -306,6 +307,7 @@ async function respond(batch) {
     repliedToBot,
     quotedText,
     groupMembers: batchGroupMembers = null,
+    replyReason = null,
     isFollowUp = false,
     correlationId = null
   } = batch
@@ -313,6 +315,46 @@ async function respond(batch) {
   const startedAt = Date.now()
   const isGroup = Boolean(event?.key?.isGroup)
   const settings = groupSettings.get(chatJid)
+
+  // Momen otonom grup yang tidak ditujukan langsung ke Celia: sebisa mungkin
+  // cukup kirim stiker saja (tanpa panggilan LLM) agar hemat token dan tidak
+  // memaksa Celia ikut semua percakapan dengan teks.
+  if (
+    shouldSendStickerOnly({
+      isGroup,
+      isFollowUp,
+      mentioned,
+      repliedToBot,
+      isOwner: isOwnerJid(senderJid),
+      replyReason,
+      stickerAvailable: stickerLibrary.enabled,
+      stickerOnlyChance:
+        settings?.autonomy?.stickerOnlyChance ?? config.persona.autonomy.stickerOnlyChance
+    }) &&
+    mood.allowsSticker(chatJid) &&
+    discussion.feedbackMood(chatJid) !== 'kurangi'
+  ) {
+    const sticker = stickerLibrary.pick('')
+    if (sticker) {
+      try {
+        await wa.sticker(chatJid, sticker.file)
+        discussion.markStickerReply(chatJid)
+        discussion.record(chatJid, {
+          name: config.botName,
+          text: '[stiker]',
+          senderJid: wa.botJid
+        })
+        log(
+          `[balas]${cid} ${chatJid}: status=terkirim mode=stiker_saja alasan=${
+            replyReason || '-'
+          } durasi=${durationMs(startedAt)}ms`
+        )
+        return
+      } catch (e) {
+        error(`Gagal mengirim stiker (${sticker.file}):`, safeError(e))
+      }
+    }
+  }
 
   let imageDataUrl = null
   let mediaNote = ''
@@ -456,7 +498,8 @@ async function respond(batch) {
     })
   }
 
-  // Stiker selalu dikirim SETELAH teks, tidak pernah sendiri.
+  // Untuk balasan berteks: stiker (bila diaktifkan) dikirim SETELAH teks.
+  // Jalur stiker-saja otonom sudah ditangani di atas sebelum LLM dipanggil.
   // Saat mood Celia sedang jengkel/kesal, stiker tidak dikirim.
   let sticker = null
   const moodAllowsSticker = mood.allowsSticker(chatJid)
@@ -742,7 +785,8 @@ async function handleMessage(msg) {
     mentionedJids,
     repliedToBot,
     quotedText,
-    groupMembers
+    groupMembers,
+    replyReason: decision.reason
   }
 
   if (!eligible && !activeBatch) {

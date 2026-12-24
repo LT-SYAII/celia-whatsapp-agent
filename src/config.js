@@ -101,6 +101,8 @@ const DEFAULTS = {
       maxRepliesPerHour: 12,
       prefilter: true,
       mediaChance: 0.25,
+      // Peluang momen otonom grup dibalas stiker saja (tanpa memanggil LLM).
+      stickerOnlyChance: 0.35,
       keywords: []
     },
     selfLearn: {

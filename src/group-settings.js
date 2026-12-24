@@ -17,7 +17,8 @@ export class GroupSettings {
         enabled: this.config.persona.autonomy.enabled,
         minIntervalSec: this.config.persona.autonomy.minIntervalSec,
         maxRepliesPerHour: this.config.persona.autonomy.maxRepliesPerHour,
-        mediaChance: this.config.persona.autonomy.mediaChance
+        mediaChance: this.config.persona.autonomy.mediaChance,
+        stickerOnlyChance: this.config.persona.autonomy.stickerOnlyChance
       },
       stickerOnEveryReply: this.config.persona.stickerOnEveryReply,
       stickerReplyToSticker: this.config.persona.stickerReplyToSticker,

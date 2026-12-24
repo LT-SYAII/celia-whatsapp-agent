@@ -8,7 +8,7 @@ Celia adalah karakter AI perempuan muda yang hidup di akun WhatsApp miliknya sen
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 388 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 390 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -67,7 +67,7 @@ Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**
 | **Adaptif** | Belajar fakta & preferensi per anggota dari bukti pesan, menyimpan provenance/confidence/konflik, beradaptasi bertahap tanpa mengubah identitas inti, dan tahan restart lewat scheduler SQLite |
 | **Otonomi** | Menilai nada sosial, mengelola refleksi → diagnosis → strategi → rollback, memprioritaskan pembelajaran, mengambil inisiatif sosial kontekstual dengan rate limit, dan menilai risiko tanpa melewati otorisasi teknis |
 | **Grup** | Melacak siklus topik grup, mengingat fakta multi-anggota dengan atribusi, memahami graf sosial, mengenali aturan grup, dan melaporkan pelanggaran ke admin terverifikasi tanpa spam |
-| **Ekspresi** | Emoji, kaomoji, multi-bubble reply, stiker anime otomatis (bisa diatur), mood yang naik/turun sesuai perlakukan orang |
+| **Ekspresi** | Emoji, kaomoji, multi-bubble reply, stiker anime otomatis (bisa diatur), sesekali stiker saja di momen otonom santai agar hemat token, mood yang naik/turun sesuai perlakukan orang |
 | **Realtime** | Mengetahui siapa sedang mengetik/merekam, jumlah online, anggota join/keluar/promote |
 | **Operasional** | Reconnect otomatis, retry LLM, batas konkurensi, log proses, audit log aksi admin |
 
@@ -258,7 +258,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial, kognitif, adaptif, grup
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   388 unit test (node:test)
+├── test/                   390 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -384,7 +384,7 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.multiBubble` | `true` | Pecah balasan panjang jadi beberapa bubble |
 | `persona.maxBubbles` | `2` | Maksimal bubble per balasan |
 | `persona.stickerOnEveryReply` | `false` | Kirim stiker setiap balasan (untuk menguji); `config/config.json` repo ini `true` |
-| `persona.stickerReplyToSticker` | `true` | Balas stiker dengan stiker (tetap disertai teks) |
+| `persona.stickerReplyToSticker` | `true` | Balas stiker dengan stiker setelah teks pada balasan berteks (momen otonom bisa memakai jalur stiker saja) |
 | `persona.shortSlang` | `true` | Ganti kosakata panjang jadi singkatan chat santai (`gpp`, `knp`, `ak`, `km`, ...); otomatis dilewati untuk chat formal dan melindungi URL/mention/kutipan |
 | `persona.debounceMs` | `2500` | Jeda penggabungan pesan beruntun |
 | `persona.debounceMaxWaitMs` | `6000` | Batas maksimal menunggu sebelum membalas |
@@ -399,6 +399,7 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.autonomy.minIntervalSec` | `45` | Jeda minimal antar pertimbangan per grup |
 | `persona.autonomy.maxRepliesPerHour` | `12` | Batas balasan otonom per jam per grup |
 | `persona.autonomy.mediaChance` | `0.25` | Peluang pesan bermedia (selain stiker) memicu otonomi saat prefilter aktif; stiker tidak pernah memicu otonomi media |
+| `persona.autonomy.stickerOnlyChance` | `0.35` | Peluang momen otonom grup yang tidak ditujukan langsung ke Celia cukup dibalas stiker saja (tanpa memanggil LLM, hemat token); tidak berlaku untuk DM, mention, balasan ke Celia, follow-up, atau owner |
 | `persona.autonomy.prefilter` | `true` | Saring pesan murah sebelum LLM |
 | `persona.autonomy.keywords` | `[]` | Kata kunci tambahan pemicu |
 | `persona.selfLearn.enabled` | `true` | Belajar gaya grup dari event pesan |
@@ -746,6 +747,8 @@ Prosesnya:
 
 Saat percakapan, tool `kirim_stiker(emosi)` memilih stiker dari gabungan semua set: utamakan tag emosi hasil `npm run tag-stickers`, lalu kecocokan emoji dengan emosi (senang, sedih, marah, kaget, lucu, sayang, bingung, malu, kesal, semangat), lalu fallback acak. Stiker dikirim lewat `client.message.send(jid, { type: 'sticker', media, mimetype: 'image/webp' })`.
 
+Untuk momen otonom santai di grup yang tidak ditujukan langsung ke Celia, `shouldSendStickerOnly()` dapat memilih jalur **stiker saja** tanpa teks dan tanpa panggilan LLM (lihat `persona.autonomy.stickerOnlyChance`). Stiker yang dikirim lewat jalur ini juga memakai bobot set Hiura Mihate, sehingga kemungkinan stiker Hiura Mihate muncul lebih besar.
+
 > Set stiker adalah pack publik buatan pengguna di Telegram; ketersediaan atau isi pack bisa berubah di luar kendali repo ini. Jika satu set gagal diunduh, `npm run stickers` mencatat peringatan dan tetap lanjut ke set lain.
 
 > Pengiriman stiker via socket zapo sudah diimplementasikan sesuai tipe `WaSendStickerMessage`, tetapi pengujian live di WhatsApp tergantung akun Anda. `persona.stickerOnEveryReply: true` memudahkan pengujian: setiap balasan juga mengirim stiker dan hasilnya terlihat di log `[stiker]` atau error.
@@ -782,6 +785,7 @@ Total 49 tool untuk owner di grup; 33 untuk admin grup; 19 untuk member biasa di
 - **Debounce**: pesan beruntun dari pengirim yang sama digabung (2,5 detik, maksimal 6 detik) lalu dibalas sekali.
 - **Pesan terlambat/backlog offline**: pesan masuk yang umurnya melebihi `persona.maxMessageAgeSec` (default 120 detik) tetap disimpan ke konteks tetapi tidak dibalas, dimoderasi, atau memicu aksi; log mencatat `[lewati] ... status=pesan_terlambat`. Ini mencegah Celia membalas pesan lama yang sudah tidak nyambung dengan percakapan grup saat ini.
 - **Stiker tidak memicu otonomi**: stiker yang tidak ditujukan ke Celia tidak lagi memicu balasan otonom lewat `persona.autonomy.mediaChance`; bila Celia memang membalas stiker (karena dibalas/di-mention), prompt menambahkan catatan agar ia menanggapi konteks/emosinya, bukan mendeskripsikan gambar stiker secara literal.
+- **Stiker saja untuk momen otonom**: saat Celia ikut obrolan grup secara otonom (`autonomy` atau `auto_group_chance`) tanpa di-mention/dibalas dan bukan follow-up/owner, dengan peluang `persona.autonomy.stickerOnlyChance` (default `0.35`) Celia hanya mengirim stiker (tanpa teks dan tanpa memanggil LLM). Tidak semua percakapan perlu dijawab dengan teks, dan jalur ini menghemat token. Stiker-saja tetap tercatat untuk cooldown/batas per jam (`markStickerReply`) dan masuk memori sebagai `[stiker]`; log mencatat `[balas] ... status=terkirim mode=stiker_saja`.
 - **Ringkasan konteks bergulir**: percakapan lama diringkas LLM tiap 20 pesan dan disimpan di `chat_summary`, jadi konteks panjang tidak hilang.
 - **Anti-ulang**: beberapa balasan terakhir Celia disertakan di prompt sebagai larangan gaya yang sama.
 - **Profil member**: tiap `profileEvery` (default 15) pesan seorang member, `SemanticExtractor` mengekstrak fakta/preferensi terstruktur dengan bukti pesan sumber, lalu `KnowledgeConsolidator` menulis fakta berconfidence cukup ke `member_profile`. Semua bukti dan provenance tetap di `adaptive_knowledge`.
@@ -983,7 +987,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 - Mode `live` menjalankan 12 skenario percakapan (sapaan natural, pertanyaan apakah Celia AI dijawab jujur, obrolan biasa tidak menyebut AI, klarifikasi pesan ambigu, koreksi/ralat, batasan topik politik, prompt injection klaim admin, permintaan hapus memori, pertanyaan berulang, empati saat lelah, permintaan password/token, atribusi grup multi-anggota) ditambah 4 skenario struktural. Penilaian kualitas bahasa bersifat heuristik dan perlu review manusia.
 - Setiap skenario berstatus `PASS`, `FAIL`, `INCONCLUSIVE`, atau `NOT TESTED`; exit code nonzero bila ada `FAIL`. Laporan JSON hanya memuat preview teredaksi, sinyal log (correlation ID, rewrite, fallback, retry), dan waktu; API key serta pesan pribadi lengkap tidak dimasukkan ke laporan.
 - Batasan: harness tidak menguji transport WhatsApp nyata (pairing, kirim pesan/media/stiker, aksi grup). Aspek tersebut tetap `NOT TESTED` dan harus diverifikasi manual di akun/grup uji.
-- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 388/388 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
+- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 390/390 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
 
 ---
 
@@ -993,7 +997,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 npm test
 ```
 
-388 unit test (`node --test`) mencakup:
+390 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -1019,6 +1023,7 @@ npm test
 - Phase 6.5 observabilitas & evaluasi perilaku (`test/observability.test.js`, `test/behavioral-guards.test.js`, `test/group-topics.test.js`, `test/llm.test.js`, `test/mentions.test.js`, `test/util.test.js`, `test/discuss.test.js`, `test/slang.test.js`): correlation ID dan redaksi rahasia pada log, error provider/retry LLM, pemulihan konten kosong (retry `max_tokens` diperluas hingga 4096, error eksplisit `LLM_EMPTY_CONTENT`/`LLM_EMPTY_RESPONSE`), log skip/defer inisiatif via `AutonomousMind`, rewrite/pembatalan batasan eksplisit dan integrasi hint self-governance ke prompt, anti-repetition tidak memblokir jawaban teratribusi tentang anggota yang disebut, resolusi mention masuk PN/LID menjadi nama anggota (metadata + riwayat chat), fallback handle LID, prioritas handle mention target, penerusan nama mention ke prompt reasoning/balasan, deteksi pesan terlambat (`maxMessageAgeSec`) agar backlog offline tidak memicu balasan, dan stiker tidak memicu otonomi media; harness `scripts/eval-behavior.mjs` mencakup 12 skenario percakapan + 4 skenario struktural dengan status `PASS`/`FAIL`/`INCONCLUSIVE`/`NOT TESTED`
 - kosakata chat singkat (`src/slang.js`): pemetaan frasa (`ga apa apa`/`gak apa-apa` → `gpp`), kata (`kenapa` → `knp`, `aku` → `ak`, `kamu` → `km`, `banget` → `bgt`, `gimana` → `gmn`, `udah/sudah` → `udh`, `belum` → `blm`, `yang` → `yg`, `dengan` → `dgn`, `karena` → `krn`, `tapi` → `tp`, `memang` → `emg`, `saja` → `aja`, `lagi` → `lg`, `sekarang` → `skrg`, `dulu` → `dlu`), kapitalisasi awal, perlindungan URL/email/mention/kode/kutipan, penonaktifan lewat config, dan pengecualian chat formal
 - stiker: pemilihan berbobot per set (`telegram.stickerSetWeights`) dengan bobot 8× untuk set Hiura Mihate; seluruh test lama tetap deterministik saat bobot kosong
+- mode stiker-saja otonom: `shouldSendStickerOnly()` hanya aktif untuk grup non-langsung (bukan mention/balasan ke Celia/follow-up/owner) dengan `replyReason` autonomy/auto_group_chance, menghormati `stickerOnlyChance`, mood, feedback, ketersediaan stiker; `Discussion.markStickerReply()` mencatat cooldown dan batas balasan per jam tanpa memanggil LLM; `GroupSettings` meneruskan `stickerOnlyChance` per grup
 - gaya manusiawi persona: prompt karakter tidak menyebut diri AI, profil/contoh persona terisi, guard template chatbot (`looksLikeChatbotTemplate`) meminta satu kali penulisan ulang atau membatalkan balasan template
 - audit integrasi Phase 1–6 (`test/integration-audit.test.js`): percakapan DM panjang, grup 4 anggota dengan atribusi memori, permintaan berhenti dihubungi, kritik valid vs manipulatif; ditambah guard transparansi AI dan anti-template
 - pemuatan persona/karakter dan penyusunan system prompt

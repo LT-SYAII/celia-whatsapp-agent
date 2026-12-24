@@ -88,6 +88,31 @@ export function shouldSendSticker({
 }
 
 /**
+ * Momen otonom di grup yang cukup dibalas stiker saja tanpa memanggil LLM.
+ * Hanya untuk obrolan grup santai yang tidak ditujukan langsung ke Celia,
+ * bukan follow-up, bukan owner, dan bukan balasan ke stiker/pesan Celia.
+ */
+export function shouldSendStickerOnly({
+  isGroup = false,
+  isFollowUp = false,
+  mentioned = false,
+  repliedToBot = false,
+  isOwner = false,
+  replyReason = null,
+  stickerAvailable = true,
+  stickerOnlyChance = 0,
+  random = Math.random
+} = {}) {
+  if (!isGroup || isFollowUp || mentioned || repliedToBot || isOwner) return false
+  if (!stickerAvailable) return false
+  if (!['autonomy', 'auto_group_chance'].includes(String(replyReason || ''))) return false
+  const chance = Math.max(0, Math.min(1, Number(stickerOnlyChance) || 0))
+  if (chance <= 0) return false
+  const roll = Number(random())
+  return (Number.isFinite(roll) ? roll : 0) < chance
+}
+
+/**
  * Koleksi stiker WebP yang diunduh dari Telegram dan dikonversi ke format
  * stiker WhatsApp (512x512, WebP < 100KB) memakai ffmpeg.
  */

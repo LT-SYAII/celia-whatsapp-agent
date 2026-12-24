@@ -41,6 +41,16 @@ test('balasan ke pesan Celia selalu ditanggapi walau cooldown aktif', () => {
   assert.equal(discussion.shouldReply({ chatJid: 'g@g.us', isGroup: true, text: 'halo' }), false)
 })
 
+test('markStickerReply mencatat cooldown dan batas balasan per jam tanpa LLM', () => {
+  const discussion = makeDiscussion()
+  const now = Date.now()
+  discussion.markStickerReply('g@g.us', now)
+  assert.equal(discussion.lastReplyAt.get('g@g.us'), now)
+  assert.equal(discussion.replyTimes.get('g@g.us').length, 1)
+  discussion.markStickerReply('g@g.us', now + 1000)
+  assert.equal(discussion.replyTimes.get('g@g.us').length, 2)
+})
+
 test('record menyimpan sampel gaya dari pesan member', () => {
   const samples = []
   const store = {

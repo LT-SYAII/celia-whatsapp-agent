@@ -21,6 +21,10 @@ test('GroupSettings memakai default config lalu override per grup', () => {
     const before = settings.get('1@g.us')
     assert.equal(before.mode, DEFAULTS.mode)
     assert.equal(before.autonomy.enabled, true)
+    assert.equal(
+      before.autonomy.stickerOnlyChance,
+      DEFAULTS.persona.autonomy.stickerOnlyChance
+    )
 
     settings.set('1@g.us', { mode: 'dry-run', autonomy: { enabled: false } })
     const after = settings.get('1@g.us')

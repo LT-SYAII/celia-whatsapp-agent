@@ -6,7 +6,8 @@ import {
   StickerLibrary,
   emojiForEmotion,
   pickStickerFromIndex,
-  shouldSendSticker
+  shouldSendSticker,
+  shouldSendStickerOnly
 } from '../src/stickers.js'
 import { DEFAULTS, loadConfig } from '../src/config.js'
 
@@ -15,6 +16,33 @@ test('shouldSendSticker mengirim stiker saat lawan kirim stiker', () => {
   assert.equal(shouldSendSticker({ mediaKind: 'image' }), false)
   assert.equal(shouldSendSticker({ mediaKind: 'image', stickerOnEveryReply: true }), true)
   assert.equal(shouldSendSticker({ mediaKind: 'sticker', stickerReplyToSticker: false }), false)
+})
+
+test('shouldSendStickerOnly hanya untuk momen otonom grup non-langsung', () => {
+  const base = {
+    isGroup: true,
+    mentioned: false,
+    repliedToBot: false,
+    isOwner: false,
+    isFollowUp: false,
+    replyReason: 'autonomy',
+    stickerAvailable: true,
+    stickerOnlyChance: 1,
+    random: () => 0
+  }
+  assert.equal(shouldSendStickerOnly(base), true)
+  assert.equal(shouldSendStickerOnly({ ...base, replyReason: 'auto_group_chance' }), true)
+  assert.equal(shouldSendStickerOnly({ ...base, isGroup: false }), false)
+  assert.equal(shouldSendStickerOnly({ ...base, mentioned: true }), false)
+  assert.equal(shouldSendStickerOnly({ ...base, repliedToBot: true }), false)
+  assert.equal(shouldSendStickerOnly({ ...base, isOwner: true }), false)
+  assert.equal(shouldSendStickerOnly({ ...base, isFollowUp: true }), false)
+  assert.equal(shouldSendStickerOnly({ ...base, replyReason: 'mentioned' }), false)
+  assert.equal(shouldSendStickerOnly({ ...base, replyReason: 'replied_to_bot' }), false)
+  assert.equal(shouldSendStickerOnly({ ...base, stickerAvailable: false }), false)
+  assert.equal(shouldSendStickerOnly({ ...base, stickerOnlyChance: 0 }), false)
+  assert.equal(shouldSendStickerOnly({ ...base, stickerOnlyChance: 0.35, random: () => 0.34 }), true)
+  assert.equal(shouldSendStickerOnly({ ...base, stickerOnlyChance: 0.35, random: () => 0.35 }), false)
 })
 
 test('emojiForEmotion mencocokkan nama dan sinonim', () => {

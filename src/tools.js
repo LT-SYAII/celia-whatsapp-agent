@@ -258,7 +258,7 @@ export function buildAgentTools({
 
   add(
     'kirim_stiker',
-    'Kirim stiker anime WhatsApp sebagai ekspresi emosi. Stiker selalu dikirim bersamaan dengan teks balasan, tidak pernah sendiri.',
+    'Kirim stiker anime WhatsApp sebagai ekspresi emosi. Stiker dikirim setelah teks balasanmu; sistem juga punya jalur stiker-saja untuk momen otonom santai yang tidak perlu teks.',
     { emosi: str('Emosi: senang, sedih, marah, kaget, lucu, sayang, bingung, malu, kesal, semangat.') },
     ['emosi'],
     async ({ emosi }) => {
