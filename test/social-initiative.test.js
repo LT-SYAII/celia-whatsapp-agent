@@ -357,13 +357,13 @@ test('AutonomousMind tick mengirim inisiatif lewat Discussion dan mencatatnya pe
     assert.equal(initiatives.length, 1)
     assert.equal(initiatives[0].status, 'sent')
     assert.equal(initiatives[0].kind, 'continue_topic')
-    assert.equal(initiatives[0].message, 'Eh, film yang kemarin itu jadi ditonton gak?')
+    assert.equal(initiatives[0].message, 'Eh, film yg kemarin itu jadi ditonton gak?')
 
     // Pesan bot tercatat di memori chat (role assistant).
     const rows = store.recentMemory('g@g.us', 5)
     const last = rows.at(-1)
     assert.equal(last.role, 'assistant')
-    assert.equal(last.content, 'Eh, film yang kemarin itu jadi ditonton gak?')
+    assert.equal(last.content, 'Eh, film yg kemarin itu jadi ditonton gak?')
 
     // Tick berikutnya tidak mengirim berulang.
     const second = await mind.tick()

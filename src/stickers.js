@@ -30,8 +30,34 @@ export function emojiForEmotion(emotion) {
   return null
 }
 
-/** Pilih satu stiker dari index: utamakan tag emosi, lalu emoji, fallback acak. */
-export function pickStickerFromIndex(index, emotion, random = Math.random) {
+function weightedPick(pool, random = Math.random, setWeights = {}) {
+  if (!pool.length) return null
+  const weights = pool.map((entry) => {
+    const raw = Number(setWeights?.[entry?.set])
+    return Number.isFinite(raw) && raw > 0 ? raw : 1
+  })
+  const total = weights.reduce((sum, weight) => sum + weight, 0)
+  if (!Number.isFinite(total) || total <= 0) return pool[0]
+  const rawRandom = Number(random())
+  const r = Math.max(0, Math.min(0.999999999, Number.isFinite(rawRandom) ? rawRandom : 0)) * total
+  let cumulative = 0
+  for (let index = 0; index < pool.length; index += 1) {
+    cumulative += weights[index]
+    if (r < cumulative) return pool[index]
+  }
+  return pool[pool.length - 1]
+}
+
+/**
+ * Pilih satu stiker dari index: utamakan tag emosi, lalu emoji, fallback acak.
+ * `setWeights` memberi bobot per set (mis. stiker favorit lebih sering muncul).
+ */
+export function pickStickerFromIndex(
+  index,
+  emotion,
+  random = Math.random,
+  { setWeights = {} } = {}
+) {
   const all = index?.all || []
   if (!all.length) return null
 
@@ -40,16 +66,16 @@ export function pickStickerFromIndex(index, emotion, random = Math.random) {
     const tagged = all.filter(
       (entry) => entry.emotion && (entry.emotion === key || key.includes(entry.emotion))
     )
-    if (tagged.length) return tagged[Math.floor(random() * tagged.length)]
+    if (tagged.length) return weightedPick(tagged, random, setWeights)
   }
 
   const emojis = emojiForEmotion(emotion)
   if (emojis) {
     const wanted = new Set(emojis.map(baseEmoji))
     const matches = all.filter((entry) => wanted.has(baseEmoji(entry.emoji)))
-    if (matches.length) return matches[Math.floor(random() * matches.length)]
+    if (matches.length) return weightedPick(matches, random, setWeights)
   }
-  return all[Math.floor(random() * all.length)]
+  return weightedPick(all, random, setWeights)
 }
 
 /** Putuskan apakah perlu mengirim stiker: selalu (uji) atau saat lawan kirim stiker. */
@@ -66,10 +92,18 @@ export function shouldSendSticker({
  * stiker WhatsApp (512x512, WebP < 100KB) memakai ffmpeg.
  */
 export class StickerLibrary {
-  constructor({ token = '', dir = '', sets = [], maxPerSet = 120, logger = console } = {}) {
+  constructor({
+    token = '',
+    dir = '',
+    sets = [],
+    setWeights = {},
+    maxPerSet = 120,
+    logger = console
+  } = {}) {
     this.token = token
     this.dir = dir
     this.sets = sets
+    this.setWeights = setWeights || {}
     this.maxPerSet = maxPerSet
     this.logger = logger
     this.indexPath = path.join(dir, 'index.json')
@@ -109,7 +143,9 @@ export class StickerLibrary {
   }
 
   pick(emotion) {
-    return pickStickerFromIndex(this.refresh(), emotion)
+    return pickStickerFromIndex(this.refresh(), emotion, Math.random, {
+      setWeights: this.setWeights
+    })
   }
 
   async ensureSynced({ maxAgeMs = 24 * 60 * 60 * 1000 } = {}) {

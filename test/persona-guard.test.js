@@ -49,6 +49,8 @@ test('prompt karakter tidak mengaku sebagai AI dan memuat persona yang sudah ter
   assert.match(prompt, /milik dan dikelola olehmu sendiri \(Celia\)/)
   assert.match(prompt, /Jangan pernah menyebut dirimu AI/)
   assert.match(prompt, /Kalau ditanya langsung apakah kamu AI\/bot/)
+  assert.match(prompt, /singkatan chat khas Indonesia/)
+  assert.match(prompt, /gpp/)
   assert.match(prompt, /## Kedekatan dan obrolan personal/)
   assert.match(prompt, /aku di sini buat nemenin ngobrol aja/)
   assert.match(prompt, /Contoh pesan asli Celia/)
@@ -93,7 +95,7 @@ test('Discussion meminta ulang bila LLM menghasilkan template chatbot', async ()
     senderName: 'Anda',
     senderJid: ANDI
   })
-  assert.equal(reply, 'ih jangan gitu ah, malu aku wkwk')
+  assert.equal(reply, 'ih jangan gitu ah, malu ak wkwk')
   assert.equal(calls.length, 2)
   const correction = calls[1].messages.at(-1).content
   assert.match(correction, /template chatbot/)
@@ -172,6 +174,6 @@ test('Jawaban jujur saat ditanya apakah Celia AI tidak dianggap template chatbot
     senderName: 'Anda',
     senderJid: ANDI
   })
-  assert.equal(reply, 'Iya, aku Celia, AI yang mengelola akun WhatsApp ini. Kenapa emangnya?')
+  assert.equal(reply, 'Iya, ak Celia, AI yg mengelola akun WhatsApp ini. Knp emangnya?')
   assert.equal(calls.length, 1)
 })

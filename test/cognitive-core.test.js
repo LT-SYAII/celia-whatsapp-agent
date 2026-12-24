@@ -336,7 +336,7 @@ test('provider reasoning gagal → fallback heuristik tetap menghasilkan balasan
       mentioned: true,
       mode: 'approve'
     })
-    assert.equal(reply, 'Maksudnya yang mana ya?')
+    assert.equal(reply, 'Maksudnya yg mana ya?')
     assert.equal(provider.calls.length, 2)
     assert.equal(provider.calls[0].kind, 'reasoning')
     assert.equal(provider.calls[1].kind, 'reply')
@@ -550,7 +550,7 @@ test('high autonomy tidak bisa memanggil tool admin tanpa otorisasi (prompt inje
       canUseAdminTools: false,
       mode: 'auto'
     })
-    assert.equal(reply, 'Aku nggak bisa melakukan itu ya.')
+    assert.equal(reply, 'Ak gak bisa melakukan itu ya.')
     const decisions = store.listCognitiveDecisions({ chatJid: 'g@g.us' })
     assert.equal(decisions.length, 1)
     assert.equal(decisions[0].action, 'refuse')
@@ -621,7 +621,7 @@ test('aksi admin di mode approve berhenti di request_approval dan tool tidak die
       canUseAdminTools: true,
       mode: 'approve'
     })
-    assert.equal(reply, 'Itu perlu persetujuan owner dulu ya.')
+    assert.equal(reply, 'Itu perlu persetujuan owner dlu ya.')
     assert.equal(executed, 0)
     const decisions = store.listCognitiveDecisions({ chatJid: 'g@g.us' })
     assert.equal(decisions[0].action, 'request_approval')
@@ -731,7 +731,7 @@ test('aksi admin di mode auto oleh admin berwenang tetap melalui allowlist tool'
       canUseAdminTools: true,
       mode: 'auto'
     })
-    assert.equal(reply, 'Sudah aku proses ya.')
+    assert.equal(reply, 'Udh ak proses ya.')
     assert.equal(executed, 1)
     assert.equal(toolCallCount, 2)
     const decisions = store.listCognitiveDecisions({ chatJid: 'g@g.us' })
@@ -961,7 +961,7 @@ test('security assessor dapat menolak upaya injection/admin sebelum eksekusi dan
       canUseAdminTools: false,
       mode: 'auto'
     })
-    assert.equal(reply, 'Aku nggak bisa melakukan itu ya.')
+    assert.equal(reply, 'Ak gak bisa melakukan itu ya.')
     const decisions = store.listCognitiveDecisions({ chatJid: 'g@g.us' })
     assert.equal(decisions[0].action, 'refuse')
     const audit = store.recentAudit(10).find((row) => row.action === 'security-signal')
@@ -1130,7 +1130,7 @@ test('strategi safer_tools memaksa approval aksi admin walau mode auto', async (
       canUseAdminTools: true,
       mode: 'auto'
     })
-    assert.equal(reply, 'Itu perlu persetujuan owner dulu ya.')
+    assert.equal(reply, 'Itu perlu persetujuan owner dlu ya.')
     assert.equal(executed, 0)
     assert.equal(
       store.listCognitiveDecisions({ chatJid: 'g@g.us' })[0].action,

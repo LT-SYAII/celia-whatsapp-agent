@@ -77,6 +77,8 @@ const DEFAULTS = {
     maxBubbles: 2,
     stickerOnEveryReply: false,
     stickerReplyToSticker: true,
+    // Ganti kosakata panjang jadi singkatan chat santai (gpp, knp, ak, km, ...).
+    shortSlang: true,
     debounceMs: 2500,
     debounceMaxWaitMs: 6000,
     // Pesan lebih tua dari ini (mis. backlog offline saat reconnect) hanya
@@ -163,6 +165,11 @@ const DEFAULTS = {
       'Forger_Anya',
       'GSSipm'
     ],
+    // Bobot pemilihan per set; set Hiura Mihate diperbanyak (8x).
+    stickerSetWeights: {
+      p_uNBehWg2Xu0DimYicdiC_by_SigStick7Bot: 8,
+      ws_L2B4J_by_SoylanetAI_bot: 8
+    },
     maxPerSet: 120
   },
   llm: {

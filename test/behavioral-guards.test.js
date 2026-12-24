@@ -131,7 +131,7 @@ test('Discussion: balasan yang melanggar batasan ditulis ulang sekali dan hasil 
       })
     )
 
-    assert.equal(result, 'wah, kamu lagi suka hal apa selain kerjaan?')
+    assert.equal(result, 'wah, km lg suka hal apa selain kerjaan?')
     assert.equal(calls.length, 2)
     assert.equal(calls[1].usageContext.correlationId, 'corr-boundary-ok')
     assert.equal(calls[1].usageContext.purpose, 'reply')
@@ -214,7 +214,7 @@ test('Discussion: balasan yang tidak menyentuh batasan tidak ditulis ulang', asy
       correlationId: 'corr-boundary-none'
     })
 
-    assert.equal(result, 'aku lagi santai, kamu gimana?')
+    assert.equal(result, 'ak lg santai, km gmn?')
     assert.equal(calls, 1)
   } finally {
     store.close()

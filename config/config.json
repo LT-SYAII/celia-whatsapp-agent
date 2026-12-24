@@ -70,6 +70,7 @@
     "maxBubbles": 2,
     "stickerOnEveryReply": true,
     "stickerReplyToSticker": true,
+    "shortSlang": true,
     "debounceMs": 2500,
     "debounceMaxWaitMs": 6000,
     "summaryEnabled": true,
@@ -149,6 +150,10 @@
       "Forger_Anya",
       "GSSipm"
     ],
+    "stickerSetWeights": {
+      "p_uNBehWg2Xu0DimYicdiC_by_SigStick7Bot": 8,
+      "ws_L2B4J_by_SoylanetAI_bot": 8
+    },
     "maxPerSet": 120
   },
   "llm": {

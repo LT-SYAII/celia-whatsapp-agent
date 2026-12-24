@@ -8,6 +8,7 @@ import {
   pickStickerFromIndex,
   shouldSendSticker
 } from '../src/stickers.js'
+import { DEFAULTS, loadConfig } from '../src/config.js'
 
 test('shouldSendSticker mengirim stiker saat lawan kirim stiker', () => {
   assert.equal(shouldSendSticker({ mediaKind: 'sticker' }), true)
@@ -49,6 +50,73 @@ test('pickStickerFromIndex mengutamakan tag emosi hasil vision', () => {
 test('pickStickerFromIndex fallback saat emosi tidak punya stiker', () => {
   const index = { all: [{ file: 'a.webp', emoji: '😀' }] }
   assert.equal(pickStickerFromIndex(index, 'marah', () => 0).file, 'a.webp')
+})
+
+test('pickStickerFromIndex mendukung bobot per set stiker favorit', () => {
+  const index = {
+    all: [
+      { file: 'a.webp', set: 'A', emoji: '😀' },
+      { file: 'b.webp', set: 'B', emoji: '😀' },
+      { file: 'c.webp', set: 'C', emoji: '😀' }
+    ]
+  }
+  // Bobot A=1, B=1, C=8: random 0.5 -> r=5 dari total 10 -> C.
+  assert.equal(
+    pickStickerFromIndex(index, '', () => 0.5, { setWeights: { A: 1, B: 1, C: 8 } }).file,
+    'c.webp'
+  )
+  // Tanpa bobot, random 0.5 pada 3 item -> item kedua.
+  assert.equal(pickStickerFromIndex(index, '', () => 0.5).file, 'b.webp')
+  // Bobot juga berlaku pada hasil filter emoji.
+  const withEmoji = {
+    all: [
+      { file: 'x.webp', set: 'X', emoji: '😀' },
+      { file: 'y.webp', set: 'Y', emoji: '😀' }
+    ]
+  }
+  assert.equal(
+    pickStickerFromIndex(withEmoji, 'senang', () => 0.25, {
+      setWeights: { X: 1, Y: 5 }
+    }).file,
+    'y.webp'
+  )
+})
+
+test('default dan config repo membobot set Hiura Mihate lebih tinggi', () => {
+  for (const config of [DEFAULTS, loadConfig()]) {
+    const weights = config.telegram.stickerSetWeights
+    assert.ok(weights.p_uNBehWg2Xu0DimYicdiC_by_SigStick7Bot > 1)
+    assert.ok(weights.ws_L2B4J_by_SoylanetAI_bot > 1)
+    assert.ok(
+      config.telegram.stickerSets.includes('p_uNBehWg2Xu0DimYicdiC_by_SigStick7Bot')
+    )
+    assert.ok(config.telegram.stickerSets.includes('ws_L2B4J_by_SoylanetAI_bot'))
+  }
+})
+
+test('StickerLibrary memakai setWeights saat memilih stiker', () => {
+  const dir = '/tmp/opencode/sticker-weight-' + Date.now()
+  const library = new StickerLibrary({
+    token: 'token',
+    dir,
+    sets: ['A', 'B'],
+    setWeights: { B: 9 }
+  })
+  library.index = {
+    updatedAt: Date.now(),
+    sets: ['A', 'B'],
+    all: [
+      { file: 'a.webp', set: 'A', emoji: '😀' },
+      { file: 'b.webp', set: 'B', emoji: '😀' }
+    ]
+  }
+  const originalRandom = Math.random
+  Math.random = () => 0.25
+  try {
+    assert.equal(library.pick('').file, 'b.webp')
+  } finally {
+    Math.random = originalRandom
+  }
 })
 
 test('ensureSynced langsung sync bila daftar set stiker di config berubah', async () => {

@@ -27,6 +27,7 @@ import { GroupSocialGraph } from './group/social-graph.js'
 import { GroupContextService, formatGroupContextPrompt } from './group/context.js'
 import { isTextBlockedByBoundaries } from './social/boundaries.js'
 import { formatMentionPrompt, resolveMentions } from './mentions.js'
+import { shortenIndonesianSlang } from './slang.js'
 import { cidTag, durationMs, redactSecrets, safeError } from './observability.js'
 
 function parseList(value) {
@@ -566,6 +567,13 @@ export class Discussion {
       log(`[batasan]${cid} Gagal menulis ulang karena batasan: ${safeError(e)}`)
       return null
     }
+  }
+
+  #applyShortSlang(text, profile) {
+    if (!text) return text
+    if (this.config.persona?.shortSlang === false) return text
+    if (profile?.tone === 'formal') return text
+    return shortenIndonesianSlang(text)
   }
 
   #finalizeReply(chatJid, raw, correlationId = null) {
@@ -1128,7 +1136,11 @@ export class Discussion {
         correlationId,
         boundaries: memoryResult.boundaries || []
       })
-      const finalized = this.#finalizeReply(chatJid, bounded, correlationId)
+      const finalized = this.#finalizeReply(
+        chatJid,
+        this.#applyShortSlang(bounded, profile),
+        correlationId
+      )
       const isSkip = /^\[SKIP\]$/i.test(String(result.text ?? '').trim())
       const repetition = this.#checkReplyRepetition({
         chatJid,
@@ -1191,7 +1203,11 @@ export class Discussion {
             correlationId,
             boundaries: memoryResult.boundaries || []
           })
-          const finalized = this.#finalizeReply(chatJid, bounded, correlationId)
+          const finalized = this.#finalizeReply(
+            chatJid,
+            this.#applyShortSlang(bounded, profile),
+            correlationId
+          )
           const repetition = this.#checkReplyRepetition({
             chatJid,
             reply: finalized,

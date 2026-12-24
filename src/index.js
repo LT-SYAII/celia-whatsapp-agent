@@ -65,6 +65,7 @@ const stickerLibrary = new StickerLibrary({
   token: config.telegram.token,
   dir: path.join(ROOT_DIR, 'data', 'stickers'),
   sets: config.telegram.stickerSets,
+  setWeights: config.telegram.stickerSetWeights,
   maxPerSet: config.telegram.maxPerSet
 })
 
