@@ -1,4 +1,4 @@
-import { buildSystemPrompt } from './persona.js'
+import { buildSystemPrompt, looksLikeChatbotTemplate } from './persona.js'
 import { log } from './log.js'
 import { jidToPhone, normalizeJid, rand } from './util.js'
 import { analyzeStyle, formatStyleHint, pickStyleExamples, profileFromRow, sampleFeatures } from './style.js'
@@ -459,6 +459,36 @@ export class Discussion {
     return true
   }
 
+  /**
+   * Pengaman tambahan: bila LLM tetap mengeluarkan template chatbot/penolakan
+   * generik (mis. "aku di sini buat nemenin ngobrol aja"), minta satu kali
+   * penulisan ulang yang natural. Jika masih template, batalkan balasan agar
+   * template tidak terkirim.
+   */
+  async #rewriteChatbotTemplate({ text, messages, usageContext, chatJid }) {
+    if (!looksLikeChatbotTemplate(text)) return text
+    log(`[gaya] ${chatJid}: balasan terdeteksi seperti template chatbot, minta ulang`)
+    try {
+      const rewritten = await this.llm.chat({
+        messages: [
+          ...messages,
+          {
+            role: 'user',
+            content:
+              'Balasanmu barusan terdengar seperti template chatbot/penolakan generik. Tulis ulang sebagai Celia yang manusiawi dan natural untuk pesan terakhir. Jangan menyebut AI, bot, chatbot, atau kemampuan sistem; jangan menawarkan membantu, jangan mengganti topik, dan jangan mengulang kalimat template seperti "aku di sini buat nemenin ngobrol", "aku cuma teman ngobrol", "aku siap dengerin", atau "aku nggak bisa jadi yang kayak gitu". Cukup keluarkan teks balasan barunya.'
+          }
+        ],
+        usageContext: { ...(usageContext || {}), purpose: 'reply' }
+      })
+      if (rewritten && !looksLikeChatbotTemplate(rewritten)) return rewritten
+      log(`[gaya] ${chatJid}: hasil tulis ulang masih terdengar seperti template, balasan dibatalkan`)
+      return null
+    } catch (e) {
+      log('Gagal menulis ulang balasan:', e.message)
+      return null
+    }
+  }
+
   #finalizeReply(chatJid, raw) {
     let reply = String(raw ?? '').replace(/^["']|["']$/g, '').trim()
     if (!reply) return null
@@ -915,7 +945,13 @@ export class Discussion {
           })
         : { text: await this.llm.chat({ messages, usageContext }), toolNames: [] }
 
-      const finalized = this.#finalizeReply(chatJid, result.text)
+      const rewritten = await this.#rewriteChatbotTemplate({
+        text: result.text,
+        messages,
+        usageContext,
+        chatJid
+      })
+      const finalized = this.#finalizeReply(chatJid, rewritten)
       const isSkip = /^\[SKIP\]$/i.test(String(result.text ?? '').trim())
       const repetition = this.#checkReplyRepetition({
         chatJid,
@@ -961,7 +997,13 @@ export class Discussion {
             }
           ]
           const out = await this.llm.chat({ messages: fallbackMessages, usageContext })
-          const finalized = this.#finalizeReply(chatJid, out)
+          const rewritten = await this.#rewriteChatbotTemplate({
+            text: out,
+            messages,
+            usageContext,
+            chatJid
+          })
+          const finalized = this.#finalizeReply(chatJid, rewritten)
           const repetition = this.#checkReplyRepetition({
             chatJid,
             reply: finalized,

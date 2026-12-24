@@ -80,9 +80,9 @@ const DEFAULTS = {
     debounceMs: 2500,
     debounceMaxWaitMs: 6000,
     summaryEnabled: true,
-    summarizeEvery: 40,
+    summarizeEvery: 20,
     profilesEnabled: true,
-    profileEvery: 40,
+    profileEvery: 15,
     followUpEnabled: true,
     followUpDelaySec: 180,
     followUpMaxPerHour: 2,
@@ -100,7 +100,7 @@ const DEFAULTS = {
     },
     selfLearn: {
       enabled: true,
-      reflectEvery: 60
+      reflectEvery: 20
     }
   },
   moderation: {

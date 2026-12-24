@@ -25,7 +25,7 @@ export const DEFAULT_CONTEXT_LIMITS = Object.freeze({
   group: 2200,
   episodes: 1200,
   goals: 800,
-  character: 1800,
+  character: 2600,
   instructions: 1200
 })
 
