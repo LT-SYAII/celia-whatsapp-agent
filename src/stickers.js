@@ -73,11 +73,20 @@ export class StickerLibrary {
     this.logger = logger
     this.indexPath = path.join(dir, 'index.json')
     this.index = this.#loadIndex()
+    this.indexMtimeMs = this.#indexMtime()
     this.syncPromise = null
   }
 
   get enabled() {
     return Boolean(this.token && this.dir)
+  }
+
+  #indexMtime() {
+    try {
+      return fs.statSync(this.indexPath).mtimeMs
+    } catch {
+      return 0
+    }
   }
 
   #loadIndex() {
@@ -88,8 +97,18 @@ export class StickerLibrary {
     }
   }
 
+  /** Baca ulang index bila file di disk berubah (mis. sync dari proses lain). */
+  refresh() {
+    const mtime = this.#indexMtime()
+    if (mtime && mtime !== this.indexMtimeMs) {
+      this.index = this.#loadIndex()
+      this.indexMtimeMs = mtime
+    }
+    return this.index
+  }
+
   pick(emotion) {
-    return pickStickerFromIndex(this.index, emotion)
+    return pickStickerFromIndex(this.refresh(), emotion)
   }
 
   async ensureSynced({ maxAgeMs = 24 * 60 * 60 * 1000 } = {}) {
@@ -130,6 +149,8 @@ export class StickerLibrary {
           if (setStickerCount >= this.maxPerSet) break
           // .tgs (Lottie) tidak bisa dikonversi ffmpeg.
           if (sticker.is_animated && !sticker.is_video) continue
+          let raw = null
+          let tempOutput = null
           try {
             const output = path.join(setDir, `${sticker.file_unique_id}.webp`)
             if (!fs.existsSync(output)) {
@@ -141,17 +162,24 @@ export class StickerLibrary {
               })
               if (!res.ok) throw new Error(`unduh ${res.status}`)
 
-              const raw = path.join(setDir, `${sticker.file_unique_id}.raw.${path.extname(filePath).slice(1) || 'bin'}`)
+              const unique = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+              raw = path.join(
+                setDir,
+                `${sticker.file_unique_id}.raw.${unique}.${path.extname(filePath).slice(1) || 'bin'}`
+              )
+              tempOutput = path.join(setDir, `${sticker.file_unique_id}.tmp.${unique}.webp`)
               fs.writeFileSync(raw, Buffer.from(await res.arrayBuffer()))
-              try {
-                await this.#toWhatsAppSticker(raw, output)
-              } finally {
-                fs.rmSync(raw, { force: true })
-              }
+              await this.#toWhatsAppSticker(raw, tempOutput)
+              // Rename atomik supaya proses sync lain / pembaca tidak melihat file setengah jadi.
+              fs.renameSync(tempOutput, output)
+              tempOutput = null
             }
             if (fs.existsSync(output)) all.push({ file: output, set, emoji: sticker.emoji || '' })
           } catch (e) {
             this.logger.warn?.(`stiker ${set}/${sticker.file_unique_id} gagal: ${e.message}`)
+          } finally {
+            if (raw) fs.rmSync(raw, { force: true })
+            if (tempOutput) fs.rmSync(tempOutput, { force: true })
           }
         }
       } catch (e) {
@@ -159,9 +187,37 @@ export class StickerLibrary {
       }
     }
 
-    this.index = { updatedAt: Date.now(), sets: this.sets, all }
+    // Gabungkan dengan index lama yang masih valid untuk set aktif agar sync
+    // paralel/partial tidak menghilangkan entri yang sudah terunduh.
+    let merged = all
+    try {
+      const existing = JSON.parse(fs.readFileSync(this.indexPath, 'utf8'))
+      const configured = new Set(this.sets.map(String))
+      const map = new Map()
+      if (Array.isArray(existing?.all)) {
+        for (const entry of existing.all) {
+          if (!entry?.file || !configured.has(String(entry.set))) continue
+          if (fs.existsSync(entry.file)) map.set(entry.file, entry)
+        }
+      }
+      for (const entry of all) map.set(entry.file, entry)
+      merged = [...map.values()].sort((a, b) => {
+        const sa = String(a.set || '')
+        const sb = String(b.set || '')
+        if (sa !== sb) return sa.localeCompare(sb)
+        return String(a.file).localeCompare(String(b.file))
+      })
+    } catch {
+      merged = all
+    }
+
+    const payload = { updatedAt: Date.now(), sets: this.sets, all: merged }
     fs.mkdirSync(this.dir, { recursive: true })
-    fs.writeFileSync(this.indexPath, JSON.stringify(this.index, null, 2))
+    const tempIndex = `${this.indexPath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
+    fs.writeFileSync(tempIndex, JSON.stringify(payload, null, 2))
+    fs.renameSync(tempIndex, this.indexPath)
+    this.index = payload
+    this.indexMtimeMs = this.#indexMtime()
     return this.index
   }
 

@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import {
   StickerLibrary,
   emojiForEmotion,
@@ -105,4 +107,62 @@ test('ensureSynced menganggap perubahan urutan set sama, tetapi set berbeda memi
   library.sets = ['a', 'c']
   await library.ensureSynced()
   assert.equal(synced, 1)
+})
+
+test('StickerLibrary sync menulis index atomik dan refresh membaca perubahan dari disk', async () => {
+  const dir = fs.mkdtempSync('/tmp/opencode/sticker-sync-')
+  const set = 'FrierenAnim'
+  const setDir = path.join(dir, set)
+  fs.mkdirSync(setDir, { recursive: true })
+  const output = path.join(setDir, 'sticker1.webp')
+  fs.writeFileSync(output, Buffer.from('webp'))
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('getStickerSet')) {
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          result: {
+            stickers: [
+              {
+                file_unique_id: 'sticker1',
+                file_id: 'f1',
+                emoji: '😌',
+                is_animated: false,
+                is_video: false
+              }
+            ]
+          }
+        })
+      }
+    }
+    throw new Error(`tidak boleh mengunduh file yang sudah ada: ${url}`)
+  }
+  try {
+    const library = new StickerLibrary({ token: 'token', dir, sets: [set] })
+    const index = await library.sync()
+    assert.equal(index.all.length, 1)
+    assert.equal(index.all[0].set, set)
+    assert.equal(index.all[0].emoji, '😌')
+    const parsed = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8'))
+    assert.equal(parsed.all.length, 1)
+    assert.deepEqual(
+      fs.readdirSync(dir).filter((name) => name.includes('.tmp.')),
+      []
+    )
+
+    // Index diubah proses lain → pick() membaca ulang tanpa restart.
+    const external = {
+      updatedAt: Date.now(),
+      sets: [set],
+      all: [{ file: output, set, emoji: '💖' }]
+    }
+    fs.writeFileSync(path.join(dir, 'index.json'), JSON.stringify(external))
+    const future = new Date(Date.now() + 5000)
+    fs.utimesSync(path.join(dir, 'index.json'), future, future)
+    assert.equal(library.pick('').emoji, '💖')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })
