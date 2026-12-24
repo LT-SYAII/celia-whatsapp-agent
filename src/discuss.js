@@ -414,6 +414,7 @@ export class Discussion {
     fromMe = false,
     senderJid = null,
     hasMedia = false,
+    mediaKind = null,
     settings = null
   }) {
     if (fromMe) return { ok: false, reason: 'from_me' }
@@ -471,7 +472,12 @@ export class Discussion {
     }
     if (autonomy.prefilter) {
       const interesting = isInterestingMessage(text, autonomy.keywords || [])
-      const mediaAllows = hasMedia && Math.random() < (autonomy.mediaChance ?? 0.25)
+      // Stiker bukan pemicu otonom: jangan mendeskripsikan stiker acak yang
+      // tidak ditujukan ke Celia di tengah percakapan grup.
+      const mediaAllows =
+        hasMedia &&
+        mediaKind !== 'sticker' &&
+        Math.random() < (autonomy.mediaChance ?? 0.25)
       if (!interesting && !mediaAllows) {
         return { ok: false, reason: 'autonomy_prefilter' }
       }

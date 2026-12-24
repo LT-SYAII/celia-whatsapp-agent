@@ -79,6 +79,9 @@ const DEFAULTS = {
     stickerReplyToSticker: true,
     debounceMs: 2500,
     debounceMaxWaitMs: 6000,
+    // Pesan lebih tua dari ini (mis. backlog offline saat reconnect) hanya
+    // disimpan sebagai konteks, tidak dibalas/ditindak.
+    maxMessageAgeSec: 120,
     summaryEnabled: true,
     summarizeEvery: 20,
     profilesEnabled: true,

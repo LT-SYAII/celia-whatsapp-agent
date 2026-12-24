@@ -75,6 +75,31 @@ export function nowSec() {
   return Math.floor(Date.now() / 1000)
 }
 
+/**
+ * Umur pesan incoming (detik) dari `timestampSeconds` stanza WhatsApp.
+ * Mengembalikan null bila timestamp tidak tersedia.
+ */
+export function messageAgeSec(timestampSeconds, now = nowSec()) {
+  const sentAt = Number(timestampSeconds)
+  if (!Number.isFinite(sentAt) || sentAt <= 0) return null
+  return Math.max(0, Math.floor(now) - Math.floor(sentAt))
+}
+
+/**
+ * Pesan terlalu lama (mis. backlog offline saat bot baru connect) sehingga
+ * tidak boleh memicu balasan/aksi baru walau tetap boleh disimpan ke konteks.
+ */
+export function isStaleMessage(
+  timestampSeconds,
+  { maxAgeSec = 0, now = nowSec() } = {}
+) {
+  const limit = Number(maxAgeSec)
+  if (!Number.isFinite(limit) || limit <= 0) return false
+  const age = messageAgeSec(timestampSeconds, now)
+  if (age === null) return false
+  return age > limit
+}
+
 /** Buka pembungkus pesan Baileys (ephemeral, view once, dsb). */
 export function unwrapMessage(message) {
   let m = message

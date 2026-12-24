@@ -29,9 +29,11 @@ import { resolveMentions } from './mentions.js'
 import {
   detectReplyToBot,
   extractText,
+  isStaleMessage,
   jidToPhone,
   knownMentionJids,
   looksLikeCorrection,
+  messageAgeSec,
   normalizeJid,
   phoneToJid,
   resolveKnownMentionJids,
@@ -321,6 +323,10 @@ async function respond(batch) {
           maxBytes: config.llm.maxMediaBytes
         })
         imageDataUrl = toImageDataUrl(bytes, media.mimetype)
+        if (media.kind === 'sticker') {
+          mediaNote =
+            '[Stiker dari anggota; tanggapi konteks/emosinya secara natural, jangan mendeskripsikan gambar stiker kecuali diminta.]'
+        }
       } catch (e) {
         mediaNote = `[gagal membaca ${media.kind}: ${safeError(e)}]`
         log(`[media]${cid} ${chatJid}: gagal membaca ${media.kind}: ${safeError(e)}`)
@@ -593,6 +599,22 @@ async function handleMessage(msg) {
   // Pesan bot sendiri bukan input untuk diproses.
   if (botSent) return
 
+  // Backlog offline / pesan lama tetap disimpan ke konteks di atas, tetapi
+  // tidak boleh memicu balasan, moderasi, atau aksi baru karena percakapan
+  // grup sudah bergerak jauh.
+  const maxMessageAgeSec = Math.max(0, Number(config.persona.maxMessageAgeSec ?? 120) || 0)
+  const ageSec = messageAgeSec(msg.timestampSeconds)
+  const staleByAge = isStaleMessage(msg.timestampSeconds, { maxAgeSec: maxMessageAgeSec })
+  const staleOffline = msg.offline === true && ageSec === null
+  if (staleByAge || staleOffline) {
+    log(
+      `[lewati]${cid} ${chatJid}: status=pesan_terlambat alasan=${
+        staleByAge ? `umur_${ageSec}s_batas_${maxMessageAgeSec}s` : 'offline_tanpa_timestamp'
+      }`
+    )
+    return
+  }
+
   if (!fromMe && isGroup) clearFollowUp(chatJid)
 
   // Kontrol owner lewat bahasa natural (diverifikasi dari pengirim, bukan LLM).
@@ -699,6 +721,7 @@ async function handleMessage(msg) {
     fromMe,
     senderJid,
     hasMedia: Boolean(effectiveMedia),
+    mediaKind: effectiveMedia?.kind || null,
     settings
   })
   const eligible = decision.ok

@@ -5,9 +5,11 @@ import {
   detectReplyToBot,
   extractMentionTargets,
   extractText,
+  isStaleMessage,
   jidToPhone,
   knownMentionJids,
   looksLikeCorrection,
+  messageAgeSec,
   normalizeJid,
   normalizePhone,
   parseJsonLoose,
@@ -136,6 +138,18 @@ test('extractMentionTargets dan knownMentionJids bekerja sama', () => {
     ['4@g.us']
   )
   assert.deepEqual(jids.sort(), ['1@s.whatsapp.net', '2@lid', '3@s.whatsapp.net', '4@g.us'])
+})
+
+test('messageAgeSec dan isStaleMessage mengabaikan backlog lama tanpa menolak timestamp kosong', () => {
+  assert.equal(messageAgeSec(1000, 1121), 121)
+  assert.equal(messageAgeSec(0, 1121), null)
+  assert.equal(messageAgeSec(undefined, 1121), null)
+  assert.equal(isStaleMessage(1000, { maxAgeSec: 120, now: 1120 }), false)
+  assert.equal(isStaleMessage(1000, { maxAgeSec: 120, now: 1121 }), true)
+  assert.equal(isStaleMessage(1000, { maxAgeSec: 0, now: 99999 }), false)
+  assert.equal(isStaleMessage(undefined, { maxAgeSec: 120, now: 99999 }), false)
+  // timestamp masa depan (clock skew) tidak dianggap pesan lama
+  assert.equal(isStaleMessage(2000, { maxAgeSec: 120, now: 1121 }), false)
 })
 
 test('looksLikeCorrection mendeteksi ralat', () => {

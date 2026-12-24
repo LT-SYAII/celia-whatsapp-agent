@@ -126,6 +126,40 @@ test('prompt memakai ringkasan dan profil member dari store', async () => {
   assert.match(captured, /Profil Andi/)
 })
 
+test('stiker tidak memicu otonomi media, gambar biasa tetap bisa', () => {
+  const discussion = makeDiscussion()
+  discussion.config.persona.autonomy = {
+    enabled: true,
+    minIntervalSec: 0,
+    maxRepliesPerHour: 5,
+    prefilter: true,
+    mediaChance: 1,
+    keywords: []
+  }
+
+  assert.equal(
+    discussion.shouldReply({
+      chatJid: 'g@g.us',
+      isGroup: true,
+      text: '',
+      hasMedia: true,
+      mediaKind: 'sticker'
+    }),
+    false
+  )
+  discussion.lastAttemptAt.clear()
+  assert.equal(
+    discussion.shouldReply({
+      chatJid: 'g@g.us',
+      isGroup: true,
+      text: '',
+      hasMedia: true,
+      mediaKind: 'image'
+    }),
+    true
+  )
+})
+
 test('media bisa memicu otonomi sesuai mediaChance', () => {
   const discussion = makeDiscussion()
   discussion.config.persona.autonomy = {
