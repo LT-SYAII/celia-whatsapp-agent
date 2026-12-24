@@ -4,11 +4,11 @@
 
 # Celia - AI WhatsApp Agent
 
-Celia adalah agen AI yang hidup di akun WhatsApp Anda. Dia bisa ikut ngobrol dengan gaya bahasa yang meniru pemilik akun, mengirim stiker anime, memahami gambar dan voice note, mengingat percakapan, dan menjalankan tugas admin grup seperti menegur sampai mengeluarkan member yang melanggar.
+Celia adalah karakter AI perempuan muda yang hidup di akun WhatsApp miliknya sendiri. Dia bisa ikut ngobrol natural seperti manusia, mengirim stiker anime, memahami gambar dan voice note, mengingat percakapan, dan menjalankan tugas admin grup seperti menegur sampai mengeluarkan member yang melanggar.
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 340 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 344 unit test, tetapi belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -54,7 +54,7 @@ Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**
 
 | Kategori | Kemampuan |
 |---|---|
-| **Persona** | Meniru gaya menulis pemilik akun; punya karakter sendiri (feminin, penasaran, empatik, suka kaomoji dan stiker anime), anti gaya chatbot |
+| **Persona** | Karakter Celia yang mengelola akunnya sendiri: feminin, hangat, penasaran, empatik, suka kaomoji/stiker anime, punya gaya manusiawi dan anti-template chatbot |
 | **Diskusi** | Membalas DM, merespons mention, membalas orang yang meng-quote pesannya, ikut obrolan grup secara otonom dengan keputusan `[SKIP]` |
 | **Moderasi** | Sistem strike: deteksi link, kata kasar, flood, + penilaian konteks LLM; peringatan lalu kick |
 | **Admin grup** | Kick, promote/demote, tambah member, setujui/tolak permintaan gabung, ubah subjek/deskripsi, kunci grup, atur pesan hilang, kelola undangan |
@@ -77,7 +77,7 @@ Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**
 - Ini otomasi **tidak resmi** dan tidak berafiliasi dengan WhatsApp/Meta. Pemakaian bot pada akun pribadi melanggar ToS WhatsApp dan **berisiko diban**.
 - Gunakan **nomor khusus** untuk bot, jangan nomor utama.
 - Kick/promote dan perubahan grup hanya berfungsi bila akun bot **admin** di grup tersebut.
-- Celia bisa meniru gaya menulis Anda; percakapan dan reputasi grup tetap tanggung jawab Anda. Pertimbangkan memberi tahu member bahwa akun memakai asisten otomatis.
+- Celia adalah karakter AI yang berjalan di akun WhatsApp miliknya sendiri; pengelola proyek tetap bertanggung jawab atas percakapan, reputasi grup, dan kepatuhan pada aturan grup/ToS WhatsApp.
 - Aksi `auto` (kick, ubah grup) dijalankan tanpa konfirmasi. Mulai dari `dry-run`, lihat log beberapa hari, baru naikkan.
 
 ---
@@ -111,7 +111,7 @@ Celia dirancang jalan 24 jam, jadi biaya LLM tidak berhenti saat Anda tidur.
 | Loop tool | saat model memanggil tool | 1 panggilan tambahan per langkah, maksimal `llm.maxToolSteps` (4) |
 | Vision | setiap gambar yang diproses | token gambar + teks |
 | Transkripsi | setiap voice note (jika `TRANSCRIBE_*` diisi) | biaya endpoint transkripsi |
-| Pembelajaran | refleksi gaya tiap 60 pesan, ringkasan tiap 40, profil member tiap 40 pesan/member | panggilan LLM di background |
+| Pembelajaran | refleksi gaya tiap 20 pesan, ringkasan tiap 20, profil member tiap 15 pesan/member | panggilan LLM di background |
 | Tagging stiker | sekali saat `npm run tag-stickers` | beberapa gambar per panggilan, 120 stiker |
 
 **Contoh kasar** (ilustrasi, bukan prediksi): satu grup ramai 500 pesan/hari, Celia membalas ~100 kali, prompt rata-rata 3.000 token input + 300 output → ~330.000 token/hari → ~10 juta token/bulan hanya untuk balasan, belum moderasi dan pembelajaran. Lima grup aktif mengalikan angka itu. Harga per token tergantung provider.
@@ -187,9 +187,9 @@ Proses latar (tidak memblokir pengiriman balasan):
 openwa/
 ├── config/config.json      pengaturan utama (tanpa rahasia)
 ├── persona/
-│   ├── character.md        kepribadian Celia
-│   ├── persona.md          profil gaya menulis pemilik akun
-│   └── examples.json       contoh pesan asli pemilik akun
+│   ├── character.md        kepribadian & batas karakter Celia
+│   ├── persona.md          profil gaya menulis Celia
+│   └── examples.json       contoh gaya pesan Celia untuk few-shot
 ├── scripts/
 │   ├── learn-persona.js    analisis ekspor chat WhatsApp
 │   └── sync-stickers.js    unduh stiker Telegram → WebP
@@ -253,7 +253,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial, kognitif, adaptif, grup
 │   ├── config.js           default config + override env
 │   └── log.js              logger terminal
-├── test/                   340 unit test (node:test)
+├── test/                   344 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -329,7 +329,7 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.enabled` | `true` | Balasan persona |
 | `persona.vision` | `humanlike` | Label visi karakter |
 | `persona.identity` | `character` | `character` (Celia), `mimic` (meniru Anda), atau `assistant` (jujur AI) — legacy tetap didukung |
-| `persona.ownerName` | `""` | Nama pemilik akun untuk prompt |
+| `persona.ownerName` | `""` | Nama owner untuk prompt (akun WhatsApp sendiri dimiliki & dikelola Celia) |
 | `persona.replyChance` | `0.35` | Peluang ikut di `autoChatGroups` |
 | `persona.autoChatGroups` | `[]` | JID grup yang selalu dipertimbangkan |
 | `persona.maxContextMessages` | `40` | Jumlah pesan konteks per chat |
@@ -383,9 +383,9 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.debounceMs` | `2500` | Jeda penggabungan pesan beruntun |
 | `persona.debounceMaxWaitMs` | `6000` | Batas maksimal menunggu sebelum membalas |
 | `persona.summaryEnabled` | `true` | Ringkasan konteks bergulir |
-| `persona.summarizeEvery` | `40` | Pesan baru sebelum ringkasan diperbarui |
+| `persona.summarizeEvery` | `20` | Pesan baru sebelum ringkasan diperbarui |
 | `persona.profilesEnabled` | `true` | Profil member dari pesan-pesannya |
-| `persona.profileEvery` | `40` | Pesan per member sebelum profil diperbarui |
+| `persona.profileEvery` | `15` | Pesan per member sebelum profil/preferensi diperbarui |
 | `persona.ownerOnlyDMs` | `false` | Batasi DM hanya owner |
 | `persona.autonomy.enabled` | `true` | Ikut obrolan grup secara otonom |
 | `persona.autonomy.level` | `high` | Label otonomi percakapan (bukan izin admin tak terbatas) |
@@ -395,7 +395,7 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `persona.autonomy.prefilter` | `true` | Saring pesan murah sebelum LLM |
 | `persona.autonomy.keywords` | `[]` | Kata kunci tambahan pemicu |
 | `persona.selfLearn.enabled` | `true` | Belajar gaya grup dari event pesan |
-| `persona.selfLearn.reflectEvery` | `60` | Jumlah pesan sebelum LLM merenungkan gaya grup |
+| `persona.selfLearn.reflectEvery` | `20` | Jumlah pesan sebelum LLM merenungkan gaya grup |
 | `persona.followUpEnabled` | `true` | Tindak lanjut pertanyaan grup yang sepi |
 | `persona.followUpDelaySec` | `180` | Jeda sebelum menindaklanjuti pertanyaan sepi |
 | `persona.followUpMaxPerHour` | `2` | Maksimal tindak lanjut per jam per chat |
@@ -462,15 +462,22 @@ Sesi disimpan di `data/zapo.sqlite` (SQLite; auth + signal keys). Jangan bagikan
 
 ## Persona
 
-Tiga lapis:
+Celia adalah karakter yang **memiliki dan mengelola akun WhatsApp-nya sendiri** (`persona.identity: character`, default). Tiga lapis gaya:
 
-1. **`persona/character.md`** - kepribadian Celia: feminin, penasaran, empatik, suka kaomoji dan stiker anime.
-2. **`persona/persona.md`** - gaya menulis pemilik akun yang ditiru.
-3. **`persona/examples.json`** - contoh pesan asli untuk few-shot.
+1. **`persona/character.md`** - kepribadian & batas karakter Celia: feminin, hangat, penasaran, empatik, ceria, punya pendapat sendiri, suka kaomoji dan stiker anime. Boleh akrab, bercanda, malu-malu, menggoda ringan, atau menolak halus secara natural.
+2. **`persona/persona.md`** - profil gaya menulis Celia (sudah terisi, bukan template pemilik akun).
+3. **`persona/examples.json`** - contoh gaya pesan Celia untuk few-shot (20 contoh).
+
+**Gaya manusiawi & anti-template**:
+- System prompt membuka dengan: *"Kamu adalah Celia, karakter perempuan muda di WhatsApp. Akun WhatsApp ini milik dan dikelola olehmu sendiri (Celia)."*
+- Ada bagian khusus **Kedekatan dan obrolan personal** yang mengizinkan Celia menanggapi pujian/ajakan dekat secara natural seperti manusia (malu, bercanda, meledek balik, menolak halus) dan melarang template seperti *"aku di sini buat nemenin ngobrol aja"*, *"aku cuma teman ngobrol di sini"*, *"aku siap dengerin kok"*, atau menawarkan ganti topik saat didekati.
+- `looksLikeChatbotTemplate()` di `src/persona.js` mendeteksi balasan template chatbot setelah LLM menjawab. `Discussion` meminta satu kali penulisan ulang yang natural; jika hasilnya masih template, balasan dibatalkan sehingga tidak terkirim.
+- Contoh percakapan dan profil gaya sudah diisi, dan ambang belajar diturunkan (`summarizeEvery: 20`, `profileEvery: 15`, `selfLearn.reflectEvery: 20`) agar adaptasi lebih cepat muncul di grup kecil.
+- Batas teknis keamanan (otorisasi, approval admin, privasi, anti-spam) tetap berlaku; yang dihapus adalah batasan/pola penolakan yang membuat Celia terdengar seperti asisten.
 
 **Adaptasi gaya per chat**: setiap kali membalas, Celia menganalisis register percakapan itu sendiri (panjang pesan khas, rasio huruf kecil, slang yang dipakai, kepadatan emoji, formalitas) lalu menyuntikkannya ke prompt. Di grup yang penuh "jir/wkwk" dia ikut santai; di chat formal dia mengurangi slang, emoji, kaomoji, dan stiker. Lihat `src/style.js`.
 
-**Belajar sendiri dari event pesan**: setiap pesan member memperbarui agregat gaya di tabel `chat_style` (panjang, slang, emoji, pertanyaan, contoh pesan; contoh yang terdeteksi sensitif tidak disimpan). Setiap `persona.selfLearn.reflectEvery` pesan (default 60), LLM merenungkan statistik itu dan menulis catatan gaya grup yang disimpan permanen dan dipakai pada balasan berikutnya. Profil member diisi lewat ekstraksi terstruktur berbasis bukti (`SemanticExtractor` → `adaptive_knowledge` → konsolidasi `member_profile`), dengan provenance, confidence, dan validasi kutipan pesan sumber. Jadi Celia makin mengenal kebiasaan tiap grup seiring waktu, bukan hanya dari 20 pesan terakhir.
+**Belajar sendiri dari event pesan**: setiap pesan member memperbarui agregat gaya di tabel `chat_style` (panjang, slang, emoji, pertanyaan, contoh pesan; contoh yang terdeteksi sensitif tidak disimpan). Setiap `persona.selfLearn.reflectEvery` pesan (default 20), LLM merenungkan statistik itu dan menulis catatan gaya grup yang disimpan permanen dan dipakai pada balasan berikutnya. Profil member diisi lewat ekstraksi terstruktur berbasis bukti (`SemanticExtractor` → `adaptive_knowledge` → konsolidasi `member_profile`), dengan provenance, confidence, dan validasi kutipan pesan sumber. Jadi Celia makin mengenal kebiasaan tiap grup seiring waktu, bukan hanya dari 20 pesan terakhir.
 
 Belajar persona dari ekspor chat:
 
@@ -749,9 +756,9 @@ Total 49 tool untuk owner di grup; 33 untuk admin grup; 19 untuk member biasa di
 ## Fitur obrolan lanjutan
 
 - **Debounce**: pesan beruntun dari pengirim yang sama digabung (2,5 detik, maksimal 6 detik) lalu dibalas sekali.
-- **Ringkasan konteks bergulir**: percakapan lama diringkas LLM tiap 40 pesan dan disimpan di `chat_summary`, jadi konteks panjang tidak hilang.
+- **Ringkasan konteks bergulir**: percakapan lama diringkas LLM tiap 20 pesan dan disimpan di `chat_summary`, jadi konteks panjang tidak hilang.
 - **Anti-ulang**: beberapa balasan terakhir Celia disertakan di prompt sebagai larangan gaya yang sama.
-- **Profil member**: tiap `profileEvery` pesan seorang member, `SemanticExtractor` mengekstrak fakta/preferensi terstruktur dengan bukti pesan sumber, lalu `KnowledgeConsolidator` menulis fakta berconfidence cukup ke `member_profile`. Semua bukti dan provenance tetap di `adaptive_knowledge`.
+- **Profil member**: tiap `profileEvery` (default 15) pesan seorang member, `SemanticExtractor` mengekstrak fakta/preferensi terstruktur dengan bukti pesan sumber, lalu `KnowledgeConsolidator` menulis fakta berconfidence cukup ke `member_profile`. Semua bukti dan provenance tetap di `adaptive_knowledge`.
 - **Feedback reaksi**: reaksi ke pesan Celia disimpan di `chat_feedback`; reaksi negatif berulang membuat Celia mengurangi stiker/emoji dan memendekkan gaya.
 - **Mood**: perlakukan lawan bicara (pujian, makian, reaksi) menaikkan/menurunkan mood Celia; lihat bagian [Mood Celia](#mood-celia).
 - **Koreksi**: kalau member mengirim "eh maksudnya..." saat Celia masih menyusun jawaban, pesan itu dicatat sebagai koreksi dan tidak memicu balasan dobel.
@@ -932,7 +939,7 @@ Skema versi 8 dikelola oleh migration bertahap di `src/migrations.js` (`PRAGMA u
 npm test
 ```
 
-340 unit test (`node --test`) mencakup:
+344 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -955,6 +962,7 @@ npm test
 - Adaptive Learning Phase 4: ekstraksi terstruktur valid/invalid, bukti palsu/lintas chat, prompt injection, konflik fakta, isolasi preferensi antarmember/antarchat, preferensi grup vs personal, koreksi eksplisit > inferensi, expiry & penghapusan, adaptasi bertahap + core immutable, reflection feedback dan evaluasi tidak konsisten, scheduler lease/restart/retry/timeout, konsolidasi idempotent, forget chat membersihkan adaptive data tanpa menghapus chat lain, migration v5→v6
 - Autonomi Phase 5: pemahaman humor/sarkasme/sindiran/nada dan perubahan suasana, emosi persisten + refleksi, self-governance diagnosis/prioritas/strategi/rollback, tujuan operasional dari pengalaman, penilaian keamanan/injection/admin/privasi, kebijakan akses grup invited/allowlist/blockList, inisiatif sosial kontekstual + batas/quiet hours/belum dibalas/[SKIP], tick otonom, isolasi dan persistensi, migration v6→v7
 - Phase 6 Group Social Cognition: lifecycle topik (emerging/active/cooling/completed/superseded/reopened, diam tidak completed, anti-repetition, buka ulang dengan bukti baru), multi-member memory 4 anggota + atribusi/isolasi/expiry/koreksi, group-aware retrieval, graf sosial, prompt grup dengan mention valid dari metadata, admin report (dedupe/cooldown/daily limit/false-positive feedback/no kick/audit), group access mode, forget chat membersihkan seluruh data grup tanpa menghapus chat lain, migration v7→v8
+- gaya manusiawi persona: prompt karakter tidak menyebut diri AI, profil/contoh persona terisi, guard template chatbot (`looksLikeChatbotTemplate`) meminta satu kali penulisan ulang atau membatalkan balasan template
 - pemuatan persona/karakter dan penyusunan system prompt
 
 Yang **belum** tercakup otomatis: interaksi WhatsApp sungguhan (pairing, kirim pesan, kick, stiker) - butuh akun dan grup nyata.
@@ -993,6 +1001,8 @@ Debug cepat: jalankan dengan log lengkap di terminal, semua tahap pesan tercetak
 - Reasoning kognitif memakai satu panggilan LLM terstruktur per balasan (plus panggilan balasan); biaya token tambahan dapat dimatikan lewat `persona.cognitive.enabled: false`.
 - Reflection bersifat deterministik berbasis sinyal hasil eksekusi; belum ada evaluator LLM terpisah untuk menilai kualitas semantik balasan, dan `correction_unaddressed`/`style_mismatch` bergantung pada sinyal outcome yang diberikan pemanggil.
 - Deteksi informasi sensitif/kredensial/injection berbasis pola regex + prompt + validasi bukti; tidak ada jaminan 100% untuk semua variasi bahasa.
+- Guard `looksLikeChatbotTemplate()` berbasis pola kalimat; ia mencegah template utama yang terdeteksi, tetapi tidak dapat menilai kualitas empati/style secara semantik.
+- Perubahan gaya manusiawi ini belum diuji live di WhatsApp dengan provider LLM nyata pada sesi ini.
 - Job ekstraksi/ringkasan dipicu oleh pesan masuk (bukan loop per pesan); tick otonom 5 menit hanya menjalankan review self-governance, expiry/pemangkasan, dan inisiatif sosial. Job yang gagal dicoba ulang setelah backoff. Batas ekstraksi memakai LLM yang sama dengan konfigurasi utama.
 - Ekstraksi episode/relasi masih melalui API modul (belum ada extractor LLM otomatis).
 - Nada sosial, deteksi sarkasme, dan penilaian keamanan berbasis heuristik teks yang konservatif; tidak klaim pemahaman psikologis sempurna.
