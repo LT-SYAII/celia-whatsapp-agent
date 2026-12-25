@@ -26,6 +26,7 @@ import { AutonomousMind } from './cognitive/autonomous-mind.js'
 import { GroupReporter } from './group/reporting.js'
 import { membersFromMetadata } from './group/context.js'
 import { resolveMentions } from './mentions.js'
+import { startDashboard } from './dashboard.js'
 import {
   detectReplyToBot,
   extractText,
@@ -76,6 +77,7 @@ let discussion = null
 let reminderService = null
 let autonomousMind = null
 let autonomousTimer = null
+let dashboard = null
 let stopping = false
 let reconnectTimer = null
 let reconnectAttempts = 0
@@ -386,6 +388,8 @@ async function respond(batch) {
         baseUrl: config.llm.transcribeBaseUrl,
         apiKey: config.llm.transcribeApiKey,
         model: config.llm.transcribeModel,
+        command: config.llm.transcribeCommand,
+        args: config.llm.transcribeArgs,
         mimetype: media.mimetype
       })
       mediaNote = transcript
@@ -858,7 +862,7 @@ async function setupConnection() {
   })
 
   wa = new WA(connection.client)
-  discussion = new Discussion({ config, llm, persona, wa, store, mood, episodic })
+  discussion = new Discussion({ config, llm, persona, wa, store, mood, episodic, budget })
   wa.onSent = (sent) => discussion.markBotSent(sent?.id)
   const reporter = new GroupReporter({ store, config, wa })
   moderator = new Moderator({
@@ -924,6 +928,27 @@ async function main() {
     return
   }
 
+  if (config.dashboard?.enabled) {
+    try {
+      dashboard = await startDashboard({
+        store,
+        config,
+        budget,
+        groupSettings,
+        stickerLibrary,
+        moderator,
+        statusProvider: () => ({
+          connected: Boolean(connection?.client?.getState?.().connected),
+          botJid: wa?.botJid || null
+        })
+      })
+      log(`Dashboard operasional aktif di ${dashboard.url}`)
+    } catch (e) {
+      warn('Dashboard gagal dimulai:', safeError(e))
+      dashboard = null
+    }
+  }
+
   // Pengingat: cek setiap 15 detik.
   const reminderTimer = setInterval(() => {
     reminderService
@@ -942,9 +967,15 @@ async function main() {
     autonomousMind
       ?.tick()
       .then((result) => {
-        if (result?.initiatives || result?.reviews || result?.prunedKnowledge) {
+        if (
+          result?.initiatives ||
+          result?.reviews ||
+          result?.selfStates ||
+          result?.socialExtractions ||
+          result?.prunedKnowledge
+        ) {
           log(
-            `[otonomi] tick: ${result.initiatives} inisiatif, ${result.reviews} review, ${result.prunedKnowledge} data lama dibersihkan`
+            `[otonomi] tick: ${result.initiatives} inisiatif, ${result.reviews} review, ${result.socialExtractions ?? 0} ekstraksi sosial, ${result.selfStates ?? 0} state, ${result.prunedKnowledge} data lama dibersihkan`
           )
         }
       })
@@ -983,6 +1014,14 @@ process.on('SIGINT', async () => {
   for (const timer of followUps.values()) clearTimeout(timer)
   followUps.clear()
   log('Berhenti...')
+  await discussion?.flushEvaluations?.(3000).catch(() => {})
+  if (dashboard) {
+    try {
+      await dashboard.close()
+    } catch {
+      // abaikan error penutupan dashboard
+    }
+  }
   await connection?.disconnect?.().catch(() => {})
   store.close()
   process.exit(0)

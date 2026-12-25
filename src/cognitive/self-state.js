@@ -26,6 +26,7 @@ function defaultState(chatJid = '') {
     lastHumanName: null,
     lastHumanAt: 0,
     openQuestion: null,
+    agenda: null,
     focusTopic: null,
     lastAction: null,
     lastActionAt: 0,
@@ -156,9 +157,21 @@ export class SelfState {
       const hints = topicHints(clean)
       if (hints.length) state.focusTopic = cleanText(hints[0]).slice(0, MAX_FOCUS_CHARS)
       if (looksLikeQuestion(clean)) {
-        state.openQuestion = isSensitiveInfo(clean)
-          ? null
-          : clean.slice(0, MAX_QUESTION_CHARS)
+        if (isSensitiveInfo(clean)) {
+          state.openQuestion = null
+          state.agenda = null
+        } else {
+          const question = clean.slice(0, MAX_QUESTION_CHARS)
+          state.openQuestion = question
+          state.agenda = {
+            kind: 'answer_open_question',
+            question,
+            topic: state.focusTopic || null,
+            memberJid: state.lastHumanJid,
+            memberName: state.lastHumanName,
+            at: timestamp
+          }
+        }
       }
     }
     state.updatedAt = timestamp
@@ -178,6 +191,7 @@ export class SelfState {
     const chat = cleanText(chatJid)
     if (!chat) return null
     const state = this.load(chat)
+    if (!state.openQuestion) state.agenda = null
     const currentMood = mood?.get?.(chat)
     if (currentMood && typeof currentMood === 'object') {
       state.mood = {
@@ -217,9 +231,34 @@ export class SelfState {
     const timestamp = Number(at) || this.now()
     state.lastAction = String(kind || 'text')
     state.lastActionAt = timestamp
-    if (state.lastAction === 'text') state.openQuestion = null
+    if (state.lastAction === 'text') {
+      state.openQuestion = null
+      state.agenda = null
+    }
     state.updatedAt = timestamp
     return this.save(chat, state)
+  }
+
+  /**
+   * Agenda otonom persisten dari pertanyaan grup yang belum ditanggapi.
+   * Dikembalikan null bila sudah kedaluwarsa atau tidak ada.
+   */
+  agendaFor({ chatJid, at = this.now(), maxAgeSec = 6 * 3600 } = {}) {
+    const state = this.load(chatJid)
+    if (!state.openQuestion) return null
+    const agenda = state.agenda && typeof state.agenda === 'object'
+      ? state.agenda
+      : {
+          kind: 'answer_open_question',
+          question: state.openQuestion,
+          topic: state.focusTopic || null,
+          memberJid: state.lastHumanJid,
+          memberName: state.lastHumanName,
+          at: state.lastHumanAt
+        }
+    const age = Number(at) - Number(agenda.at || state.lastHumanAt || 0)
+    if (!Number.isFinite(age) || age > Number(maxAgeSec || 0)) return null
+    return agenda
   }
 
   formatPrompt({ chatJid, at = this.now(), maxChars = 800 } = {}) {

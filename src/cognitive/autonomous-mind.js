@@ -104,6 +104,21 @@ export class AutonomousMind {
         }
       }
 
+      let socialExtractions = 0
+      if (this.discussion?.socialExtractor?.enabled) {
+        for (const chatJid of chatJids.slice(0, 3)) {
+          try {
+            const extraction = await this.discussion.socialExtractor.maybeExtract({
+              chatJid,
+              correlationId: newCorrelationId()
+            })
+            if (extraction?.ran) socialExtractions += 1
+          } catch (error) {
+            log(`[sosial] ekstraksi gagal di ${chatJid}: ${safeError(error)}`)
+          }
+        }
+      }
+
       for (const chatJid of chatJids) {
         if (initiatives >= maxInitiatives) break
         if (!this.initiative) break
@@ -149,6 +164,7 @@ export class AutonomousMind {
         initiatives,
         reviews: reviewResults.length,
         selfStates: selfStates.length,
+        socialExtractions,
         prunedKnowledge
       }
     } finally {

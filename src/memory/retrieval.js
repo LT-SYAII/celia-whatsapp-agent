@@ -6,6 +6,7 @@
 
 import { formatDateKey } from '../timezone.js'
 import { isTextBlockedByBoundaries } from '../social/boundaries.js'
+import { cosineSimilarity, embedText, hybridRelevance } from './embeddings.js'
 
 const STOPWORDS = new Set([
   'yang', 'dan', 'di', 'ke', 'dari', 'itu', 'ini', 'aku', 'kamu', 'gue', 'lo',
@@ -80,21 +81,29 @@ export class MemoryRetrieval {
     return this.workingMemory.recent(jid, n)
   }
 
-  #scoreEpisode(episode, queryTokens, nowSec) {
-    const haystack = tokenize(
-      [episode.event_type, episode.topic, episode.description, ...(episode.participants || [])].join(' ')
-    )
+  #scoreEpisode(episode, queryTokens, nowSec, queryEmbedding = null) {
+    const haystackText = [
+      episode.event_type,
+      episode.topic,
+      episode.description,
+      ...(episode.participants || [])
+    ].join(' ')
+    const haystack = tokenize(haystackText)
     const uniqueHaystack = new Set(haystack)
     let overlap = 0
     for (const token of queryTokens) {
       if (uniqueHaystack.has(token)) overlap += 1
     }
-    const relevance = queryTokens.length ? overlap / queryTokens.length : 0
+    const lexical = queryTokens.length ? overlap / queryTokens.length : 0
+    const semantic = queryEmbedding
+      ? cosineSimilarity(queryEmbedding, embedText(haystackText))
+      : 0
+    const relevance = hybridRelevance(lexical, semantic)
     const ageSec = Math.max(0, nowSec - Number(episode.occurred_at || 0))
     const recency = 1 / (1 + ageSec / (30 * 86400))
     const importance = Number(episode.importance || 0)
     const confidence = Number(episode.confidence || 0)
-    // Bobot tetap: relevansi teks dominan, lalu waktu, kepentingan, keyakinan.
+    // Bobot tetap: relevansi teks hybrid dominan, lalu waktu, kepentingan, keyakinan.
     return relevance * 10 + recency * 1.5 + importance + confidence * 0.5
   }
 
@@ -174,11 +183,14 @@ export class MemoryRetrieval {
       : candidates.filter((episode) => Number(episode.confidence) >= minConf)
 
     const queryTokens = [...new Set(tokenize(query))]
+    const queryEmbedding = queryTokens.length ? embedText(query) : null
     const nowSec = Math.floor(this.now() / 1000)
     const ranked = filtered
       .map((episode) => ({
         episode,
-        score: Math.round(this.#scoreEpisode(episode, queryTokens, nowSec) * 1e6) / 1e6
+        score:
+          Math.round(this.#scoreEpisode(episode, queryTokens, nowSec, queryEmbedding) * 1e6) /
+          1e6
       }))
       .sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score

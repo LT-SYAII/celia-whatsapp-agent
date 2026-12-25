@@ -283,7 +283,7 @@ export class Store {
   recentMemory(chatJid, limit = 40) {
     const rows = this.db
       .prepare(
-        'SELECT id, role, name, content, sender_jid, message_id, created_at FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT ?'
+        'SELECT id, chat_jid, role, name, content, sender_jid, message_id, created_at FROM chat_memory WHERE chat_jid = ? ORDER BY id DESC LIMIT ?'
       )
       .all(chatJid, limit)
     return rows.reverse()
@@ -292,7 +292,7 @@ export class Store {
   memoryAfter(chatJid, afterId = 0, limit = 60) {
     return this.db
       .prepare(
-        'SELECT id, role, name, content, sender_jid, message_id, created_at FROM chat_memory WHERE chat_jid = ? AND id > ? ORDER BY id ASC LIMIT ?'
+        'SELECT id, chat_jid, role, name, content, sender_jid, message_id, created_at FROM chat_memory WHERE chat_jid = ? AND id > ? ORDER BY id ASC LIMIT ?'
       )
       .all(chatJid, afterId, limit)
   }

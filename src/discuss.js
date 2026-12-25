@@ -28,6 +28,8 @@ import { analyzeSocialTone, formatTonePrompt } from './social/tone.js'
 import { SocialInitiativeEngine } from './social/initiative.js'
 import { SelfGovernance } from './cognitive/self-governance.js'
 import { SelfState } from './cognitive/self-state.js'
+import { ReplyEvaluator } from './cognitive/reply-evaluator.js'
+import { SocialExtractor } from './learning/social-extractor.js'
 import { GroupTopicManager } from './group/topics.js'
 import { GroupSocialGraph } from './group/social-graph.js'
 import { GroupContextService, formatGroupContextPrompt } from './group/context.js'
@@ -81,7 +83,10 @@ export class Discussion {
     initiative = null,
     groupTopics = null,
     socialGraph = null,
-    groupContext = null
+    groupContext = null,
+    budget = null,
+    replyEvaluator = null,
+    socialExtractor = null
   }) {
     this.config = config
     this.llm = llm
@@ -89,6 +94,7 @@ export class Discussion {
     this.wa = wa
     this.store = store
     this.mood = mood
+    this.budget = budget
     this.workingMemory =
       workingMemory ||
       new WorkingMemory({
@@ -170,6 +176,13 @@ export class Discussion {
             character: this.character
           })
         : null)
+    this.selfState = new SelfState({
+      store: this.store,
+      config: this.config,
+      mood: this.mood,
+      goals: this.cognitive?.goals || null,
+      topics: this.groupTopics
+    })
     this.selfGovernance =
       selfGovernance ||
       (store && typeof store.getAutonomousStrategy === 'function'
@@ -190,19 +203,34 @@ export class Discussion {
             config: this.config,
             goals: this.cognitive?.goals || null,
             social: this.social,
-            topics: this.groupTopics
+            topics: this.groupTopics,
+            selfState: this.selfState
           })
         : null)
     this.extractor =
       this.learning?.extractor ||
       new SemanticExtractor({ llm: this.llm, config: this.config })
-    this.selfState = new SelfState({
-      store: this.store,
-      config: this.config,
-      mood: this.mood,
-      goals: this.cognitive?.goals || null,
-      topics: this.groupTopics
-    })
+    this.replyEvaluator =
+      replyEvaluator ||
+      new ReplyEvaluator({
+        llm: this.llm,
+        config: this.config,
+        store: this.store,
+        budget: this.budget
+      })
+    this.pendingEvaluations = new Set()
+    this.socialExtractor =
+      socialExtractor ||
+      new SocialExtractor({
+        llm: this.llm,
+        config: this.config,
+        store: this.store,
+        groupTopics: this.groupTopics,
+        relationships: this.social?.relationships || null,
+        episodic: this.episodic,
+        scheduler: this.learning?.scheduler || null,
+        budget: this.budget
+      })
     this.botSentIds = new Set()
     this.lastReplyAt = new Map()
     this.lastAttemptAt = new Map()
@@ -646,7 +674,11 @@ export class Discussion {
     )
     times.push(at)
     this.replyTimes.set(chatJid, times)
-    this.selfState?.noteAction({ chatJid, kind: 'sticker', at })
+    this.selfState?.noteAction({
+      chatJid,
+      kind: 'sticker',
+      at: Math.floor(at / 1000)
+    })
   }
 
   #applyShortSlang(text, profile) {
@@ -654,6 +686,40 @@ export class Discussion {
     if (this.config.persona?.shortSlang === false) return text
     if (profile?.tone === 'formal') return text
     return shortenIndonesianSlang(text)
+  }
+
+  #scheduleReplyEvaluation({ chatJid, userText, reply, memberJid = null, correlationId = null }) {
+    if (!reply || !this.replyEvaluator?.enabled) return
+    const cid = cidTag(correlationId)
+    const task = this.replyEvaluator
+      .evaluate({ chatJid, userText, reply, memberJid, correlationId })
+      .catch((error) => {
+        log(`[evaluasi]${cid} ${chatJid}: gagal: ${safeError(error)}`)
+      })
+      .finally(() => {
+        this.pendingEvaluations.delete(task)
+      })
+    this.pendingEvaluations.add(task)
+  }
+
+  /** Tunggu evaluasi async yang masih berjalan (mis. sebelum shutdown/test cleanup). */
+  async flushEvaluations(timeoutMs = 15000) {
+    if (!this.pendingEvaluations.size) return
+    const pending = Promise.allSettled([...this.pendingEvaluations])
+    if (!timeoutMs || timeoutMs <= 0) {
+      await pending
+      return
+    }
+    let timer = null
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(resolve, timeoutMs)
+      timer.unref?.()
+    })
+    try {
+      await Promise.race([pending, timeout])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
   }
 
   #finalizeReply(chatJid, raw, correlationId = null) {
@@ -1256,6 +1322,13 @@ export class Discussion {
         }
         return null
       }
+      this.#scheduleReplyEvaluation({
+        chatJid,
+        userText: lastHuman?.text || '',
+        reply: finalized,
+        memberJid: senderJid,
+        correlationId
+      })
       if (cognitive && !isSkip) {
         this.#reflectCognitive({
           chatJid,
@@ -1318,6 +1391,13 @@ export class Discussion {
             log(`[topik]${cid} ${chatJid}: balasan dihentikan - ${repetition.reason}`)
             return null
           }
+          this.#scheduleReplyEvaluation({
+            chatJid,
+            userText: lastHuman?.text || '',
+            reply: finalized,
+            memberJid: senderJid,
+            correlationId
+          })
           if (cognitive) {
             this.#reflectCognitive({
               chatJid,

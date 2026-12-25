@@ -18,7 +18,8 @@ export const LEARNING_JOBS = Object.freeze({
   SUMMARY: 'summary',
   STYLE_REFLECT: 'style_reflect',
   SELF_REVIEW: 'self_review',
-  SOCIAL_INITIATIVE: 'social_initiative'
+  SOCIAL_INITIATIVE: 'social_initiative',
+  SOCIAL_EXTRACTION: 'social_extraction'
 })
 
 function resolveErrorRetry(error, baseBackoffSec, attempts) {

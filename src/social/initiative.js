@@ -13,7 +13,12 @@ import { localParts } from '../timezone.js'
 import { evaluateGroupAccess } from '../group-access.js'
 import { cleanText } from './text.js'
 
-export const INITIATIVE_KINDS = Object.freeze(['follow_up_goal', 'continue_topic', 'greet'])
+export const INITIATIVE_KINDS = Object.freeze([
+  'follow_up_goal',
+  'answer_open_question',
+  'continue_topic',
+  'greet'
+])
 
 export const DEFAULT_INITIATIVE_SETTINGS = Object.freeze({
   enabled: true,
@@ -22,6 +27,7 @@ export const DEFAULT_INITIATIVE_SETTINGS = Object.freeze({
   minGapSec: 3600,
   minQuietSec: 900,
   minGreetingGapSec: 86400,
+  maxAgendaAgeSec: 6 * 60 * 60,
   quietHoursStart: 22,
   quietHoursEnd: 7,
   maxCandidatesPerTick: 3
@@ -38,13 +44,22 @@ function inQuietHours(hour, start, end) {
 }
 
 export class SocialInitiativeEngine {
-  constructor({ store, config = null, goals = null, social = null, topics = null, now = () => nowSec() } = {}) {
+  constructor({
+    store,
+    config = null,
+    goals = null,
+    social = null,
+    topics = null,
+    selfState = null,
+    now = () => nowSec()
+  } = {}) {
     if (!store) throw new Error('SocialInitiativeEngine membutuhkan Store')
     this.store = store
     this.config = config
     this.goals = goals
     this.social = social
     this.topics = topics
+    this.selfState = selfState
     this.now = now
     this.settings = {
       ...DEFAULT_INITIATIVE_SETTINGS,
@@ -211,7 +226,33 @@ export class SocialInitiativeEngine {
       }
     }
 
-    // 2. Topik yang sedang berjalan (conversation continuity).
+    // 2. Agenda otonom persisten: pertanyaan terakhir yang belum ditanggapi.
+    const agenda = this.selfState?.agendaFor?.({
+      chatJid,
+      at,
+      maxAgeSec: Number(this.settings.maxAgendaAgeSec || 6 * 3600)
+    })
+    if (agenda?.question) {
+      const blockedAgenda = this.#blockedByBoundary({
+        chatJid,
+        memberJid: target.memberJid,
+        topic: agenda.question
+      })
+      if (!blockedAgenda) {
+        return {
+          ...targetBase,
+          memberJid: agenda.memberJid || target.memberJid,
+          memberName: agenda.memberName || target.memberName,
+          shouldInitiate: true,
+          kind: 'answer_open_question',
+          reason: `menjawab pertanyaan terbuka: ${String(agenda.question).slice(0, 80)}`,
+          topic: agenda.topic || null,
+          promptHint: `Jawab pertanyaan terakhir yang belum ditanggapi: "${agenda.question}". Jawab singkat, natural, dan langsung ke inti; jangan mengulang pertanyaan lama atau menyebut sistem internal.`
+        }
+      }
+    }
+
+    // 3. Topik yang sedang berjalan (conversation continuity).
     const state = this.social?.continuity?.getState?.({
       chatJid,
       memberJid: target.memberJid
@@ -234,7 +275,7 @@ export class SocialInitiativeEngine {
       }
     }
 
-    // 3. Sapaan setelah lama sepi, hanya bila ada relasi eksplisit.
+    // 4. Sapaan setelah lama sepi, hanya bila ada relasi eksplisit.
     const explicitRelations =
       this.social?.relationships?.list?.({
         chatJid,

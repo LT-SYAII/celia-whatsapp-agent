@@ -23,6 +23,7 @@ import {
   normalizeMember,
   tokenize
 } from '../social/text.js'
+import { cosineSimilarity, embedText, hybridRelevance } from '../memory/embeddings.js'
 import { scoreImportance } from '../memory/importance.js'
 import {
   FORBIDDEN_EXTRACTION_KEY_RE,
@@ -380,6 +381,7 @@ export class AdaptivePreferences {
         !(row.kind === 'correction' && isPreferenceKey(row.key))
     )
     const queryTokens = [...new Set(tokenize(query))]
+    const queryEmbedding = queryTokens.length ? embedText(query) : null
     const aliasTokens = memberName ? [...new Set(tokenize(memberName))] : []
     const nowSec = Number(at)
 
@@ -387,7 +389,11 @@ export class AdaptivePreferences {
       const haystack = `${row.key} ${row.value} ${(row.evidence_quotes || []).join(' ')} ${row.member_jid || ''}`
       const hayTokens = new Set(tokenize(haystack))
       const hits = queryTokens.filter((token) => hayTokens.has(token)).length
-      const relevance = queryTokens.length ? hits / queryTokens.length : 0
+      const lexical = queryTokens.length ? hits / queryTokens.length : 0
+      const semantic = queryEmbedding
+        ? cosineSimilarity(queryEmbedding, embedText(haystack))
+        : 0
+      const relevance = hybridRelevance(lexical, semantic)
       const aliasHit =
         aliasTokens.length > 0 &&
         aliasTokens.every((token) => haystack.toLowerCase().includes(token))

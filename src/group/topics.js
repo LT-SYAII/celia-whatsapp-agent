@@ -559,6 +559,79 @@ export class GroupTopicManager {
     return { repeated: false, topic: null, reason: null }
   }
 
+  /**
+   * Simpan topik hasil ekstraksi semantik (LLM) dengan bukti sumber.
+   * Tidak dipakai untuk menutup topik; status tetap mengikuti siklus hidup.
+   */
+  upsertExtractedTopic({
+    chatJid,
+    name,
+    summary = null,
+    memberJid = null,
+    memberName = null,
+    memoryId = null,
+    messageId = null,
+    at = this.now()
+  } = {}) {
+    const chat = cleanText(chatJid)
+    const key = normalizeTopic(name)
+    if (!chat || !key) return null
+    const cleanSummary = cleanText(summary).slice(0, 180) || displayTopic(key)
+    const existing = this.store.getGroupTopicByKey(chat, key)
+    let row
+    if (!existing) {
+      row = this.store.insertGroupTopic({
+        chatJid: chat,
+        topicKey: key,
+        name: cleanText(name).slice(0, 80) || displayTopic(key),
+        summary: cleanSummary,
+        status: 'emerging',
+        confidence: 0.6,
+        firstSeenAt: at,
+        lastSeenAt: at,
+        statusReason: 'topik ditemukan dari pemahaman percakapan',
+        at
+      })
+    } else {
+      const nextStatus = CLOSED_STATUSES.includes(existing.status)
+        ? 'reopened'
+        : existing.status === 'cooling'
+          ? 'active'
+          : existing.status
+      this.store.updateGroupTopic(existing.id, {
+        status: nextStatus,
+        summary: cleanSummary,
+        confidence: Math.min(1, Number(existing.confidence || 0.5) + 0.05),
+        last_seen_at: at,
+        closed_at: nextStatus === 'reopened' ? null : existing.closed_at,
+        status_reason:
+          nextStatus === 'reopened'
+            ? 'topik ditemukan lagi lewat pemahaman percakapan'
+            : existing.status_reason,
+        updated_at: at
+      })
+      row = this.store.getGroupTopic(existing.id)
+    }
+    if (!row) return null
+    if (memberJid) {
+      this.store.addGroupTopicParticipant({
+        topicId: row.id,
+        memberJid,
+        memberName,
+        at
+      })
+    }
+    if (memoryId != null) {
+      this.store.addGroupTopicSource({
+        topicId: row.id,
+        memoryId,
+        messageId,
+        at
+      })
+    }
+    return this.#decorate(this.store.getGroupTopic(row.id))
+  }
+
   removeForChat(chatJid) {
     return this.store.deleteGroupTopicsForChat(chatJid)
   }

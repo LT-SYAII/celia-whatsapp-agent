@@ -12,6 +12,7 @@ import { SocialInitiativeEngine } from '../src/social/initiative.js'
 import { AutonomousMind } from '../src/cognitive/autonomous-mind.js'
 import { Discussion } from '../src/discuss.js'
 import { GroupTopicManager } from '../src/group/topics.js'
+import { SelfState } from '../src/cognitive/self-state.js'
 
 const ANDI = '628111@s.whatsapp.net'
 const NOON = Math.floor(Date.parse('2026-06-01T05:00:00Z') / 1000) // 12:00 WIB
@@ -460,6 +461,37 @@ test('batas inisiatif bertahan setelah restart (log dan lease di SQLite)', async
     })
     assert.equal((await secondMind.tick()).initiatives, 0)
     assert.equal(sent, 1)
+  } finally {
+    store.close()
+  }
+})
+
+test('agenda otonom persisten memakai pertanyaan terbuka dari SelfState', () => {
+  const store = tempStore()
+  try {
+    const config = makeConfig()
+    seedConversation(store)
+    const selfState = new SelfState({ store, now: () => NOON })
+    selfState.observe({
+      chatJid: 'g@g.us',
+      senderJid: ANDI,
+      senderName: 'Andi',
+      text: 'film apa yang bagus?',
+      isGroup: true,
+      at: NOON - 7200
+    })
+    const { initiative } = makeModules(store, config)
+    initiative.selfState = selfState
+    const result = initiative.evaluate({ chatJid: 'g@g.us', at: NOON })
+    assert.equal(result.shouldInitiate, true)
+    assert.equal(result.kind, 'answer_open_question')
+    assert.equal(result.memberJid, ANDI)
+    assert.match(result.promptHint, /film apa yang bagus\?/)
+    // Agenda kedaluwarsa tidak dipakai.
+    assert.equal(
+      selfState.agendaFor({ chatJid: 'g@g.us', at: NOON + 7 * 3600, maxAgeSec: 6 * 3600 }),
+      null
+    )
   } finally {
     store.close()
   }

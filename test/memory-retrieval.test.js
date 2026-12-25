@@ -196,6 +196,45 @@ test('retrieval mengurutkan episode berdasarkan relevansi dan waktu secara deter
   }
 })
 
+test('retrieval hybrid mengutamakan episode mirip secara semantik walau kata tidak persis sama', () => {
+  const store = tempStore()
+  try {
+    const { workingMemory, episodic, retrieval } = makeSystem(store)
+    workingMemory.append('g@g.us', { name: 'Andi', text: 'aku punya kucing', senderJid: '111@s' })
+    workingMemory.append('g@g.us', { name: 'Budi', text: 'aku suka bola', senderJid: '222@s' })
+    const memories = store.recentMemory('g@g.us', 10)
+    const kucing = episodic.create({
+      chatJid: 'g@g.us',
+      eventType: 'minat',
+      topic: 'hewan',
+      description: 'Andi memelihara anak kucing di rumah',
+      participants: ['andi'],
+      confidence: 0.8,
+      occurredAt: 1000,
+      sourceMemoryIds: [memories[0].id]
+    })
+    const bola = episodic.create({
+      chatJid: 'g@g.us',
+      eventType: 'minat',
+      topic: 'olahraga',
+      description: 'Budi bermain sepak bola',
+      participants: ['budi'],
+      confidence: 0.8,
+      occurredAt: 2000,
+      sourceMemoryIds: [memories[1].id]
+    })
+    const ranked = retrieval.relevantEpisodes({
+      chatJid: 'g@g.us',
+      query: 'kucingnya',
+      limit: 2
+    })
+    assert.equal(ranked[0].id, kucing.id)
+    assert.equal(ranked.some((episode) => episode.id === bola.id), true)
+  } finally {
+    store.close()
+  }
+})
+
 test('retrieve mengembalikan pesan dan episode dengan batas terpisah', () => {
   const store = tempStore()
   try {

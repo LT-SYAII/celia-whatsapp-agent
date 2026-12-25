@@ -39,7 +39,16 @@ const DEFAULTS = {
       retryBackoffSec: 30,
       preferenceTtlSec: 7776000,
       maxProfileFacts: 5,
-      retentionDays: 90
+      retentionDays: 90,
+      socialExtraction: {
+        // Ekstraksi LLM topik/relasi/episode grup (opsional, butuh bukti).
+        enabled: false,
+        every: 20,
+        maxMessages: 30,
+        maxTokens: 500,
+        timeoutMs: 20000,
+        maxItemsPerKind: 3
+      }
     },
     cognitive: {
       enabled: true,
@@ -59,6 +68,13 @@ const DEFAULTS = {
       reviewEvery: 3,
       strategyTtlSec: 604800
     },
+    evaluation: {
+      // Evaluator LLM opsional; hanya berjalan bila enabled === true.
+      enabled: false,
+      maxTokens: 512,
+      timeoutMs: 10000,
+      minScore: 0.6
+    },
     initiative: {
       enabled: true,
       maxPerDay: 1,
@@ -66,6 +82,7 @@ const DEFAULTS = {
       minGapSec: 3600,
       minQuietSec: 900,
       minGreetingGapSec: 86400,
+      maxAgendaAgeSec: 21600,
       quietHoursStart: 22,
       quietHoursEnd: 7,
       maxCandidatesPerTick: 3
@@ -156,6 +173,12 @@ const DEFAULTS = {
     allowList: [],
     blockList: []
   },
+  dashboard: {
+    enabled: false,
+    host: '127.0.0.1',
+    port: 8787,
+    token: ''
+  },
   telegram: {
     token: '',
     stickerSets: [
@@ -194,7 +217,12 @@ const DEFAULTS = {
     maxMediaBytes: 8388608,
     transcribeBaseUrl: '',
     transcribeApiKey: '',
-    transcribeModel: ''
+    transcribeModel: '',
+    // Transkripsi lokal opsional, mis. whisper.cpp:
+    // transcribeCommand: '/usr/local/bin/whisper-cli'
+    // transcribeArgs: ['-m', '/path/model.bin', '-f', '{file}', '-nt']
+    transcribeCommand: '',
+    transcribeArgs: []
   }
 }
 
@@ -235,6 +263,21 @@ export function loadConfig(file = path.join(ROOT_DIR, 'config', 'config.json')) 
   config.llm.transcribeBaseUrl = process.env.TRANSCRIBE_BASE_URL || config.llm.transcribeBaseUrl
   config.llm.transcribeApiKey = process.env.TRANSCRIBE_API_KEY || config.llm.transcribeApiKey
   config.llm.transcribeModel = process.env.TRANSCRIBE_MODEL || config.llm.transcribeModel
+  config.llm.transcribeCommand = process.env.TRANSCRIBE_COMMAND || config.llm.transcribeCommand
+  if (process.env.TRANSCRIBE_ARGS) {
+    try {
+      const parsed = JSON.parse(process.env.TRANSCRIBE_ARGS)
+      if (Array.isArray(parsed)) config.llm.transcribeArgs = parsed.map(String)
+    } catch {
+      // abaikan JSON tidak valid; pakai config file
+    }
+  }
+  if (process.env.DASHBOARD_ENABLED != null) {
+    config.dashboard.enabled = !/^(?:0|false|off|no)$/i.test(process.env.DASHBOARD_ENABLED)
+  }
+  if (process.env.DASHBOARD_HOST) config.dashboard.host = process.env.DASHBOARD_HOST
+  if (process.env.DASHBOARD_PORT) config.dashboard.port = Number(process.env.DASHBOARD_PORT) || config.dashboard.port
+  if (process.env.DASHBOARD_TOKEN) config.dashboard.token = process.env.DASHBOARD_TOKEN
   config.telegram.token = process.env.TELEGRAM_BOT_TOKEN || config.telegram.token
 
   return config
