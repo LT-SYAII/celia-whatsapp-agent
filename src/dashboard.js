@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import crypto from 'node:crypto'
 import QRCode from 'qrcode'
 import { cleanText } from './social/text.js'
+import { log } from './log.js'
 import { safeError } from './observability.js'
 import { createDashboardControl } from './dashboard-control.js'
 
@@ -249,7 +250,13 @@ function readJsonBody(req, { limit = 256 * 1024 } = {}) {
 
 function serveStatic(res, staticDir, pathname, { head = false } = {}) {
   const root = path.resolve(staticDir)
-  let relative = decodeURIComponent(pathname)
+  let relative = pathname
+  try {
+    relative = decodeURIComponent(pathname)
+  } catch {
+    json(res, 400, { error: 'invalid_path' })
+    return
+  }
   if (relative === '/' || relative === '') relative = '/index.html'
   const target = path.resolve(root, `.${relative}`)
   if (target !== root && !target.startsWith(`${root}${path.sep}`)) {
@@ -380,7 +387,13 @@ export function createDashboardServer({
         json(res, 415, { ok: false, message: 'content-type harus application/json' })
         return
       }
-      const body = await readJsonBody(req)
+      let body
+      try {
+        body = await readJsonBody(req)
+      } catch (error) {
+        json(res, 400, { ok: false, message: safeError(error) })
+        return
+      }
       const connection = safeCall(() => connectionProvider?.(), null)
       if (!connection?.requestPairingCode) {
         json(res, 503, { ok: false, message: 'Koneksi WhatsApp belum siap.' })
@@ -428,7 +441,13 @@ export function createDashboardServer({
         json(res, 415, { ok: false, message: 'content-type harus application/json' })
         return
       }
-      const body = await readJsonBody(req)
+      let body
+      try {
+        body = await readJsonBody(req)
+      } catch (error) {
+        json(res, 400, { ok: false, message: safeError(error) })
+        return
+      }
       const { action, ...payload } = body
       if (!action || typeof action !== 'string') {
         json(res, 400, { ok: false, message: 'action wajib diisi' })
@@ -478,6 +497,7 @@ export function createDashboardServer({
 
   return http.createServer((req, res) => {
     handleRequest(req, res).catch((error) => {
+      log(`[dashboard] status=500 path=${req.url || '-'} error=${safeError(error)}`)
       if (!res.headersSent) {
         json(res, 500, { error: 'internal_error', message: safeError(error) })
       } else {

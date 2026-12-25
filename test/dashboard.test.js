@@ -255,6 +255,16 @@ test('dashboard HTTP: pairing QR/code dan endpoint kontrol dengan token + JSON',
       body: JSON.stringify({ action: 'setMode', mode: 'auto' })
     })
     assert.equal(controlRes.status, 200)
+    const badJson = await fetch(`${dashboard.url}/api/control`, {
+      method: 'POST',
+      headers: {
+        'x-dashboard-token': 'token-kontrol',
+        'content-type': 'application/json'
+      },
+      body: '{bukan json'
+    })
+    assert.equal(badJson.status, 400)
+    assert.match((await badJson.json()).message, /JSON tidak valid/)
     assert.deepEqual(actions, [
       { action: 'setMode', payload: { mode: 'auto' }, actor: 'dashboard-owner' }
     ])
