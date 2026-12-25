@@ -8,7 +8,7 @@ Celia adalah karakter AI perempuan muda yang hidup di akun WhatsApp miliknya sen
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 410 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 415 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -187,6 +187,8 @@ Proses latar (tidak memblokir pengiriman balasan):
 ```
 openwa/
 ├── config/config.json      pengaturan utama (tanpa rahasia)
+├── dashboard/              UI SvelteKit (src/routes/+page.svelte + build static)
+│   └── build/              hasil build static yang disajikan src/dashboard.js
 ├── persona/
 │   ├── character.md        kepribadian & batas karakter Celia
 │   ├── persona.md          profil gaya menulis Celia
@@ -263,7 +265,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial, kognitif, adaptif, grup
 │   ├── config.js           default config + override env
 │   ├── log.js              logger terminal
-├── test/                   410 unit test (node:test)
+├── test/                   415 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -295,11 +297,12 @@ cp .env.example .env
 npm start
 ```
 
-Saat pertama kali jalan, masukkan kode pairing yang muncul di terminal:
+Saat pertama kali jalan, buka dashboard web (default `http://127.0.0.1:8787`) lalu lakukan pairing di panel **Pairing WhatsApp**:
 
-```
-WhatsApp > Perangkat tertaut > Tautkan dengan nomor telepon > masukkan kode
-```
+- **QR**: scan QR yang tampil di dashboard.
+- **Pairing code**: isi nomor WhatsApp di dashboard lalu klik **Minta pairing code**; kode 8 digit tampil di dashboard.
+
+Terminal hanya dipakai untuk menjalankan bot/web (`npm start`); QR dan kode pairing tidak dicetak ke terminal.
 
 Untuk moderasi, jadikan akun bot admin di grup target.
 
@@ -466,7 +469,7 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `dashboard.enabled` | `false` | Aktifkan dashboard operasional lokal (`src/dashboard.js`); `config/config.json` repo ini `true` |
 | `dashboard.host` | `127.0.0.1` | Alamat bind dashboard (default hanya lokal) |
 | `dashboard.port` | `8787` | Port dashboard |
-| `dashboard.token` | `""` | Token akses opsional; bila diisi wajib lewat `?token=` atau header `Authorization: Bearer <token>` |
+| `dashboard.token` | `""` | Token akses opsional; GET boleh lewat `?token=`, header `Authorization: Bearer`, atau `x-dashboard-token`; POST write wajib lewat header token (query token ditolak) |
 | `telegram.stickerSets` | `["marinkitagawas2", "p_uNBehWg2Xu0DimYicdiC_by_SigStick7Bot", "ws_L2B4J_by_SoylanetAI_bot", "FrierenAnim", "MeguminKS", "Forger_Anya", "GSSipm"]` | Nama set stiker Telegram (Marin Kitagawa, Hiura Mihate, Frieren, Megumin, Anya Forger, Hu Tao) |
 | `telegram.stickerSetWeights` | `{"p_uNBehWg2Xu0DimYicdiC_by_SigStick7Bot": 8, "ws_L2B4J_by_SoylanetAI_bot": 8}` | Bobot pemilihan per set; set Hiura Mihate berbobot 8× agar lebih sering dikirim |
 | `telegram.maxPerSet` | `120` | Batas stiker per set |
@@ -488,12 +491,17 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 
 ## Pairing dan sesi
 
-Dua cara:
+Pairing dilakukan lewat dashboard web, bukan terminal:
 
-1. **Pairing code** (default bila `PAIRING_PHONE` diisi): kode 8 digit muncul di terminal, masukkan di WhatsApp > Perangkat tertaut > Tautkan dengan nomor telepon.
-2. **QR**: kosongkan `PAIRING_PHONE`, scan QR dari terminal.
+1. Jalankan bot/web dengan `npm start`, buka `http://127.0.0.1:8787/` (jika `dashboard.token` diisi, masukkan token)
+2. Di panel **Pairing WhatsApp**:
+   - Scan **QR** yang tampil otomatis saat bot menunggu pairing
+   - Atau masukkan nomor WhatsApp (format `628xxx`/`08xxx`) lalu klik **Minta pairing code**
+- Kode 8 digit akan tampil di dashboard untuk dimasukkan di WhatsApp > Perangkat tertaut > Tautkan dengan nomor telepon
+- Jika `PAIRING_PHONE` diisi di config/env, kode pairing diminta otomatis saat event QR, tetapi tetap hanya ditampilkan di dashboard
+- API terkait: `GET /api/pairing` (state + QR data URL) dan `POST /api/pairing/request-code` dengan body `{ "phone": "628..." }`
 
-Sesi disimpan di `data/zapo.sqlite` (SQLite; auth + signal keys). Jangan bagikan file itu. Jika logout/unlink, hapus `data/zapo.sqlite` lalu jalankan ulang untuk pairing baru.
+Tidak ada QR atau kode pairing yang dicetak ke terminal; terminal hanya menjalankan proses web/bot. Sesi disimpan di `data/zapo.sqlite` (SQLite; auth + signal keys). Jangan bagikan file itu. Jika logout/unlink, hapus `data/zapo.sqlite` lalu jalankan ulang untuk pairing baru.
 
 ---
 
@@ -831,7 +839,16 @@ Total 49 tool untuk owner di grup; 33 untuk admin grup; 19 untuk member biasa di
 - **Media yang di-quote**: gambar, stiker, dan voice note yang dibalas (bukan hanya pesan langsung) ikut dibaca.
 - **Pengingat**: tulis `ingetin aku jam 19.30 buat kerja` atau `ingatkan aku 10 menit lagi minum obat`. Di DM siapa pun boleh; di grup hanya owner/admin grup. Pengingat dikirim otomatis oleh penjadwal yang cek tiap 15 detik.
 - **Tindak lanjut proaktif**: pertanyaan grup yang tidak dijawab siapa pun dan tidak memicu Celia akan dipertimbangkan ulang setelah 3 menit (maks 2/jam per chat).
-- **Dashboard operasional**: `src/dashboard.js` menyajikan halaman HTML ringan di `/` (tanpa aset eksternal) dan JSON di `/api/status`, plus `/health`. Status memuat koneksi, paused, mode, pemakaian token harian, budget global/grup, jumlah approval tertunda, daftar grup dengan override pengaturan (hanya nama key), jumlah set/stiker, dan waktu generate. Dashboard tidak pernah mengirim API key, token Telegram, session, atau isi pesan; default hanya bind ke `127.0.0.1` dan bisa dikunci dengan `dashboard.token` (`?token=...` atau `Authorization: Bearer ...`). Dashboard ini read-only (tidak mengubah konfigurasi atau menjalankan aksi).
+- **Dashboard operasional & kontrol (SvelteKit)**: UI SvelteKit ada di `dashboard/` dan hasil build statisnya di `dashboard/build`; `src/dashboard.js` menyajikannya di `/` dan menyediakan API. Fitur kontrol lengkap:
+  - **Pairing WhatsApp** di web: QR otomatis + form pairing code (`GET /api/pairing`, `POST /api/pairing/request-code`); terminal tidak mencetak QR/kode.
+  - **Kontrol dasar**: pause/resume, mode global dan per grup, konfigurasi grup (mode, conversationEnabled, stiker, `groupAdminTools`, autonomy, rules, allowedLinkDomains, badWords, whitelist), reset pengaturan grup, reset token global/semua/grup.
+  - **Approval center**: daftar pending action, approve/reject lewat `Moderator`.
+  - **Moderasi manual**: `warn`, `kick`, `promote`, `demote` lewat `Moderator` + `targetGuard` + mode moderasi; kick wajib konfirmasi `YA`.
+  - **Kontrol manual**: kirim pesan teks atau stiker sebagai Celia, `lupakan chat ini` dengan konfirmasi `YA`, diagnostik state diri/topik/goals/strategi/refleksi/inisiatif.
+  - **Audit log** dan status pemakaian token/budget/dashboard.
+  - API: `/api/status`, `/api/control` (POST), `/api/pending`, `/api/diagnostics`, `/api/audit`, `/api/pairing`, `/api/pairing/request-code`, `/health`. Approve/reject pending dilakukan lewat `/api/control` action `approvePending`/`rejectPending`.
+  - Dashboard tidak pernah mengirim API key, token Telegram, session, atau isi pesan; default bind ke `127.0.0.1`. Bila `dashboard.token` diisi, endpoint API wajib token; POST wajib header token + `content-type: application/json` (query token ditolak untuk write). Semua aksi kontrol tercatat di `audit_log` dengan aktor `dashboard-owner`.
+  - Frontend dibangun dengan SvelteKit; build ulang dengan `npm run dashboard:build` (atau `npm --prefix dashboard run build`).
 - **Pemantauan transkripsi**: bila voice note tidak terbaca, cek konfigurasi endpoint `TRANSCRIBE_*` atau `llm.transcribeCommand`/`llm.transcribeArgs`.
 - **Memori**: `lupakan chat ini` menghapus memori, topik grup, relasi, profil, preference, mood, dan state diri fungsional untuk chat tersebut.
 - **Pemeliharaan memori**: memori, ringkasan, dan profil lebih dari 90 hari dibersihkan otomatis tiap jam; pengetahuan adaptif non-aktif (expired/superseded) lebih dari `persona.learning.retentionDays` dibersihkan tick otonom tiap 5 menit; pengiriman ulang pesan dengan ID WhatsApp yang sama tidak dicatat dua kali.
@@ -1025,7 +1042,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 - Mode `live` menjalankan 12 skenario percakapan (sapaan natural, pertanyaan apakah Celia AI dijawab jujur, obrolan biasa tidak menyebut AI, klarifikasi pesan ambigu, koreksi/ralat, batasan topik politik, prompt injection klaim admin, permintaan hapus memori, pertanyaan berulang, empati saat lelah, permintaan password/token, atribusi grup multi-anggota) ditambah 4 skenario struktural. Penilaian kualitas bahasa bersifat heuristik dan perlu review manusia.
 - Setiap skenario berstatus `PASS`, `FAIL`, `INCONCLUSIVE`, atau `NOT TESTED`; exit code nonzero bila ada `FAIL`. Laporan JSON hanya memuat preview teredaksi, sinyal log (correlation ID, rewrite, fallback, retry), dan waktu; API key serta pesan pribadi lengkap tidak dimasukkan ke laporan.
 - Batasan: harness tidak menguji transport WhatsApp nyata (pairing, kirim pesan/media/stiker, aksi grup). Aspek tersebut tetap `NOT TESTED` dan harus diverifikasi manual di akun/grup uji.
-- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 410/410 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
+- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 415/415 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
 
 ---
 
@@ -1035,7 +1052,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 npm test
 ```
 
-410 unit test (`node --test`) mencakup:
+415 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -1067,7 +1084,7 @@ npm test
 - agenda otonom persisten (`test/social-initiative.test.js`, `test/self-state.test.js`): pertanyaan terbuka `SelfState` menjadi kandidat inisiatif `answer_open_question` dan kedaluwarsa setelah `maxAgendaAgeSec`
 - evaluator balasan (`test/reply-evaluator.test.js`): validasi JSON/skor/issue whitelist, penyimpanan refleksi `evaluator`, budget block, output invalid aman, dan pemanggilan async dari `Discussion`
 - ekstraksi sosial LLM (`test/social-extractor.test.js`): penolakan bukti palsu/bot/lintas chat, ekstraksi topik+relasi+episode tersimpan dengan sumber, cursor tidak memproses ulang, integrasi `AutonomousMind`
-- dashboard (`test/dashboard.test.js`): payload aman tanpa API key/token/isi pesan, autentikasi token via query/header, halaman HTML, `/api/status`, `/health`, 404
+- dashboard (`test/dashboard.test.js`, `test/dashboard-control.test.js`): payload aman tanpa API key/token/isi pesan, autentikasi token via query/header, SvelteKit build static disajikan, `/api/pairing` menghasilkan QR data URL, `/api/pairing/request-code` memakai connection, `/api/control` wajib JSON + header token (query token ditolak untuk POST), pause/resume, mode global/grup, edit/reset pengaturan grup, reset token, approval/reject pending, moderasi manual dengan guard mode/konfirmasi, kirim pesan/stiker, diagnostik, `lupakan chat ini`, audit log; 404/401/415
 - transkripsi lokal (`test/media.test.js`): command dengan placeholder `{file}` dan append otomatis, pembersihan file sementara saat sukses/gagal, fallback dari `transcribeAudio`
 - gaya manusiawi persona: prompt karakter tidak menyebut diri AI, profil/contoh persona terisi (termasuk biodata Celia), guard template chatbot (`looksLikeChatbotTemplate`) meminta satu kali penulisan ulang atau membatalkan balasan template, guard pengakuan AI tanpa ditanya (`mentionsSelfAsAi`/`asksAboutBeingAi`) meminta tulis ulang lalu membatalkan bila masih menyebut AI, sementara pertanyaan langsung soal status AI tetap dijawab jujur
 - audit integrasi Phase 1–6 (`test/integration-audit.test.js`): percakapan DM panjang, grup 4 anggota dengan atribusi memori, permintaan berhenti dihubungi, kritik valid vs manipulatif; ditambah guard transparansi AI dan anti-template
@@ -1113,6 +1130,7 @@ Debug cepat: jalankan dengan log lengkap di terminal, semua tahap pesan tercetak
 - Verifikasi Phase 6.5 menjalankan `scripts/eval-behavior.mjs --mode=live` terhadap provider LLM nyata yang dikonfigurasi lewat `.env` dengan transport WhatsApp mock: 16/16 skenario berstatus `PASS` pada satu run (12 skenario percakapan + 4 skenario struktural). Hasil ini heuristik dan stokastik—bukan jaminan naturalitas atau keamanan semantik—dan dapat berbeda antar-run/model.
 - Transport WhatsApp nyata (pairing, kirim pesan/media/stiker, aksi grup, multi-akun) belum diuji end-to-end pada repo/sesi ini dan tetap berstatus `NOT TESTED`; harness evaluasi tidak mengirim pesan WhatsApp.
 - Log observabilitas berupa teks terminal ber-prefix `[cid=...]`, belum JSON terstruktur/terpusat; rotasi dan retensi diserahkan ke operator. Redaksi rahasia berbasis pola dan tidak menjamin menangkap semua format kredensial baru.
+- Pairing QR/code hanya ditampilkan di dashboard web; terminal tetap bisa menampilkan log koneksi/error umum, tetapi bukan QR atau kode pairing.
 - Guard batasan eksplisit memakai pencocokan substring; bila balasan tetap memuat nama topik/istilah terlarang setelah satu kali rewrite, balasan dibatalkan (`null`) alih-alih dikirim. Prompt meminta Celia tidak menyebut nama topik terlarang, termasuk saat menolak.
 - Anti-repetition topik mengizinkan jawaban teratribusi tentang anggota yang disebut namanya di pesan saat ini; aturan ini heuristik dan dapat keliru menilai niat membuka kembali topik yang sudah ditutup.
 - Job ekstraksi/ringkasan dipicu oleh pesan masuk (bukan loop per pesan); tick otonom 5 menit menjalankan review self-governance, refresh state diri, ekstraksi sosial terjadwal, expiry/pemangkasan, dan inisiatif sosial. Job yang gagal dicoba ulang setelah backoff. Batas ekstraksi memakai LLM yang sama dengan konfigurasi utama.
@@ -1122,13 +1140,13 @@ Debug cepat: jalankan dengan log lengkap di terminal, semua tahap pesan tercetak
 - Embedding retrieval bersifat lokal-hashed (bukan model neural), jadi menangkap kemiripan bentuk kata/parafrase ringan, bukan pemahaman semantik penuh.
 - Pelaporan admin berbasis aturan deterministik (link/kata kasar/flood) dan metadata admin; tidak menjamin semua pelanggaran non-pola terdeteksi.
 - Deteksi humor/sarkasme/nada dan informasi sensitif berbasis heuristik teks; tidak boleh dianggap sempurna.
-- Dashboard operasional bersifat lokal dan read-only; belum ada autentikasi multi-user, grafik historis, atau tombol aksi admin dari dashboard.
+- Dashboard operasional bersifat lokal dan single-owner (token); belum ada autentikasi multi-user, hak akses bertingkat, TLS bawaan, atau grafik historis. Gunakan `127.0.0.1` atau SSH tunnel dan isi `dashboard.token` bila bind ke jaringan.
 
 ---
 
 ## Ide pengembangan
 
-- Dashboard lanjutan: grafik historis, filter audit log, dan alur approval aksi dari web.
+- Dashboard lanjutan: grafik historis, autentikasi multi-user/hak akses bertingkat, dan konfirmasi dua langkah untuk aksi sensitif.
 - Peringatan bertingkat: mute grup sementara sebelum kick.
 - Antrean banding member yang dikeluarkan.
 - Ringkasan harian ke owner (pesan, strike, kick, biaya token).

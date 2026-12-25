@@ -1,7 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import P from 'pino'
-import qrcode from 'qrcode-terminal'
 import { createStore, WaClient } from 'zapo-js'
 import { createSqliteStore } from '@zapo-js/store-sqlite'
 import { log, warn } from './log.js'
@@ -43,8 +42,14 @@ async function createPersistentStore(databasePath, logger) {
   })
 }
 
+function prettyPairingCode(code) {
+  return String(code || '').replace(/[^0-9A-Za-z-]/g, '')
+}
+
 /**
  * Membuat koneksi WhatsApp memakai zapo-js.
+ * Pairing QR dan pairing code diproses lewat state yang dibaca dashboard web;
+ * tidak ada QR/kode yang dicetak ke terminal.
  * connect() harus dipanggil untuk mulai terhubung; client yang sama bisa
  * dipakai lagi untuk reconnect setelah koneksi tertutup.
  */
@@ -52,7 +57,6 @@ export async function createWhatsAppConnection({
   databasePath,
   sessionId = 'celia',
   pairingPhone = '',
-  qrTerminal = true,
   onMessage,
   onOpen,
   onClose
@@ -70,58 +74,120 @@ export async function createWhatsAppConnection({
     logger
   )
 
-  const phone = normalizePhone(pairingPhone)
+  let pairingPhoneValue = normalizePhone(pairingPhone)
   let pairingRequested = false
-  let qrShown = false
+  const pairing = {
+    status: 'starting',
+    qr: null,
+    pairingCode: null,
+    pairingPhone: pairingPhoneValue || null,
+    lastError: null,
+    updatedAt: Date.now()
+  }
 
-  const requestPairing = async () => {
-    if (!phone || pairingRequested) return
+  const snapshot = () => ({ ...pairing })
+
+  const updatePairing = (patch) => {
+    Object.assign(pairing, patch, { updatedAt: Date.now() })
+    return snapshot()
+  }
+
+  const requestPairingCode = async (inputPhone = '') => {
+    const phone = normalizePhone(inputPhone || pairingPhoneValue)
+    if (!phone) {
+      throw new Error('Nomor telepon wajib diisi untuk meminta pairing code.')
+    }
+    pairingPhoneValue = phone
+    if (pairingRequested) {
+      // Tetap kembalikan state terakhir bila permintaan sedang diproses.
+      return snapshot()
+    }
     pairingRequested = true
     try {
       const code = await client.auth.requestPairingCode(phone)
-      const pretty = code?.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code
-      log(`Kode pairing sementara (masukkan di WhatsApp > Perangkat tertaut): ${String(pretty || '').replace(/[^0-9A-Za-z-]/g, '')}`)
-      log('Buka WhatsApp > Perangkat tertaut > Tautkan dengan nomor telepon, lalu masukkan kode di atas.')
+      const formatted = prettyPairingCode(
+        code?.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code
+      )
+      if (!formatted) throw new Error('Provider tidak mengembalikan pairing code.')
+      updatePairing({
+        status: 'waiting_pairing_code',
+        qr: null,
+        pairingCode: formatted,
+        pairingPhone: phone,
+        lastError: null
+      })
+      return snapshot()
     } catch (e) {
       pairingRequested = false
-      warn('Gagal meminta kode pairing:', safeError(e))
+      updatePairing({
+        lastError: safeError(e)
+      })
+      throw e
     }
   }
 
   client.on('auth_qr', ({ qr }) => {
-    if (phone) {
-      void requestPairing()
+    // Bila nomor pairing sudah dikonfigurasi, otomatis minta kode pairing,
+    // tetapi tampilkan hasilnya hanya di dashboard.
+    if (pairingPhoneValue && !pairing.pairingCode) {
+      void requestPairingCode(pairingPhoneValue).catch((e) =>
+        updatePairing({ lastError: safeError(e) })
+      )
       return
     }
-    if (qrShown) return
-    qrShown = true
-    if (qrTerminal) {
-      log('Scan QR berikut dengan WhatsApp (Perangkat tertaut > Tautkan perangkat):')
-      qrcode.generate(qr, { small: true })
+    if (pairing.status === 'waiting_pairing_code') {
+      // QR tetap diperbarui, tetapi status kode pairing dipertahankan.
+      updatePairing({ qr })
+      return
     }
+    updatePairing({
+      status: 'waiting_scan',
+      qr,
+      pairingCode: null,
+      lastError: null
+    })
   })
 
-  client.on('auth_pairing_required', ({ forceManual }) => {
-    if (!phone) return
-    if (forceManual) pairingRequested = false
-    void requestPairing()
+  client.on('auth_pairing_required', () => {
+    if (pairingPhoneValue && !pairing.pairingCode) {
+      void requestPairingCode(pairingPhoneValue).catch((e) =>
+        updatePairing({ lastError: safeError(e) })
+      )
+    }
   })
 
   client.on('auth_paired', ({ credentials }) => {
     pairingRequested = false
-    log(`WhatsApp berhasil dipasangkan${credentials?.meJid ? ` sebagai ${credentials.meJid}` : ''}.`)
+    updatePairing({
+      status: 'paired',
+      qr: null,
+      pairingCode: null,
+      pairingPhone: pairingPhoneValue || null,
+      lastError: null,
+      meJid: credentials?.meJid || null
+    })
   })
 
   client.on('connection', (event) => {
     if (event.status === 'open') {
-      log('Terhubung ke WhatsApp.')
+      updatePairing({ status: 'connected', lastError: null })
       onOpen?.()
       return
     }
     const loggedOut = Boolean(event.isLogout)
-    warn(
-      `Koneksi tertutup (reason ${event.reason ?? '?'}, code ${event.code ?? '?'})${loggedOut ? ' - sesi logout' : ''}`
-    )
+    updatePairing({
+      status: loggedOut ? 'logged_out' : 'disconnected',
+      qr: loggedOut ? null : pairing.qr,
+      pairingCode: loggedOut ? null : pairing.pairingCode,
+      lastError: `reason ${event.reason ?? '?'} code ${event.code ?? '?'}`
+    })
+    if (loggedOut) {
+      log('Sesi WhatsApp logout; pairing ulang lewat dashboard.')
+    } else {
+      log(
+        `Koneksi tertutup (reason ${event.reason ?? '?'}, code ${event.code ?? '?'})`
+      )
+    }
     onClose?.({ loggedOut, reason: event.reason, code: event.code })
   })
 
@@ -144,5 +210,12 @@ export async function createWhatsAppConnection({
   const connect = () => client.connect()
   const disconnect = () => client.disconnect()
 
-  return { client, connect, disconnect }
+  return {
+    client,
+    connect,
+    disconnect,
+    pairing,
+    getPairingState: snapshot,
+    requestPairingCode
+  }
 }

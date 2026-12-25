@@ -293,13 +293,16 @@ export class Moderator {
     reason,
     requestedBy = 'celia',
     source = 'agent',
-    correlationId = null
+    correlationId = null,
+    trustedOwner = false
   }) {
     const cid = cidTag(correlationId)
     const targetError = this.targetGuard(groupJid, memberJid)
     if (targetError) return { ok: false, message: `GAGAL: ${targetError}` }
 
-    const auth = await this.authorizeRequester({ groupJid, requestedBy, source })
+    const auth = trustedOwner
+      ? { ok: true, role: 'owner', trusted: true }
+      : await this.authorizeRequester({ groupJid, requestedBy, source })
     if (!auth.ok) {
       return this.#denyRequest({ groupJid, memberJid, action, reason, requestedBy, role: auth.role })
     }
@@ -347,7 +350,8 @@ export class Moderator {
       action,
       reason,
       requestedBy,
-      source
+      source,
+      trustedOwner
     })
   }
 
@@ -358,19 +362,22 @@ export class Moderator {
     reason,
     requestedBy = 'celia',
     pendingId = null,
-    source = 'agent'
+    source = 'agent',
+    trustedOwner = false
   }) {
     const targetError = this.targetGuard(groupJid, memberJid)
     if (targetError) return { ok: false, message: `GAGAL: ${targetError}` }
 
-    const auth = await this.authorizeRequester({ groupJid, requestedBy, source })
+    const auth = trustedOwner
+      ? { ok: true, role: 'owner', trusted: true }
+      : await this.authorizeRequester({ groupJid, requestedBy, source })
     if (!auth.ok) {
       return this.#denyRequest({ groupJid, memberJid, action, reason, requestedBy, role: auth.role })
     }
 
     const auditActor = source === 'auto' ? 'celia' : requestedBy || 'unknown'
     const mode = this.getMode(groupJid)
-    if (mode !== 'auto') {
+    if (!trustedOwner && mode !== 'auto') {
       this.store.audit({
         groupJid,
         actor: auditActor,
@@ -461,6 +468,79 @@ export class Moderator {
     }
 
     return { ok: false, message: `Aksi tidak dikenal: ${action}` }
+  }
+
+  /**
+   * Aksi admin yang dimulai dari dashboard owner (token sudah terverifikasi).
+   * Tetap menghormati mode moderasi dan targetGuard.
+   */
+  async ownerAction({
+    groupJid,
+    memberJid,
+    action,
+    reason,
+    correlationId = null,
+    actor = 'dashboard-owner'
+  }) {
+    if (!['kick', 'promote', 'demote'].includes(action)) {
+      return { ok: false, message: `Aksi tidak dikenal: ${action}` }
+    }
+    return this.requestAction({
+      groupJid,
+      memberJid,
+      action,
+      reason: String(reason || '').slice(0, 200) || `diminta lewat dashboard oleh ${actor}`,
+      requestedBy: actor,
+      source: 'agent',
+      correlationId,
+      trustedOwner: true
+    })
+  }
+
+  /**
+   * Setujui aksi pending (mode approve) lalu eksekusi lewat jalur terotorisasi owner.
+   */
+  async approvePending({ pendingId, actor = 'dashboard-owner' }) {
+    const pending = this.store.getPending?.(Number(pendingId))
+    if (!pending || pending.status !== 'pending') {
+      return { ok: false, message: 'GAGAL: permintaan persetujuan tidak ditemukan atau sudah selesai.' }
+    }
+    this.store.audit?.({
+      groupJid: pending.group_jid,
+      actor,
+      action: `approve-${pending.action}`,
+      target: pending.member_jid,
+      detail: `#${pending.id} ${pending.reason || ''}`.slice(0, 300)
+    })
+    return this.execute({
+      groupJid: pending.group_jid,
+      memberJid: pending.member_jid,
+      action: pending.action,
+      reason: pending.reason || 'disetujui lewat dashboard',
+      requestedBy: actor,
+      pendingId: pending.id,
+      trustedOwner: true
+    })
+  }
+
+  /** Tolak aksi pending tanpa mengeksekusi apa pun. */
+  async rejectPending({ pendingId, actor = 'dashboard-owner', note = null }) {
+    const pending = this.store.getPending?.(Number(pendingId))
+    if (!pending || pending.status !== 'pending') {
+      return { ok: false, message: 'GAGAL: permintaan persetujuan tidak ditemukan atau sudah selesai.' }
+    }
+    const changed = this.store.resolvePending?.(pending.id, 'rejected') || 0
+    this.store.audit?.({
+      groupJid: pending.group_jid,
+      actor,
+      action: `reject-${pending.action}`,
+      target: pending.member_jid,
+      detail: `#${pending.id} ${note || pending.reason || ''}`.slice(0, 300)
+    })
+    return {
+      ok: changed > 0,
+      message: changed > 0 ? `Permintaan #${pending.id} ditolak.` : 'GAGAL: permintaan tidak dapat ditolak.'
+    }
   }
 
   async notifyOwners(text) {

@@ -2467,6 +2467,24 @@ export class Store {
     }
   }
 
+  /** Hapus catatan pemakaian token (semua bila filter kosong). */
+  clearUsage({ day = null, chatJid = null } = {}) {
+    const where = []
+    const params = []
+    if (day) {
+      where.push('day = ?')
+      params.push(String(day))
+    }
+    if (chatJid) {
+      where.push('chat_jid = ?')
+      params.push(String(chatJid))
+    }
+    const sql = where.length
+      ? `DELETE FROM llm_usage WHERE ${where.join(' AND ')}`
+      : 'DELETE FROM llm_usage'
+    return Number(this.db.prepare(sql).run(...params).changes)
+  }
+
   // ---------- pengingat ----------
 
   createReminder({ chatJid, senderJid, note, remindAt, at = nowSec() }) {

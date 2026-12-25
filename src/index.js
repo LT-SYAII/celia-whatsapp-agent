@@ -937,6 +937,11 @@ async function main() {
         groupSettings,
         stickerLibrary,
         moderator,
+        discussion,
+        wa,
+        mood,
+        pairingProvider: () => connection?.getPairingState?.() || null,
+        connectionProvider: () => connection,
         statusProvider: () => ({
           connected: Boolean(connection?.client?.getState?.().connected),
           botJid: wa?.botJid || null

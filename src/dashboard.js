@@ -1,15 +1,24 @@
 /**
- * Dashboard operasional ringan (HTTP lokal, tanpa dependensi eksternal).
+ * Dashboard operasional dan kontrol Celia (HTTP lokal + SvelteKit static UI).
  *
- * Aman secara default:
- * - hanya bind ke 127.0.0.1 kecuali diubah di config;
- * - tidak mengirim API key, token Telegram, atau isi pesan chat;
- * - bisa dikunci dengan `dashboard.token` (query `?token=` atau header
- *   `Authorization: Bearer <token>` / `x-dashboard-token`).
+ * Keamanan default:
+ * - bind ke 127.0.0.1 kecuali diubah di config;
+ * - semua endpoint `/api/*` dan `/health` memerlukan `dashboard.token` bila diisi
+ *   (header `Authorization: Bearer`, `x-dashboard-token`, atau `?token=` untuk GET);
+ * - POST wajib `content-type: application/json` dan token lewat header;
+ * - tidak pernah mengirim API key, token Telegram, session, atau isi pesan chat;
+ * - semua aksi kontrol lewat `src/dashboard-control.js` (validasi + audit_log).
  */
 
+import fs from 'node:fs'
+import path from 'node:path'
 import http from 'node:http'
+import { fileURLToPath } from 'node:url'
+import crypto from 'node:crypto'
+import QRCode from 'qrcode'
 import { cleanText } from './social/text.js'
+import { safeError } from './observability.js'
+import { createDashboardControl } from './dashboard-control.js'
 
 export const DEFAULT_DASHBOARD = Object.freeze({
   enabled: false,
@@ -18,23 +27,38 @@ export const DEFAULT_DASHBOARD = Object.freeze({
   token: ''
 })
 
-function json(res, status, payload) {
+const DEFAULT_STATIC_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  'dashboard',
+  'build'
+)
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.map': 'application/json; charset=utf-8'
+}
+
+function json(res, status, payload, { head = false } = {}) {
   const body = JSON.stringify(payload)
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
     'content-length': Buffer.byteLength(body)
   })
-  res.end(body)
-}
-
-function html(res, status, body) {
-  res.writeHead(status, {
-    'content-type': 'text/html; charset=utf-8',
-    'cache-control': 'no-store',
-    'content-length': Buffer.byteLength(body)
-  })
-  res.end(body)
+  res.end(head ? undefined : body)
 }
 
 function safeCall(fn, fallback) {
@@ -53,6 +77,50 @@ function readToken(req, url) {
   return cleanText(url.searchParams.get('token') || '')
 }
 
+function tokensEqual(provided, expected) {
+  const a = Buffer.from(String(provided || ''))
+  const b = Buffer.from(String(expected || ''))
+  if (a.length !== b.length) return false
+  try {
+    return crypto.timingSafeEqual(a, b)
+  } catch {
+    return false
+  }
+}
+
+function knownChats({ store = null, groupSettings = null } = {}) {
+  const customRows = safeCall(() => groupSettings?.list?.() || [], [])
+  const customSet = new Set(customRows.map((row) => row.chatJid).filter(Boolean))
+  const ids = new Set(customSet)
+  for (const jid of safeCall(() => store?.listRecentChatJids?.(0, 100) || [], [])) {
+    if (jid) ids.add(jid)
+  }
+  return [...ids].filter(Boolean).slice(0, 100).map((chatJid) => {
+    const effective = groupSettings?.get
+      ? safeCall(() => groupSettings.get(chatJid), null)
+      : null
+    return {
+      chatJid,
+      isGroup: String(chatJid).endsWith('@g.us'),
+      hasCustomSettings: customSet.has(chatJid),
+      effective: effective
+        ? {
+            mode: effective.mode,
+            conversationEnabled: effective.conversationEnabled,
+            stickerOnEveryReply: effective.stickerOnEveryReply,
+            stickerReplyToSticker: effective.stickerReplyToSticker,
+            groupAdminTools: effective.groupAdminTools,
+            autonomy: effective.autonomy || null,
+            rules: effective.rules || null,
+            allowedLinkDomains: effective.allowedLinkDomains || [],
+            badWords: effective.badWords || [],
+            whitelist: effective.whitelist || []
+          }
+        : null
+    }
+  })
+}
+
 /**
  * Data status aman untuk ditampilkan di dashboard.
  * Tidak pernah memuat apiKey, token, session, atau isi pesan.
@@ -65,6 +133,7 @@ export function buildStatusPayload({
   stickerLibrary = null,
   moderator = null,
   statusProvider = null,
+  pairingProvider = null,
   now = () => Date.now()
 } = {}) {
   const generatedAt = new Date(now()).toISOString()
@@ -81,7 +150,24 @@ export function buildStatusPayload({
   )
   const groupList = safeCall(() => groupSettings?.list?.() || [], [])
   const live = safeCall(() => statusProvider?.() || {}, {})
-  const stickerIndex = safeCall(() => stickerLibrary?.refresh?.() || stickerLibrary?.index || null, null)
+  const stickerIndex = safeCall(
+    () => stickerLibrary?.refresh?.() || stickerLibrary?.index || null,
+    null
+  )
+  const pairingRaw = safeCall(
+    () => pairingProvider?.() || live?.pairing || null,
+    null
+  )
+  const pairing = pairingRaw
+    ? {
+        status: pairingRaw.status || 'unknown',
+        hasQr: Boolean(pairingRaw.qr),
+        hasPairingCode: Boolean(pairingRaw.pairingCode),
+        pairingPhone: pairingRaw.pairingPhone || null,
+        lastError: pairingRaw.lastError || null,
+        updatedAt: pairingRaw.updatedAt || null
+      }
+    : null
 
   return {
     botName: config?.botName || 'Celia',
@@ -93,6 +179,7 @@ export function buildStatusPayload({
       connected: Boolean(live.connected),
       botJid: live.botJid || null
     },
+    pairing,
     usage: {
       day: usage.day || null,
       totalTokens: Number(usage.total || 0),
@@ -108,11 +195,12 @@ export function buildStatusPayload({
     },
     groups: {
       customSettingsCount: groupList.length,
-      settings: groupList.slice(0, 50).map((row) => ({
+      settings: groupList.slice(0, 100).map((row) => ({
         chatJid: row.chatJid,
         updatedAt: row.updatedAt || null,
         overrides: Object.keys(row.overrides || {}).sort()
-      }))
+      })),
+      knownChats: knownChats({ store, groupSettings })
     },
     stickers: {
       enabled: Boolean(stickerLibrary?.enabled),
@@ -125,79 +213,68 @@ export function buildStatusPayload({
   }
 }
 
-const PAGE_HTML = `<!doctype html>
-<html lang="id">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Celia Dashboard</title>
-<style>
-  :root { color-scheme: dark; }
-  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: #101214; color: #e8e8e8; }
-  main { max-width: 900px; margin: 0 auto; padding: 24px 16px 48px; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  p.sub { color: #9aa0a6; margin: 0 0 24px; font-size: 13px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
-  .card { background: #181b1f; border: 1px solid #262b31; border-radius: 10px; padding: 14px 16px; }
-  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #8b949e; margin: 0 0 8px; font-weight: 600; }
-  .card .big { font-size: 22px; font-weight: 650; }
-  .card .small { font-size: 12px; color: #9aa0a6; margin-top: 4px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
-  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #262b31; word-break: break-all; }
-  pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; background: #181b1f; border: 1px solid #262b31; border-radius: 10px; padding: 12px; }
-  .ok { color: #6ee7b7; } .bad { color: #fca5a5; }
-  button { background: #262b31; color: #e8e8e8; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
-</style>
-</head>
-<body>
-<main>
-  <h1 id="title">Celia Dashboard</h1>
-  <p class="sub" id="generated">memuat status…</p>
-  <div class="grid" id="cards"></div>
-  <div class="card" style="margin-top:12px">
-    <h2>Resource &amp; grup</h2>
-    <div id="details"></div>
-  </div>
-  <div class="card" style="margin-top:12px">
-    <h2>JSON status</h2>
-    <button id="refresh">Refresh sekarang</button>
-    <pre id="raw"></pre>
-  </div>
-</main>
-<script>
-const params = new URLSearchParams(location.search)
-const token = params.get('token') || ''
-function esc(v) { return String(v == null ? '' : v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])) }
-function card(title, big, small) { return '<div class="card"><h2>' + esc(title) + '</h2><div class="big">' + esc(big) + '</div><div class="small">' + esc(small || '') + '</div></div>' }
-async function load() {
-  const query = token ? ('?token=' + encodeURIComponent(token)) : ''
-  const res = await fetch('/api/status' + query, { cache: 'no-store' })
-  if (!res.ok) {
-    document.getElementById('generated').textContent = 'Gagal memuat status: HTTP ' + res.status
+function readJsonBody(req, { limit = 256 * 1024 } = {}) {
+  return new Promise((resolve, reject) => {
+    let total = 0
+    const chunks = []
+    req.on('data', (chunk) => {
+      total += chunk.length
+      if (total > limit) {
+        reject(new Error('Body terlalu besar'))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim()
+      if (!raw) {
+        resolve({})
+        return
+      }
+      try {
+        const parsed = JSON.parse(raw)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          reject(new Error('Body harus objek JSON'))
+          return
+        }
+        resolve(parsed)
+      } catch {
+        reject(new Error('JSON tidak valid'))
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+function serveStatic(res, staticDir, pathname, { head = false } = {}) {
+  const root = path.resolve(staticDir)
+  let relative = decodeURIComponent(pathname)
+  if (relative === '/' || relative === '') relative = '/index.html'
+  const target = path.resolve(root, `.${relative}`)
+  if (target !== root && !target.startsWith(`${root}${path.sep}`)) {
+    json(res, 403, { error: 'forbidden' })
     return
   }
-  const data = await res.json()
-  document.getElementById('title').textContent = data.botName + ' Dashboard'
-  document.getElementById('generated').textContent = 'Diperbarui ' + data.generatedAt + (data.paused ? ' — PAUSED' : '')
-  document.getElementById('cards').innerHTML = [
-    card('Koneksi', data.connection.connected ? 'Terhubung' : 'Tidak terhubung', data.connection.botJid || '-'),
-    card('Token hari ini', Number(data.usage.totalTokens).toLocaleString('id-ID'), Number(data.usage.calls).toLocaleString('id-ID') + ' panggilan LLM'),
-    card('Budget', Number(data.usage.dailyTokenBudget).toLocaleString('id-ID'), 'Global / grup: ' + Number(data.usage.groupDailyTokenBudget).toLocaleString('id-ID')),
-    card('Menunggu approval', Number(data.moderation.pendingApprovals).toLocaleString('id-ID'), 'Mode: ' + data.mode),
-    card('Stiker', Number(data.stickers.total).toLocaleString('id-ID'), (data.stickers.sets || []).length + ' set'),
-    card('Grup dengan pengaturan', Number(data.groups.customSettingsCount).toLocaleString('id-ID'), data.timezone || '-')
-  ].join('')
-  const rows = (data.groups.settings || []).map(g => '<tr><td>' + esc(g.chatJid) + '</td><td>' + esc((g.overrides || []).join(', ')) + '</td></tr>').join('')
-  document.getElementById('details').innerHTML = '<table><thead><tr><th>Grup</th><th>Override</th></tr></thead><tbody>' + (rows || '<tr><td colspan="2">Belum ada pengaturan khusus</td></tr>') + '</tbody></table>'
-  document.getElementById('raw').textContent = JSON.stringify(data, null, 2)
+  let filePath = target
+  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    const fallback = path.join(root, 'index.html')
+    if ((pathname === '/' || pathname === '/index.html') && fs.existsSync(fallback)) {
+      filePath = fallback
+    } else {
+      json(res, 404, { error: 'not_found' })
+      return
+    }
+  }
+  const ext = path.extname(filePath).toLowerCase()
+  const body = fs.readFileSync(filePath)
+  res.writeHead(200, {
+    'content-type': MIME_TYPES[ext] || 'application/octet-stream',
+    'cache-control': ext === '.html' ? 'no-store' : 'public, max-age=3600',
+    'content-length': body.length
+  })
+  res.end(head ? undefined : body)
 }
-document.getElementById('refresh').addEventListener('click', load)
-load().catch(err => { document.getElementById('generated').textContent = 'Error: ' + err.message })
-setInterval(() => load().catch(() => {}), 15000)
-</script>
-</body>
-</html>
-`
 
 export function createDashboardServer({
   store = null,
@@ -206,7 +283,14 @@ export function createDashboardServer({
   groupSettings = null,
   stickerLibrary = null,
   moderator = null,
+  discussion = null,
+  wa = null,
+  mood = null,
   statusProvider = null,
+  pairingProvider = null,
+  connectionProvider = null,
+  control = null,
+  staticDir = DEFAULT_STATIC_DIR,
   now = () => Date.now()
 } = {}) {
   const settings = {
@@ -214,27 +298,112 @@ export function createDashboardServer({
     ...(config?.dashboard || {})
   }
   const token = cleanText(settings.token || process.env.DASHBOARD_TOKEN || '')
-  const authorized = (req, url) => {
+  const controller =
+    control ||
+    createDashboardControl({
+      store,
+      config,
+      groupSettings,
+      moderator,
+      discussion,
+      wa,
+      stickerLibrary,
+      mood,
+      now: () => Math.floor(now() / 1000)
+    })
+
+  const authorized = (req, url, { allowQuery = true } = {}) => {
     if (!token) return true
+    if (!allowQuery && url.searchParams.get('token')) return false
     const provided = readToken(req, url)
-    return provided.length > 0 && provided === token
+    return provided.length > 0 && tokensEqual(provided, token)
   }
 
-  return http.createServer((req, res) => {
+  async function handleRequest(req, res) {
     const url = new URL(req.url || '/', 'http://localhost')
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const isApi = url.pathname.startsWith('/api/') || url.pathname === '/health'
+    const head = req.method === 'HEAD'
+    if (isApi) {
+      const allowQuery = req.method === 'GET' || req.method === 'HEAD'
+      if (!authorized(req, url, { allowQuery })) {
+        json(res, 401, { error: 'unauthorized' }, { head })
+        return
+      }
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'POST') {
       json(res, 405, { error: 'method_not_allowed' })
       return
     }
-    if (!authorized(req, url)) {
-      json(res, 401, { error: 'unauthorized' })
+
+    if (url.pathname === '/api/pairing' && (req.method === 'GET' || head)) {
+      const pairing = safeCall(
+        () => pairingProvider?.() || statusProvider?.()?.pairing || null,
+        null
+      )
+      if (!pairing) {
+        json(res, 200, { ok: true, pairing: null }, { head })
+        return
+      }
+      let qrDataUrl = null
+      if (pairing.qr) {
+        try {
+          qrDataUrl = await QRCode.toDataURL(String(pairing.qr), {
+            width: 320,
+            margin: 2
+          })
+        } catch {
+          qrDataUrl = null
+        }
+      }
+      json(
+        res,
+        200,
+        {
+          ok: true,
+          pairing: {
+            status: pairing.status || 'unknown',
+            qrDataUrl,
+            pairingCode: pairing.pairingCode || null,
+            pairingPhone: pairing.pairingPhone || null,
+            lastError: pairing.lastError || null,
+            updatedAt: pairing.updatedAt || null,
+            meJid: pairing.meJid || null
+          }
+        },
+        { head }
+      )
       return
     }
-    if (url.pathname === '/' || url.pathname === '/index.html') {
-      html(res, 200, PAGE_HTML)
+
+    if (url.pathname === '/api/pairing/request-code' && req.method === 'POST') {
+      if (!/^application\/json/i.test(String(req.headers['content-type'] || ''))) {
+        json(res, 415, { ok: false, message: 'content-type harus application/json' })
+        return
+      }
+      const body = await readJsonBody(req)
+      const connection = safeCall(() => connectionProvider?.(), null)
+      if (!connection?.requestPairingCode) {
+        json(res, 503, { ok: false, message: 'Koneksi WhatsApp belum siap.' })
+        return
+      }
+      try {
+        const pairingState = await connection.requestPairingCode(body.phone || '')
+        json(res, 200, {
+          ok: true,
+          pairing: {
+            status: pairingState.status,
+            pairingCode: pairingState.pairingCode,
+            pairingPhone: pairingState.pairingPhone,
+            updatedAt: pairingState.updatedAt
+          }
+        })
+      } catch (error) {
+        json(res, 400, { ok: false, message: safeError(error) })
+      }
       return
     }
-    if (url.pathname === '/api/status') {
+
+    if (url.pathname === '/api/status' && (req.method === 'GET' || head)) {
       json(
         res,
         200,
@@ -246,16 +415,75 @@ export function createDashboardServer({
           stickerLibrary,
           moderator,
           statusProvider,
+          pairingProvider,
           now
-        })
+        }),
+        { head }
       )
       return
     }
-    if (url.pathname === '/health') {
-      json(res, 200, { ok: true })
+
+    if (url.pathname === '/api/control' && req.method === 'POST') {
+      if (!/^application\/json/i.test(String(req.headers['content-type'] || ''))) {
+        json(res, 415, { ok: false, message: 'content-type harus application/json' })
+        return
+      }
+      const body = await readJsonBody(req)
+      const { action, ...payload } = body
+      if (!action || typeof action !== 'string') {
+        json(res, 400, { ok: false, message: 'action wajib diisi' })
+        return
+      }
+      const result = await controller.handleAction(action, payload, {
+        actor: 'dashboard-owner'
+      })
+      json(res, result?.ok === false ? 400 : 200, result)
       return
     }
+
+    if (url.pathname === '/api/pending' && (req.method === 'GET' || head)) {
+      json(res, 200, controller.listPending(), { head })
+      return
+    }
+
+    if (url.pathname === '/api/diagnostics' && (req.method === 'GET' || head)) {
+      try {
+        const chatJid = url.searchParams.get('chatJid')
+        const result = controller.getDiagnostics({ chatJid })
+        json(res, 200, result, { head })
+      } catch (error) {
+        json(res, 400, { ok: false, message: safeError(error) }, { head })
+      }
+      return
+    }
+
+    if (url.pathname === '/api/audit' && (req.method === 'GET' || head)) {
+      const limit = Number(url.searchParams.get('limit') || 50)
+      json(res, 200, controller.getAudit({ limit }), { head })
+      return
+    }
+
+    if (url.pathname === '/health' && (req.method === 'GET' || head)) {
+      json(res, 200, { ok: true }, { head })
+      return
+    }
+
+    if (req.method === 'GET' || head) {
+      serveStatic(res, staticDir, url.pathname, { head })
+      return
+    }
+
     json(res, 404, { error: 'not_found' })
+  }
+
+  return http.createServer((req, res) => {
+    handleRequest(req, res).catch((error) => {
+      if (!res.headersSent) {
+        json(res, 500, { error: 'internal_error', message: safeError(error) })
+      } else {
+        res.end()
+      }
+    })
   })
 }
 
