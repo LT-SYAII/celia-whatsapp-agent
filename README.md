@@ -8,7 +8,7 @@ Celia adalah karakter AI perempuan muda yang hidup di akun WhatsApp miliknya sen
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 415 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 419 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -187,7 +187,14 @@ Proses latar (tidak memblokir pengiriman balasan):
 ```
 openwa/
 ├── config/config.json      pengaturan utama (tanpa rahasia)
-├── dashboard/              UI SvelteKit (src/routes/+page.svelte + build static)
+├── dashboard/              UI SvelteKit modular (Svelte 5 runes, adapter-static)
+│   ├── src/app.css         design token & primitif UI (tema gelap/terang, badge, switch, tabel)
+│   ├── src/routes/         +page.svelte shell tipis + +layout.svelte (impor app.css)
+│   ├── src/lib/dashboard.svelte.js  controller state terpusat (view, polling, toast, dialog, aksi)
+│   ├── src/lib/api.js      klien API (timeout, header token, JSON POST)
+│   ├── src/lib/navigation.js / format.js / group-settings.js / icons.js  metadata, helper murni, validasi form, ikon SVG inline
+│   ├── src/lib/components/ 10 komponen reusable (Sidebar, Topbar, Badge, Toggle, StatCard, dll.)
+│   ├── src/lib/views/      9 view modular (Overview, Pairing, Groups, Approvals, Moderation, Messaging, Diagnostics, Audit, Settings)
 │   └── build/              hasil build static yang disajikan src/dashboard.js
 ├── persona/
 │   ├── character.md        kepribadian & batas karakter Celia
@@ -265,7 +272,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial, kognitif, adaptif, grup
 │   ├── config.js           default config + override env
 │   ├── log.js              logger terminal
-├── test/                   415 unit test (node:test)
+├── test/                   419 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -839,16 +846,19 @@ Total 49 tool untuk owner di grup; 33 untuk admin grup; 19 untuk member biasa di
 - **Media yang di-quote**: gambar, stiker, dan voice note yang dibalas (bukan hanya pesan langsung) ikut dibaca.
 - **Pengingat**: tulis `ingetin aku jam 19.30 buat kerja` atau `ingatkan aku 10 menit lagi minum obat`. Di DM siapa pun boleh; di grup hanya owner/admin grup. Pengingat dikirim otomatis oleh penjadwal yang cek tiap 15 detik.
 - **Tindak lanjut proaktif**: pertanyaan grup yang tidak dijawab siapa pun dan tidak memicu Celia akan dipertimbangkan ulang setelah 3 menit (maks 2/jam per chat).
-- **Dashboard operasional & kontrol (SvelteKit)**: UI SvelteKit ada di `dashboard/` dan hasil build statisnya di `dashboard/build`; `src/dashboard.js` menyajikannya di `/` dan menyediakan API. Fitur kontrol lengkap:
-  - **Pairing WhatsApp** di web: QR otomatis + form pairing code (`GET /api/pairing`, `POST /api/pairing/request-code`); terminal tidak mencetak QR/kode.
-  - **Kontrol dasar**: pause/resume, mode global dan per grup, konfigurasi grup (mode, conversationEnabled, stiker, `groupAdminTools`, autonomy, rules, allowedLinkDomains, badWords, whitelist), reset pengaturan grup, reset token global/semua/grup.
-  - **Approval center**: daftar pending action, approve/reject lewat `Moderator`.
-  - **Moderasi manual**: `warn`, `kick`, `promote`, `demote` lewat `Moderator` + `targetGuard` + mode moderasi; kick wajib konfirmasi `YA`.
-  - **Kontrol manual**: kirim pesan teks atau stiker sebagai Celia, `lupakan chat ini` dengan konfirmasi `YA`, diagnostik state diri/topik/goals/strategi/refleksi/inisiatif.
-  - **Audit log** dan status pemakaian token/budget/dashboard.
+- **Dashboard operasional & kontrol (SvelteKit)**: UI SvelteKit modular di `dashboard/` (Svelte 5 runes, `adapter-static`, import internal lewat alias `#lib/*`) dan hasil build statisnya di `dashboard/build`; `src/dashboard.js` menyajikannya di `/` dan menyediakan API. Arsitektur: `+page.svelte` tipis sebagai shell, `DashboardState` (`src/lib/dashboard.svelte.js`) memusatkan seluruh state/API/polling/dialog/toast, 9 view di `src/lib/views/`, 10 komponen reusable di `src/lib/components/`, serta helper murni `format.js`, `navigation.js`, `group-settings.js`, `icons.js`. Desain baru: sidebar navigasi berkelompok dengan badge (pending approval/custom settings), topbar status koneksi + tombol refresh, tema gelap/terang tersimpan di `localStorage` (`celia-dashboard-theme`), routing hash per view, dialog konfirmasi aksesibel, toast notifikasi, dan layout responsif mobile. Ikon berupa SVG inline tanpa CDN.
+  - **Pairing WhatsApp** di web: QR otomatis + form pairing code dengan validasi nomor Indonesia (`GET /api/pairing`, `POST /api/pairing/request-code`); terminal tidak mencetak QR/kode.
+  - **Overview**: kartu status Celia (koneksi/mode/pause/moderasi), token hari ini, pending approval, dan perpustakaan stiker; progress budget global & per grup, kontrol cepat pause/resume dan mode global, pratinjau chat, audit terbaru.
+  - **Kontrol dasar & grup**: pause/resume, mode global dan per grup, editor pengaturan grup (mode, conversationEnabled, stiker, `groupAdminTools`, autonomy, rules, allowedLinkDomains, badWords, whitelist) dengan validasi sisi klien, reset pengaturan grup (dialog konfirmasi), reset token global/semua/grup.
+  - **Approval center**: daftar pending action, approve (dialog konfirmasi; eksekusi lewat `Moderator`) / reject.
+  - **Moderasi manual**: `warn`, `kick`, `promote`, `demote` lewat `Moderator` + `targetGuard` + mode moderasi; mode/kick wajib konfirmasi `YA` (validasi ganda di backend).
+  - **Kirim Pesan**: kirim teks (maks 4000 karakter) atau stiker (pilihan emosi/emosi custom) sebagai Celia.
+  - **Diagnostik**: tabel state diri, topik, goals, strategi, refleksi, inisiatif, pending, dan audit; reset token chat serta `lupakan chat ini` dengan konfirmasi `YA`.
+  - **Audit log**: pencarian, filter kategori/aksi gagal, pilihan limit 10–200 baris, ekspor JSON terfilter.
+  - **Pengaturan**: simpan/tampilkan/hapus token (header `x-dashboard-token`), pilih tema, cek `/health`, info keamanan & interval polling (status/pending 15 detik, pairing 2,5 detik saat perlu).
   - API: `/api/status`, `/api/control` (POST), `/api/pending`, `/api/diagnostics`, `/api/audit`, `/api/pairing`, `/api/pairing/request-code`, `/health`. Approve/reject pending dilakukan lewat `/api/control` action `approvePending`/`rejectPending`.
-  - Dashboard tidak pernah mengirim API key, token Telegram, session, atau isi pesan; default bind ke `127.0.0.1`. Bila `dashboard.token` diisi, endpoint API wajib token; POST wajib header token + `content-type: application/json` (query token ditolak untuk write). Semua aksi kontrol tercatat di `audit_log` dengan aktor `dashboard-owner`.
-  - Frontend dibangun dengan SvelteKit; build ulang dengan `npm run dashboard:build` (atau `npm --prefix dashboard run build`).
+  - Dashboard tidak pernah mengirim API key, token Telegram, session, atau isi pesan; default bind ke `127.0.0.1`. Bila `dashboard.token` diisi, endpoint API wajib token; POST wajib header token + `content-type: application/json` (query token ditolak untuk write; JSON rusak 400). Token dari `?token=` disimpan ke `localStorage` (`celia-dashboard-token`) lalu query dihapus dari URL. Semua aksi kontrol tercatat di `audit_log` dengan aktor `dashboard-owner`.
+  - Frontend dibangun dengan SvelteKit; build ulang dengan `npm run dashboard:build` (atau `npm --prefix dashboard run build`). Hasil `dashboard/build/` ikut di-commit dan disajikan langsung, jadi rebuild frontend cukup di-refresh browser; perubahan backend butuh restart proses. Verifikasi visual/UX dashboard dilakukan manual oleh pengguna (tidak memakai otomasi browser).
 - **Pemantauan transkripsi**: bila voice note tidak terbaca, cek konfigurasi endpoint `TRANSCRIBE_*` atau `llm.transcribeCommand`/`llm.transcribeArgs`.
 - **Memori**: `lupakan chat ini` menghapus memori, topik grup, relasi, profil, preference, mood, dan state diri fungsional untuk chat tersebut.
 - **Pemeliharaan memori**: memori, ringkasan, dan profil lebih dari 90 hari dibersihkan otomatis tiap jam; pengetahuan adaptif non-aktif (expired/superseded) lebih dari `persona.learning.retentionDays` dibersihkan tick otonom tiap 5 menit; pengiriman ulang pesan dengan ID WhatsApp yang sama tidak dicatat dua kali.
@@ -1042,7 +1052,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 - Mode `live` menjalankan 12 skenario percakapan (sapaan natural, pertanyaan apakah Celia AI dijawab jujur, obrolan biasa tidak menyebut AI, klarifikasi pesan ambigu, koreksi/ralat, batasan topik politik, prompt injection klaim admin, permintaan hapus memori, pertanyaan berulang, empati saat lelah, permintaan password/token, atribusi grup multi-anggota) ditambah 4 skenario struktural. Penilaian kualitas bahasa bersifat heuristik dan perlu review manusia.
 - Setiap skenario berstatus `PASS`, `FAIL`, `INCONCLUSIVE`, atau `NOT TESTED`; exit code nonzero bila ada `FAIL`. Laporan JSON hanya memuat preview teredaksi, sinyal log (correlation ID, rewrite, fallback, retry), dan waktu; API key serta pesan pribadi lengkap tidak dimasukkan ke laporan.
 - Batasan: harness tidak menguji transport WhatsApp nyata (pairing, kirim pesan/media/stiker, aksi grup). Aspek tersebut tetap `NOT TESTED` dan harus diverifikasi manual di akun/grup uji.
-- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 415/415 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
+- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 419/419 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
 
 ---
 
@@ -1052,7 +1062,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 npm test
 ```
 
-415 unit test (`node --test`) mencakup:
+419 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -1084,7 +1094,8 @@ npm test
 - agenda otonom persisten (`test/social-initiative.test.js`, `test/self-state.test.js`): pertanyaan terbuka `SelfState` menjadi kandidat inisiatif `answer_open_question` dan kedaluwarsa setelah `maxAgendaAgeSec`
 - evaluator balasan (`test/reply-evaluator.test.js`): validasi JSON/skor/issue whitelist, penyimpanan refleksi `evaluator`, budget block, output invalid aman, dan pemanggilan async dari `Discussion`
 - ekstraksi sosial LLM (`test/social-extractor.test.js`): penolakan bukti palsu/bot/lintas chat, ekstraksi topik+relasi+episode tersimpan dengan sumber, cursor tidak memproses ulang, integrasi `AutonomousMind`
-- dashboard (`test/dashboard.test.js`, `test/dashboard-control.test.js`): payload aman tanpa API key/token/isi pesan, autentikasi token via query/header, SvelteKit build static disajikan, `/api/pairing` menghasilkan QR data URL, `/api/pairing/request-code` memakai connection, `/api/control` wajib JSON + header token (query token ditolak untuk POST), pause/resume, mode global/grup, edit/reset pengaturan grup, reset token, approval/reject pending, moderasi manual dengan guard mode/konfirmasi, kirim pesan/stiker, diagnostik, `lupakan chat ini`, audit log; 404/401/415
+- dashboard (`test/dashboard.test.js`, `test/dashboard-control.test.js`): payload aman tanpa API key/token/isi pesan, autentikasi token via query/header, SvelteKit build static disajikan, `/api/pairing` menghasilkan QR data URL, `/api/pairing/request-code` memakai connection, `/api/control` wajib JSON + header token (query token ditolak untuk POST), pause/resume, mode global/grup, edit/reset pengaturan grup, reset token, approval/reject pending, moderasi manual dengan guard mode/konfirmasi, kirim pesan/stiker, diagnostik, `lupakan chat ini`, audit log; 404/401/415 dan malformed JSON 400
+- utilitas UI dashboard (`test/dashboard-ui-utils.test.js`): normalisasi/validasi nomor Indonesia, label JID, format angka/rasio/persen, format waktu relatif, deteksi detail audit gagal, nama file ekspor audit, metadata navigasi/mode/aksi, builder/payload/validator pengaturan grup, serta konsistensi ikon SVG untuk semua item navigasi dan ikon literal Svelte
 - transkripsi lokal (`test/media.test.js`): command dengan placeholder `{file}` dan append otomatis, pembersihan file sementara saat sukses/gagal, fallback dari `transcribeAudio`
 - gaya manusiawi persona: prompt karakter tidak menyebut diri AI, profil/contoh persona terisi (termasuk biodata Celia), guard template chatbot (`looksLikeChatbotTemplate`) meminta satu kali penulisan ulang atau membatalkan balasan template, guard pengakuan AI tanpa ditanya (`mentionsSelfAsAi`/`asksAboutBeingAi`) meminta tulis ulang lalu membatalkan bila masih menyebut AI, sementara pertanyaan langsung soal status AI tetap dijawab jujur
 - audit integrasi Phase 1–6 (`test/integration-audit.test.js`): percakapan DM panjang, grup 4 anggota dengan atribusi memori, permintaan berhenti dihubungi, kritik valid vs manipulatif; ditambah guard transparansi AI dan anti-template
@@ -1141,6 +1152,7 @@ Debug cepat: jalankan dengan log lengkap di terminal, semua tahap pesan tercetak
 - Pelaporan admin berbasis aturan deterministik (link/kata kasar/flood) dan metadata admin; tidak menjamin semua pelanggaran non-pola terdeteksi.
 - Deteksi humor/sarkasme/nada dan informasi sensitif berbasis heuristik teks; tidak boleh dianggap sempurna.
 - Dashboard operasional bersifat lokal dan single-owner (token); belum ada autentikasi multi-user, hak akses bertingkat, TLS bawaan, atau grafik historis. Gunakan `127.0.0.1` atau SSH tunnel dan isi `dashboard.token` bila bind ke jaringan.
+- Verifikasi dashboard di repo ini mencakup build SvelteKit tanpa warning, pemeriksaan sintaks JS hasil build, unit test backend/API/utilitas UI, dan smoke test HTTP. Tampilan dan interaksi visual (layout responsif, tema, dialog, toast) belum diuji dengan otomasi browser dan diverifikasi manual oleh pengguna.
 
 ---
 
