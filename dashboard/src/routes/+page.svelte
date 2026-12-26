@@ -11,6 +11,7 @@
   let groupEdit = $state(null)
   let diagChat = $state('')
   let busy = $state(false)
+  let loading = $state(false)
   let error = $state('')
   let notice = $state('')
   let phoneInput = $state('')
