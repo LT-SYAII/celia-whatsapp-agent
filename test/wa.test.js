@@ -353,6 +353,14 @@ test('WA.syncGroups mengisi cache metadata dan menyimpan ringkasan grup ke store
   assert.equal(result.fetched, 2)
   assert.equal(queryAllCalls, 1)
 
+  // Sync otomatis berikutnya dalam jendela TTL dilewati; force tetap query.
+  const throttled = await wa.syncGroups()
+  assert.equal(throttled.skipped, true)
+  assert.equal(queryAllCalls, 1)
+  const forced = await wa.syncGroups({ force: true })
+  assert.equal(forced.fetched, 2)
+  assert.equal(queryAllCalls, 2)
+
   const summary = wa.getCachedGroupSummary('1203@g.us')
   assert.equal(summary.subject, 'Grup A')
   assert.equal(summary.participantCount, 2)

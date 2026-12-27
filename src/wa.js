@@ -10,6 +10,8 @@ const GROUP_TEXT_LIMITS = {
 }
 
 const GROUP_CACHE_TTL_MS = 5 * 60 * 1000
+const GROUP_SYNC_TTL_MS = 5 * 60 * 1000
+const GROUP_SYNC_RETRY_MS = 60 * 1000
 
 function groupSummaryOf(group, groupJid) {
   return {
@@ -144,6 +146,8 @@ export class WA {
     this.groupCache = new Map()
     this.lastSent = new Map()
     this.groupSync = null
+    this.lastGroupSyncAt = 0
+    this.lastGroupSyncAttemptAt = 0
     this.setClient(client)
   }
 
@@ -318,11 +322,24 @@ export class WA {
    * cache metadata + ringkasan persisten. Dipakai saat koneksi terbuka agar
    * daftar grup di dashboard tidak kosong setelah restart.
    */
-  async syncGroups() {
+  async syncGroups({ force = false } = {}) {
     if (typeof this.client?.group?.queryAllGroups !== 'function') {
       throw new Error('daftar grup tidak tersedia dari koneksi WhatsApp')
     }
     if (this.groupSync) return this.groupSync
+    const now = Date.now()
+    if (!force) {
+      if (this.lastGroupSyncAt && now - this.lastGroupSyncAt < GROUP_SYNC_TTL_MS) {
+        return { fetched: 0, skipped: true, at: this.lastGroupSyncAt }
+      }
+      if (
+        this.lastGroupSyncAttemptAt &&
+        now - this.lastGroupSyncAttemptAt < GROUP_SYNC_RETRY_MS
+      ) {
+        return { fetched: 0, skipped: true, at: this.lastGroupSyncAttemptAt }
+      }
+    }
+    this.lastGroupSyncAttemptAt = now
     const sourceClient = this.client
     this.groupSync = (async () => {
       const list = await sourceClient.group.queryAllGroups()
@@ -341,6 +358,7 @@ export class WA {
         this.#persistGroupMetadata(group, jid)
         fetched += 1
       }
+      this.lastGroupSyncAt = Date.now()
       return { fetched, at }
     })().finally(() => {
       this.groupSync = null

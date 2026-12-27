@@ -505,7 +505,7 @@ export function createDashboardControl({
         throw new Error('sinkronisasi daftar grup tidak tersedia')
       }
       try {
-        const result = await wa.syncGroups()
+        const result = await wa.syncGroups({ force: true })
         audit({ action: 'sync-groups', detail: `${result?.fetched ?? 0} grup`, actor })
         return {
           ok: true,

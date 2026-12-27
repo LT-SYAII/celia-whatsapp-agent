@@ -23,7 +23,7 @@
   <section class="card card-pad">
     <div class="select-row">
       <ChatSelector
-        app
+        {app}
         label="Chat tujuan"
         hint="Pesan manual dikirim sebagai Celia ke chat ini dan tercatat di audit log."
       />

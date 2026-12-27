@@ -396,6 +396,18 @@ test('helper persona frontend: draft, payload, validasi, dan sinkron dengan sche
   assert.equal(formatPersonaBytes(1024 * 1024 * 2), '2.0 MB')
 })
 
+test('komponen Svelte memakai shorthand {app} dan tidak mengirim prop app mentah', () => {
+  for (const file of svelteFiles(ROOT)) {
+    const source = fs.readFileSync(file, 'utf8')
+    const match = source.match(/<[A-Z][A-Za-z0-9]*\b[^>]*?\sapp(?=[\s/>])/s)
+    assert.equal(
+      match,
+      null,
+      `prop app mentah (harus {app}) di ${path.relative(ROOT, file)}`
+    )
+  }
+})
+
 test('daftar endpoint Pengaturan punya key unik method+path', () => {
   const keys = DASHBOARD_ENDPOINTS.map((row) => endpointKey(row))
   assert.equal(new Set(keys).size, keys.length)

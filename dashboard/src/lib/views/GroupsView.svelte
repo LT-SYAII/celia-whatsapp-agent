@@ -43,7 +43,7 @@
   <section class="card card-pad">
     <div class="select-row">
       <ChatSelector
-        app
+        {app}
         label="Pilih grup / chat"
         hint="Daftar berasal dari chat yang dikenal bot dan pengaturan custom yang tersimpan."
       />

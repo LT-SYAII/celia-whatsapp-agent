@@ -37,7 +37,7 @@
   <section class="card card-pad">
     <div class="select-row">
       <ChatSelector
-        app
+        {app}
         label="Grup target moderasi"
         hint="Pilih grup WhatsApp (@g.us). Backend tetap menegakkan mode, targetGuard, dan otorisasi Moderator."
       />
