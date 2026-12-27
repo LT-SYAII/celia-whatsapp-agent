@@ -413,6 +413,20 @@ export class Moderator {
 
     const cfg = this.config.moderation
 
+    if (action === 'warn') {
+      const botAdmin = await this.wa.isBotAdmin(groupJid).catch(() => false)
+      if (!botAdmin) return { ok: false, message: 'Gagal: akun bot bukan admin grup.' }
+      const total = Number(this.store.activeStrikePoints?.(groupJid, memberJid) || 0) + 1
+      await this.warn({
+        groupJid,
+        senderJid: memberJid,
+        total,
+        reason
+      })
+      if (pendingId) this.store.resolvePending(pendingId, 'approved')
+      return { ok: true, message: 'Peringatan dikirim.' }
+    }
+
     if (action === 'kick') {
       const recentKicks = this.store.countActionsSince(nowSec() - 3600, ['kick'])
       if (recentKicks >= cfg.maxActionsPerHour) {

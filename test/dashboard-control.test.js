@@ -277,6 +277,13 @@ test('dashboard control: moderasi manual menghormati mode dan konfirmasi, kirim 
       reason: 'peringatan uji'
     })
     assert.equal(warned.ok, true)
+    assert.equal(env.store.listPending().length, 2)
+    assert.equal(env.actions.some((a) => a[0] === 'send' && /peringatan/.test(String(a[2]?.text))), false)
+
+    const warnPending = env.store.listPending().find((row) => row.action === 'warn')
+    assert.ok(warnPending)
+    const approvedWarn = await env.control.handleAction('approvePending', { id: warnPending.id })
+    assert.equal(approvedWarn.ok, true)
     assert.equal(env.actions.some((a) => a[0] === 'send' && /peringatan/.test(String(a[2]?.text))), true)
 
     const sent = await env.control.handleAction('sendMessage', {
@@ -678,5 +685,66 @@ test('dashboard control: sinkronisasi daftar grup memanggil WA, audit, dan error
   } finally {
     noSyncEnv.store.close()
     fs.rmSync(noSyncEnv.dir, { recursive: true, force: true })
+  }
+})
+
+test('dashboard control: warn manual menghormati mode efektif grup (dry-run hanya audit)', async () => {
+  const dryEnv = makeEnv({ mode: 'dry-run' })
+  try {
+    const result = await dryEnv.control.handleAction('moderationAction', {
+      chatJid: GROUP,
+      memberJid: MEMBER,
+      moderationType: 'warn',
+      reason: 'uji dry-run'
+    })
+    assert.equal(result.ok, true)
+    assert.match(result.message, /dry-run/i)
+    assert.equal(dryEnv.actions.some((a) => a[0] === 'send'), false)
+    assert.equal(dryEnv.store.listPending().length, 0)
+    const row = dryEnv.store
+      .recentAudit(20)
+      .find((item) => item.action === 'dashboard-moderation-warn')
+    assert.ok(row)
+    assert.match(String(row.detail), /uji dry-run/)
+  } finally {
+    dryEnv.store.close()
+    fs.rmSync(dryEnv.dir, { recursive: true, force: true })
+  }
+
+  // Override mode per grup ke dry-run mengalahkan mode global auto.
+  const groupEnv = makeEnv({ mode: 'auto' })
+  try {
+    groupEnv.groupSettings.set(GROUP, { mode: 'dry-run' })
+    const result = await groupEnv.control.handleAction('moderationAction', {
+      chatJid: GROUP,
+      memberJid: MEMBER,
+      moderationType: 'warn',
+      reason: 'uji dry-run grup'
+    })
+    assert.equal(result.ok, true)
+    assert.match(result.message, /dry-run/i)
+    assert.equal(groupEnv.actions.some((a) => a[0] === 'send'), false)
+  } finally {
+    groupEnv.store.close()
+    fs.rmSync(groupEnv.dir, { recursive: true, force: true })
+  }
+
+  // Mode auto tetap mengirim peringatan.
+  const autoEnv = makeEnv({ mode: 'auto' })
+  try {
+    const result = await autoEnv.control.handleAction('moderationAction', {
+      chatJid: GROUP,
+      memberJid: MEMBER,
+      moderationType: 'warn',
+      reason: 'uji auto'
+    })
+    assert.equal(result.ok, true)
+    assert.equal(
+      autoEnv.actions.some((a) => a[0] === 'send' && /uji auto/.test(String(a[2]?.text))),
+      true
+    )
+  } finally {
+    autoEnv.store.close()
+    fs.rmSync(autoEnv.dir, { recursive: true, force: true })
   }
 })

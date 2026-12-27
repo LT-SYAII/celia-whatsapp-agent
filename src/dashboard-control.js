@@ -323,20 +323,47 @@ export function createDashboardControl({
         throw new Error('konfirmasi kick wajib: kirim confirm "YA"')
       }
       const cleanReason = clean(reason).slice(0, 200) || 'permintaan moderasi lewat dashboard'
+      const mode = moderator?.getMode?.(chat) || config?.mode || 'dry-run'
       let result
       if (moderationType === 'warn') {
-        if (!moderator?.warn) throw new Error('moderator tidak tersedia')
-        const botAdmin = await wa?.isBotAdmin?.(chat).catch(() => false)
-        if (!botAdmin) return { ok: false, message: 'Gagal: akun bot bukan admin grup.' }
-        const total = Number(store.activeStrikePoints?.(chat, target) || 0) + 1
-        await moderator.warn({
-          groupJid: chat,
-          senderJid: target,
-          total,
-          reason: cleanReason,
-          correlationId: `dash-${Date.now()}`
-        })
-        result = { ok: true, message: 'Peringatan dikirim.' }
+        if (mode === 'dry-run') {
+          result = {
+            ok: true,
+            message: 'Mode dry-run: peringatan hanya dicatat di audit log, tidak dikirim.'
+          }
+        } else if (mode === 'approve') {
+          const existing = store.findPending?.(chat, target, 'warn')
+          if (existing) {
+            result = {
+              ok: true,
+              message: `Menunggu persetujuan owner (#${existing.id}).`
+            }
+          } else {
+            const id = store.createPending({
+              groupJid: chat,
+              memberJid: target,
+              action: 'warn',
+              reason: cleanReason
+            })
+            result = { ok: true, message: `Menunggu persetujuan owner (#${id}).` }
+          }
+        } else {
+          if (!moderator?.warn) throw new Error('moderator tidak tersedia')
+          const botAdmin = await wa?.isBotAdmin?.(chat).catch(() => false)
+          if (!botAdmin) {
+            result = { ok: false, message: 'Gagal: akun bot bukan admin grup.' }
+          } else {
+            const total = Number(store.activeStrikePoints?.(chat, target) || 0) + 1
+            await moderator.warn({
+              groupJid: chat,
+              senderJid: target,
+              total,
+              reason: cleanReason,
+              correlationId: `dash-${Date.now()}`
+            })
+            result = { ok: true, message: 'Peringatan dikirim.' }
+          }
+        }
       } else {
         if (!moderator?.ownerAction) throw new Error('moderator tidak tersedia')
         result = await moderator.ownerAction({
