@@ -909,7 +909,7 @@ export class DashboardState {
     const result = await this.control('moderationAction', {
       chatJid: this.selectedChat,
       memberJid: this.modTarget.trim(),
-      action: this.modAction,
+      moderationType: this.modAction,
       reason: this.modReason.trim(),
       confirm: this.modConfirm.trim()
     })

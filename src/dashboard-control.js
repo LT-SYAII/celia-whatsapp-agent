@@ -311,18 +311,20 @@ export function createDashboardControl({
     },
 
     async moderationAction(
-      { chatJid, memberJid, action, reason, confirm = null },
+      { chatJid, memberJid, moderationType, reason, confirm = null },
       actor = 'dashboard-owner'
     ) {
       const chat = requireChatJid(chatJid, { groupOnly: true })
       const target = requireMemberJid(memberJid)
-      if (!MODERATION_ACTIONS.includes(action)) throw new Error('aksi moderasi tidak dikenal')
-      if (action === 'kick' && confirm !== 'YA') {
+      if (!MODERATION_ACTIONS.includes(moderationType)) {
+        throw new Error('aksi moderasi tidak dikenal')
+      }
+      if (moderationType === 'kick' && confirm !== 'YA') {
         throw new Error('konfirmasi kick wajib: kirim confirm "YA"')
       }
       const cleanReason = clean(reason).slice(0, 200) || 'permintaan moderasi lewat dashboard'
       let result
-      if (action === 'warn') {
+      if (moderationType === 'warn') {
         if (!moderator?.warn) throw new Error('moderator tidak tersedia')
         const botAdmin = await wa?.isBotAdmin?.(chat).catch(() => false)
         if (!botAdmin) return { ok: false, message: 'Gagal: akun bot bukan admin grup.' }
@@ -340,7 +342,7 @@ export function createDashboardControl({
         result = await moderator.ownerAction({
           groupJid: chat,
           memberJid: target,
-          action,
+          action: moderationType,
           reason: cleanReason,
           correlationId: `dash-${Date.now()}`,
           actor
@@ -348,7 +350,7 @@ export function createDashboardControl({
       }
       audit({
         chatJid: chat,
-        action: `moderation-${action}`,
+        action: `moderation-${moderationType}`,
         target,
         detail: result?.ok === false ? clean(result.message) : cleanReason,
         actor,

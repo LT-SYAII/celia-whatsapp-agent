@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Store } from '../src/db.js'
+import { DEFAULTS } from '../src/config.js'
 import { GroupSettings } from '../src/group-settings.js'
+import { Moderator } from '../src/moderator.js'
 import { createPersonaManager } from '../src/persona-store.js'
 import { buildStatusPayload, startDashboard } from '../src/dashboard.js'
 
@@ -760,6 +762,116 @@ test('buildStatusPayload menampilkan grup tersimpan walau tanpa riwayat chat', (
     assert.equal(row.group.botIsAdmin, true)
     assert.equal(payload.groups.groupCount, 1)
   } finally {
+    store.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+
+test('dashboard HTTP: moderationAction lewat POST /api/control menjalankan warn dan kick', async () => {
+  const { store, dir } = tempStore()
+  let dashboard = null
+  try {
+    const config = structuredClone(DEFAULTS)
+    config.mode = 'auto'
+    config.timezone = 'Asia/Jakarta'
+    config.ownerNumbers = ['6281111111111']
+    config.dashboard = {
+      enabled: true,
+      host: '127.0.0.1',
+      port: 0,
+      token: 'token-moderasi'
+    }
+    const groupSettings = new GroupSettings({ store, config })
+    const sent = []
+    const kicked = []
+    const wa = {
+      botJid: '999999999999@lid',
+      selfJids: ['999999999999@lid'],
+      isBot: (jid) => String(jid || '').startsWith('999999'),
+      sameUser: (a, b) =>
+        String(a || '').replace(/\D/g, '') === String(b || '').replace(/\D/g, ''),
+      isBotAdmin: async () => true,
+      metadata: async () => ({ subject: 'Grup Uji', participants: [] }),
+      kick: async (groupJid, memberJid) => kicked.push([groupJid, memberJid]),
+      send: async (chatJid, content) => {
+        sent.push([chatJid, content])
+        return { id: `MSG-${sent.length}` }
+      }
+    }
+    const moderator = new Moderator({
+      config,
+      store,
+      llm: { enabled: false },
+      wa,
+      groupSettings
+    })
+    dashboard = await startDashboard({
+      store,
+      config,
+      groupSettings,
+      moderator,
+      wa
+    })
+
+    const headers = {
+      'x-dashboard-token': 'token-moderasi',
+      'content-type': 'application/json'
+    }
+    const post = (body) =>
+      fetch(`${dashboard.url}/api/control`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body)
+      })
+
+    const chatJid = '120363000000000001@g.us'
+    const memberJid = '6282222222222@s.whatsapp.net'
+
+    // Payload lama (action berisi tipe moderasi) harus ditolak, bukan
+    // menimpa nama aksi moderationAction.
+    const oldPayload = await post({
+      action: 'warn',
+      chatJid,
+      memberJid,
+      reason: 'spam uji'
+    })
+    assert.equal(oldPayload.status, 400)
+    assert.match((await oldPayload.json()).message, /aksi tidak dikenal: warn/)
+
+    const warnRes = await post({
+      action: 'moderationAction',
+      chatJid,
+      memberJid,
+      moderationType: 'warn',
+      reason: 'spam uji'
+    })
+    assert.equal(warnRes.status, 200)
+    const warnData = await warnRes.json()
+    assert.equal(warnData.ok, true)
+    assert.equal(
+      sent.some(([, content]) => /spam uji/.test(String(content?.text))),
+      true
+    )
+
+    const kickRes = await post({
+      action: 'moderationAction',
+      chatJid,
+      memberJid,
+      moderationType: 'kick',
+      reason: 'spam uji',
+      confirm: 'YA'
+    })
+    assert.equal(kickRes.status, 200)
+    const kickData = await kickRes.json()
+    assert.equal(kickData.ok, true)
+    assert.deepEqual(kicked, [[chatJid, memberJid]])
+
+    const actions = store.recentAudit(30).map((row) => row.action)
+    assert.equal(actions.includes('dashboard-moderation-warn'), true)
+    assert.equal(actions.includes('dashboard-moderation-kick'), true)
+  } finally {
+    if (dashboard) await dashboard.close()
     store.close()
     fs.rmSync(dir, { recursive: true, force: true })
   }

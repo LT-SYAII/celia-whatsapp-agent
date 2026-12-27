@@ -86,7 +86,7 @@ export function createDashboardApi({ getToken = () => '', timeoutMs = 18000 } = 
       request('/api/pairing/request-code', { method: 'POST', body: { phone } }),
     getPending: () => request('/api/pending'),
     control: (action, payload = {}) =>
-      request('/api/control', { method: 'POST', body: { action, ...payload } }),
+      request('/api/control', { method: 'POST', body: { ...payload, action } }),
     getDiagnostics: (chatJid) =>
       request(`/api/diagnostics?chatJid=${encodeURIComponent(chatJid)}`),
     getGroup: (chatJid, { fresh = false } = {}) =>

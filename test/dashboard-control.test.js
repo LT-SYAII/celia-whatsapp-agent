@@ -252,7 +252,7 @@ test('dashboard control: moderasi manual menghormati mode dan konfirmasi, kirim 
     const requested = await env.control.handleAction('moderationAction', {
       chatJid: GROUP,
       memberJid: MEMBER,
-      action: 'kick',
+      moderationType: 'kick',
       reason: 'melanggar aturan',
       confirm: 'YA'
     })
@@ -264,7 +264,7 @@ test('dashboard control: moderasi manual menghormati mode dan konfirmasi, kirim 
     const noConfirm = await env.control.handleAction('moderationAction', {
       chatJid: GROUP,
       memberJid: MEMBER,
-      action: 'kick',
+      moderationType: 'kick',
       reason: 'melanggar aturan'
     })
     assert.equal(noConfirm.ok, false)
@@ -273,7 +273,7 @@ test('dashboard control: moderasi manual menghormati mode dan konfirmasi, kirim 
     const warned = await env.control.handleAction('moderationAction', {
       chatJid: GROUP,
       memberJid: MEMBER,
-      action: 'warn',
+      moderationType: 'warn',
       reason: 'peringatan uji'
     })
     assert.equal(warned.ok, true)
