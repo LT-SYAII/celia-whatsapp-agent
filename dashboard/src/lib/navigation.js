@@ -328,6 +328,7 @@ const ACTION_LABELS = {
   'dashboard-session-disconnect': 'Putuskan WhatsApp',
   'dashboard-session-logout': 'Logout perangkat WhatsApp',
   'dashboard-session-reset': 'Reset sesi WhatsApp',
+  'dashboard-sync-groups': 'Sinkronkan daftar grup',
   'dashboard-save-persona': 'Simpan persona',
   'dashboard-reload-persona': 'Muat ulang persona',
   'moderation-warn': 'Moderasi: warn',

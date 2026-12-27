@@ -250,6 +250,7 @@ test('navigation metadata sesi, persona, peran grup, dan aksi baru', () => {
   assert.equal(actionLabel('dashboard-session-disconnect'), 'Putuskan WhatsApp')
   assert.equal(actionLabel('dashboard-session-logout'), 'Logout perangkat WhatsApp')
   assert.equal(actionLabel('dashboard-session-reset'), 'Reset sesi WhatsApp')
+  assert.equal(actionLabel('dashboard-sync-groups'), 'Sinkronkan daftar grup')
   assert.equal(actionLabel('dashboard-save-persona'), 'Simpan persona')
   assert.equal(actionLabel('dashboard-reload-persona'), 'Muat ulang persona')
 

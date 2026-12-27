@@ -171,6 +171,62 @@ export class Store {
     this.db.prepare('DELETE FROM kv WHERE k = ?').run(key)
   }
 
+  // ---------- ringkasan metadata grup WhatsApp (cache dashboard) ----------
+
+  setGroupSummary(chatJid, summary) {
+    if (!chatJid || !summary || typeof summary !== 'object') return false
+    this.setKV(`wa_group_summary:${chatJid}`, JSON.stringify(summary))
+    return true
+  }
+
+  getGroupSummary(chatJid) {
+    if (!chatJid) return null
+    const raw = this.getKV(`wa_group_summary:${chatJid}`)
+    if (!raw) return null
+    try {
+      const data = JSON.parse(raw)
+      return data && typeof data === 'object' ? data : null
+    } catch {
+      return null
+    }
+  }
+
+  listGroupSummaries() {
+    const rows = this.db
+      .prepare("SELECT k, v FROM kv WHERE k LIKE 'wa_group_summary:%'")
+      .all()
+    const out = {}
+    for (const row of rows) {
+      try {
+        const data = JSON.parse(row.v)
+        if (data && typeof data === 'object') {
+          out[String(row.k).slice('wa_group_summary:'.length)] = data
+        }
+      } catch {
+        // abaikan baris cache rusak
+      }
+    }
+    return out
+  }
+
+  setGroupMetadata(chatJid, metadata) {
+    if (!chatJid || !metadata || typeof metadata !== 'object') return false
+    this.setKV(`wa_group_meta:${chatJid}`, JSON.stringify(metadata))
+    return true
+  }
+
+  getGroupMetadata(chatJid) {
+    if (!chatJid) return null
+    const raw = this.getKV(`wa_group_meta:${chatJid}`)
+    if (!raw) return null
+    try {
+      const data = JSON.parse(raw)
+      return data && typeof data === 'object' ? data : null
+    } catch {
+      return null
+    }
+  }
+
   // ---------- memori percakapan ----------
 
   #episodeIdsForMemories(memoryIds) {

@@ -231,3 +231,33 @@ test('operationalStats menghitung ringkasan agregat dengan benar', () => {
     store.close()
   }
 })
+
+test('cache ringkasan grup WhatsApp tersimpan di kv', () => {
+  const store = tempDb()
+  try {
+    assert.equal(store.getGroupSummary('1203@g.us'), null)
+    assert.equal(
+      store.setGroupSummary('1203@g.us', {
+        jid: '1203@g.us',
+        subject: 'Grup Uji',
+        participantCount: 2
+      }),
+      true
+    )
+    assert.equal(store.getGroupSummary('1203@g.us').subject, 'Grup Uji')
+    assert.equal(store.listGroupSummaries()['1203@g.us'].subject, 'Grup Uji')
+    assert.equal(store.setGroupSummary('', { subject: 'x' }), false)
+    assert.equal(store.setGroupSummary('1203@g.us', null), false)
+    store.setKV('wa_group_summary:rusak', '{tidak json')
+    assert.equal(store.getGroupSummary('rusak'), null)
+    assert.equal(store.getGroupMetadata('1203@g.us'), null)
+    assert.equal(
+      store.setGroupMetadata('1203@g.us', { jid: '1203@g.us', participants: [{ jid: '1@lid' }] }),
+      true
+    )
+    assert.equal(store.getGroupMetadata('1203@g.us').participants.length, 1)
+    assert.equal(store.setGroupMetadata('1203@g.us', null), false)
+  } finally {
+    store.close()
+  }
+})

@@ -22,7 +22,9 @@
       {/each}
     </select>
   </label>
-  {#if hint}
+  {#if app.knownChats.length === 0}
+    <p class="field-hint">Daftar masih kosong. Buka halaman Grup &amp; Chat lalu klik Sinkronkan daftar grup.</p>
+  {:else if hint}
     <p class="field-hint">{hint}</p>
   {/if}
 </div>

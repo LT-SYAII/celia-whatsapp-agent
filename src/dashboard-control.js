@@ -500,6 +500,24 @@ export function createDashboardControl({
 
     // ----------------------------------------------------------- detail grup
 
+    async syncGroups(_, actor = 'dashboard-owner') {
+      if (typeof wa?.syncGroups !== 'function') {
+        throw new Error('sinkronisasi daftar grup tidak tersedia')
+      }
+      try {
+        const result = await wa.syncGroups()
+        audit({ action: 'sync-groups', detail: `${result?.fetched ?? 0} grup`, actor })
+        return {
+          ok: true,
+          message: `Daftar grup disinkronkan (${result?.fetched ?? 0} grup).`,
+          ...result
+        }
+      } catch (error) {
+        audit({ action: 'sync-groups', detail: safeError(error), actor, ok: false })
+        throw error
+      }
+    },
+
     async getGroupDetails({ chatJid, fresh = false }) {
       const chat = requireChatJid(chatJid, { groupOnly: true })
       if (!wa) throw new Error('koneksi WhatsApp belum siap')
@@ -666,6 +684,7 @@ export function createDashboardControl({
         sessionDisconnect: () => methods.sessionDisconnect(payload, actor),
         sessionLogout: () => methods.sessionLogout(payload, actor),
         sessionReset: () => methods.sessionReset(payload, actor),
+        syncGroups: () => methods.syncGroups(payload, actor),
         getGroupDetails: () => methods.getGroupDetails(payload),
         getPersona: () => methods.getPersona(),
         savePersona: () => methods.savePersona(payload, actor),

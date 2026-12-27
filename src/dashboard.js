@@ -96,15 +96,20 @@ function knownChats({ store = null, groupSettings = null, wa = null } = {}) {
   for (const jid of safeCall(() => store?.listRecentChatJids?.(0, 100) || [], [])) {
     if (jid) ids.add(jid)
   }
-  return [...ids].filter(Boolean).slice(0, 100).map((chatJid) => {
+  const persistedGroups = safeCall(() => store?.listGroupSummaries?.() || {}, {})
+  for (const jid of Object.keys(persistedGroups)) {
+    if (String(jid).endsWith('@g.us')) ids.add(jid)
+  }
+  return [...ids].filter(Boolean).slice(0, 200).map((chatJid) => {
     const effective = groupSettings?.get
       ? safeCall(() => groupSettings.get(chatJid), null)
       : null
     const isGroup = String(chatJid).endsWith('@g.us')
-    const groupSummary =
-      isGroup && typeof wa?.getCachedGroupSummary === 'function'
-        ? safeCall(() => wa.getCachedGroupSummary(chatJid), null)
-        : null
+    const groupSummary = !isGroup
+      ? null
+      : (typeof wa?.getCachedGroupSummary === 'function'
+          ? safeCall(() => wa.getCachedGroupSummary(chatJid), null)
+          : null) || persistedGroups[chatJid] || null
     return {
       chatJid,
       isGroup,

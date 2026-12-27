@@ -619,3 +619,64 @@ test('dashboard control: editor persona lewat controller dengan whitelist, audit
     fs.rmSync(baseDir, { recursive: true, force: true })
   }
 })
+
+test('dashboard control: sinkronisasi daftar grup memanggil WA, audit, dan error aman', async () => {
+  const okEnv = makeEnv({
+    waOverrides: {
+      syncGroups: async () => ({ fetched: 3, at: 123 })
+    }
+  })
+  try {
+    const result = await okEnv.control.handleAction('syncGroups')
+    assert.equal(result.ok, true)
+    assert.equal(result.fetched, 3)
+    assert.match(result.message, /3 grup/)
+    assert.equal(
+      okEnv.store
+        .recentAudit(20)
+        .some(
+          (row) =>
+            row.action === 'dashboard-sync-groups' && String(row.detail).includes('3 grup')
+        ),
+      true
+    )
+  } finally {
+    okEnv.store.close()
+    fs.rmSync(okEnv.dir, { recursive: true, force: true })
+  }
+
+  const failEnv = makeEnv({
+    waOverrides: {
+      syncGroups: async () => {
+        throw new Error('query timeout')
+      }
+    }
+  })
+  try {
+    const failed = await failEnv.control.handleAction('syncGroups')
+    assert.equal(failed.ok, false)
+    assert.match(failed.message, /query timeout/)
+    assert.equal(
+      failEnv.store
+        .recentAudit(20)
+        .some(
+          (row) =>
+            row.action === 'dashboard-sync-groups' && /^gagal:/.test(String(row.detail))
+        ),
+      true
+    )
+  } finally {
+    failEnv.store.close()
+    fs.rmSync(failEnv.dir, { recursive: true, force: true })
+  }
+
+  const noSyncEnv = makeEnv()
+  try {
+    const unavailable = await noSyncEnv.control.handleAction('syncGroups')
+    assert.equal(unavailable.ok, false)
+    assert.match(unavailable.message, /tidak tersedia/)
+  } finally {
+    noSyncEnv.store.close()
+    fs.rmSync(noSyncEnv.dir, { recursive: true, force: true })
+  }
+})

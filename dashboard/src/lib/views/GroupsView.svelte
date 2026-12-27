@@ -74,6 +74,18 @@
         {/if}
         <div class="cluster">
           <button
+            class="btn btn-sm btn-secondary"
+            onclick={() => app.syncGroupList()}
+            disabled={app.loading || app.busy}
+          >
+            {#if app.busy}
+              <span class="spinner"></span>
+            {:else}
+              <Icon name="users" size={14} />
+            {/if}
+            Sinkronkan daftar grup
+          </button>
+          <button
             class="btn btn-sm btn-ghost"
             onclick={() => app.reloadGroupEditor()}
             disabled={!selectedChat}
@@ -332,7 +344,7 @@
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Nama / username</th>
+                  <th>Nama / nomor</th>
                   <th>Peran</th>
                   <th>JID</th>
                   <th>LID</th>
@@ -346,7 +358,13 @@
                   <tr>
                     <td class="break">
                       <div class="cluster">
-                        <strong>{participant.displayName || participant.username || '—'}</strong>
+                        <strong>
+                          {participant.displayName ||
+                            (participant.username ? `@${participant.username}` : null) ||
+                            participant.phoneNumber ||
+                            participant.jid ||
+                            '—'}
+                        </strong>
                         {#if participant.isBot}
                           <Badge tone="accent" icon="bot">Bot</Badge>
                         {/if}

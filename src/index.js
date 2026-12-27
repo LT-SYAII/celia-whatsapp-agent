@@ -867,6 +867,16 @@ function bindClientRealtime(client) {
   })
 }
 
+function syncGroupList() {
+  if (!wa || typeof wa.syncGroups !== 'function') return
+  void wa
+    .syncGroups()
+    .then((result) => {
+      if (result?.fetched) log(`Daftar grup disinkronkan: ${result.fetched} grup.`)
+    })
+    .catch((e) => warn('Gagal sinkronisasi daftar grup:', safeError(e)))
+}
+
 function scheduleReconnect() {
   if (stopping || reconnectTimer) return
   reconnectAttempts += 1
@@ -904,6 +914,7 @@ async function setupConnection() {
         }
       }
       log('Celia siap menerima pesan.')
+      syncGroupList()
     },
     onClose: ({ loggedOut, intentional }) => {
       // Logout dan reset sesi ditangani createWhatsAppConnection dengan
@@ -917,7 +928,7 @@ async function setupConnection() {
     }
   })
 
-  wa = new WA(connection.client)
+  wa = new WA(connection.client, { store })
   bindClientRealtime(connection.client)
   discussion = new Discussion({ config, llm, persona, wa, store, mood, episodic, budget })
   wa.onSent = (sent) => discussion.markBotSent(sent?.id)

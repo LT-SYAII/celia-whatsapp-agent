@@ -730,3 +730,37 @@ test('dashboard HTTP: /api/group, /api/persona, dan aksi sesi via /api/control',
     fs.rmSync(baseDir, { recursive: true, force: true })
   }
 })
+
+test('buildStatusPayload menampilkan grup tersimpan walau tanpa riwayat chat', () => {
+  const { store, dir } = tempStore()
+  try {
+    store.setGroupSummary('1209@g.us', {
+      jid: '1209@g.us',
+      subject: 'Grup Aktif',
+      size: 3,
+      participantCount: 3,
+      adminCount: 1,
+      superAdminCount: 0,
+      botIsAdmin: true,
+      announce: false,
+      restrict: false,
+      fetchedAt: 123
+    })
+    const payload = buildStatusPayload({
+      store,
+      config: { botName: 'Celia', mode: 'auto', persona: {}, moderation: {} },
+      groupSettings: { list: () => [], get: () => null },
+      wa: { getCachedGroupSummary: () => null },
+      now: () => 1700000000000
+    })
+    const row = payload.groups.knownChats.find((item) => item.chatJid === '1209@g.us')
+    assert.ok(row)
+    assert.equal(row.isGroup, true)
+    assert.equal(row.group.subject, 'Grup Aktif')
+    assert.equal(row.group.botIsAdmin, true)
+    assert.equal(payload.groups.groupCount, 1)
+  } finally {
+    store.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

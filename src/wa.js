@@ -9,6 +9,23 @@ const GROUP_TEXT_LIMITS = {
   role: 40
 }
 
+const GROUP_CACHE_TTL_MS = 5 * 60 * 1000
+
+function groupSummaryOf(group, groupJid) {
+  return {
+    jid: group.jid || groupJid,
+    subject: group.subject,
+    size: group.size,
+    participantCount: group.participantCount,
+    adminCount: group.adminCount,
+    superAdminCount: group.superAdminCount,
+    botIsAdmin: group.botIsAdmin,
+    announce: group.announce,
+    restrict: group.restrict,
+    fetchedAt: group.fetchedAt
+  }
+}
+
 function textOrNull(value, maxLength = 300) {
   if (value === null || value === undefined) return null
   const text = String(value).replace(/\0/g, '').trim()
@@ -121,10 +138,12 @@ export function normalizeGroupMetadata(raw = {}, { selfJids = [], fetchedAt = Da
 
 /** Pembungkus tipis di atas WaClient (zapo-js) agar mudah dimock. */
 export class WA {
-  constructor(client, { onSent } = {}) {
+  constructor(client, { onSent, store = null } = {}) {
     this.onSent = onSent
+    this.store = store
     this.groupCache = new Map()
     this.lastSent = new Map()
+    this.groupSync = null
     this.setClient(client)
   }
 
@@ -133,6 +152,25 @@ export class WA {
     this.client = client
     this.groupCache.clear()
     this.lastSent.clear()
+    this.groupSync = null
+  }
+
+  #persistGroupSummary(summary) {
+    if (!summary?.jid) return
+    try {
+      this.store?.setGroupSummary?.(summary.jid, summary)
+    } catch {
+      // cache metadata tidak boleh menggagalkan alur utama
+    }
+  }
+
+  #persistGroupMetadata(group, groupJid) {
+    if (!group) return
+    try {
+      this.store?.setGroupMetadata?.(group.jid || groupJid, group)
+    } catch {
+      // cache metadata tidak boleh menggagalkan alur utama
+    }
   }
 
   /** Semua JID milik akun bot (PN dan LID). */
@@ -269,10 +307,45 @@ export class WA {
 
   async metadata(groupJid, { fresh = false } = {}) {
     const cached = this.groupCache.get(groupJid)
-    if (!fresh && cached && Date.now() - cached.at < 60000) return cached.data
+    if (!fresh && cached && Date.now() - cached.at < GROUP_CACHE_TTL_MS) return cached.data
     const data = await this.client.group.queryGroupMetadata(groupJid)
     this.groupCache.set(groupJid, { at: Date.now(), data })
     return data
+  }
+
+  /**
+   * Ambil daftar semua grup yang diikuti bot dalam satu request IQ lalu isi
+   * cache metadata + ringkasan persisten. Dipakai saat koneksi terbuka agar
+   * daftar grup di dashboard tidak kosong setelah restart.
+   */
+  async syncGroups() {
+    if (typeof this.client?.group?.queryAllGroups !== 'function') {
+      throw new Error('daftar grup tidak tersedia dari koneksi WhatsApp')
+    }
+    if (this.groupSync) return this.groupSync
+    const sourceClient = this.client
+    this.groupSync = (async () => {
+      const list = await sourceClient.group.queryAllGroups()
+      if (sourceClient !== this.client) return { fetched: 0, stale: true }
+      const at = Date.now()
+      let fetched = 0
+      for (const raw of Array.isArray(list) ? list : []) {
+        const jid = normalizeJid(raw?.jid)
+        if (!jid) continue
+        this.groupCache.set(jid, { at, data: raw })
+        const group = normalizeGroupMetadata(raw, {
+          selfJids: this.selfJids,
+          fetchedAt: at
+        })
+        this.#persistGroupSummary(groupSummaryOf(group, jid))
+        this.#persistGroupMetadata(group, jid)
+        fetched += 1
+      }
+      return { fetched, at }
+    })().finally(() => {
+      this.groupSync = null
+    })
+    return this.groupSync
   }
 
   async isBotAdmin(groupJid) {
@@ -289,33 +362,40 @@ export class WA {
 
   /** Metadata grup lengkap & ternormalisasi (peserta, peran, status admin bot). */
   async groupDetails(groupJid, { fresh = false } = {}) {
-    const raw = await this.metadata(groupJid, { fresh })
+    let raw
+    try {
+      raw = await this.metadata(groupJid, { fresh })
+    } catch (error) {
+      if (fresh) throw error
+      const stored = this.store?.getGroupMetadata?.(groupJid) || null
+      if (stored) return stored
+      throw error
+    }
     const cached = this.groupCache.get(groupJid)
-    return normalizeGroupMetadata(raw, {
+    const group = normalizeGroupMetadata(raw, {
       selfJids: this.selfJids,
       fetchedAt: cached?.at || Date.now()
     })
+    this.#persistGroupSummary(groupSummaryOf(group, groupJid))
+    this.#persistGroupMetadata(group, groupJid)
+    return group
   }
 
-  /** Ringkasan metadata grup dari cache saja (tanpa request jaringan). */
+  /**
+   * Ringkasan metadata grup tanpa request jaringan: dari cache proses, lalu
+   * fallback ke cache persisten di SQLite (agar tidak kosong setelah restart).
+   */
   getCachedGroupSummary(groupJid) {
     const cached = this.groupCache.get(groupJid)
-    if (!cached) return null
-    const group = normalizeGroupMetadata(cached.data, {
-      selfJids: this.selfJids,
-      fetchedAt: cached.at
-    })
-    return {
-      jid: group.jid || groupJid,
-      subject: group.subject,
-      size: group.size,
-      participantCount: group.participantCount,
-      adminCount: group.adminCount,
-      superAdminCount: group.superAdminCount,
-      botIsAdmin: group.botIsAdmin,
-      announce: group.announce,
-      restrict: group.restrict,
-      fetchedAt: group.fetchedAt
+    if (cached) {
+      const group = normalizeGroupMetadata(cached.data, {
+        selfJids: this.selfJids,
+        fetchedAt: cached.at
+      })
+      return groupSummaryOf(group, groupJid)
     }
+    const persisted = this.store?.getGroupSummary?.(groupJid) || null
+    if (!persisted || typeof persisted !== 'object') return null
+    return { ...persisted, jid: persisted.jid || groupJid }
   }
 }

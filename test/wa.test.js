@@ -295,3 +295,106 @@ test('WA.groupDetails, cache summary, fresh fetch, dan isBotAdmin', async () => 
   selfLid = '888@lid'
   assert.equal(await wa.isBotAdmin('1203@g.us'), false)
 })
+
+test('WA.syncGroups mengisi cache metadata dan menyimpan ringkasan grup ke store', async () => {
+  const stored = new Map()
+  const storedMeta = new Map()
+  const store = {
+    setGroupSummary: (jid, summary) => {
+      stored.set(jid, JSON.parse(JSON.stringify(summary)))
+      return true
+    },
+    getGroupSummary: (jid) => stored.get(jid) || null,
+    setGroupMetadata: (jid, meta) => {
+      storedMeta.set(jid, JSON.parse(JSON.stringify(meta)))
+      return true
+    },
+    getGroupMetadata: (jid) => storedMeta.get(jid) || null
+  }
+  let queryAllCalls = 0
+  const client = {
+    auth: {
+      getCurrentCredentials: () => ({
+        meJid: '6281111111111@s.whatsapp.net',
+        meLid: '999@lid'
+      })
+    },
+    group: {
+      queryAllGroups: async () => {
+        queryAllCalls += 1
+        return [
+          {
+            jid: '1203@g.us',
+            subject: 'Grup A',
+            size: 2,
+            participants: [
+              { jid: '6281111111111@s.whatsapp.net', isAdmin: true },
+              { jid: '6282222222222@s.whatsapp.net', isAdmin: false }
+            ]
+          },
+          {
+            jid: '1204@g.us',
+            subject: 'Grup B',
+            size: 1,
+            participants: [{ jid: '999@lid', isAdmin: true }]
+          },
+          { jid: '', subject: 'tanpa jid' }
+        ]
+      },
+      queryGroupMetadata: async (jid) => ({
+        jid,
+        subject: `Live ${jid}`,
+        participants: []
+      })
+    }
+  }
+  const wa = new WA(client, { store })
+  const result = await wa.syncGroups()
+  assert.equal(result.fetched, 2)
+  assert.equal(queryAllCalls, 1)
+
+  const summary = wa.getCachedGroupSummary('1203@g.us')
+  assert.equal(summary.subject, 'Grup A')
+  assert.equal(summary.participantCount, 2)
+  assert.equal(summary.adminCount, 1)
+  assert.equal(summary.botIsAdmin, true)
+  assert.equal(wa.getCachedGroupSummary('1204@g.us').botIsAdmin, true)
+  assert.equal(stored.get('1203@g.us').subject, 'Grup A')
+  assert.equal(stored.has('1204@g.us'), true)
+  assert.equal(storedMeta.get('1203@g.us').participants.length, 2)
+
+  // Setelah cache memori dibuang (mis. client baru), ringkasan tetap tersedia
+  // dari store persisten.
+  wa.setClient(client)
+  assert.equal(wa.getCachedGroupSummary('1203@g.us').subject, 'Grup A')
+  assert.equal(wa.getCachedGroupSummary('1203@g.us').participantCount, 2)
+
+  // groupDetails juga memperbarui ringkasan persisten.
+  const details = await wa.groupDetails('1205@g.us')
+  assert.equal(details.subject, 'Live 1205@g.us')
+  assert.equal(stored.get('1205@g.us').subject, 'Live 1205@g.us')
+
+  // Bila query live gagal dan bukan fresh, metadata persisten dipakai.
+  wa.setClient(client)
+  client.group.queryGroupMetadata = async () => {
+    throw new Error('query timeout')
+  }
+  const fallback = await wa.groupDetails('1203@g.us')
+  assert.equal(fallback.subject, 'Grup A')
+  assert.equal(fallback.participantCount, 2)
+  await assert.rejects(
+    () => wa.groupDetails('1203@g.us', { fresh: true }),
+    /query timeout/
+  )
+
+  // Tanpa store, tidak ada fallback persisten.
+  const noStore = new WA(client)
+  assert.equal(noStore.getCachedGroupSummary('1203@g.us'), null)
+
+  // Client tanpa queryAllGroups menghasilkan error yang jelas.
+  const noList = new WA({
+    auth: { getCurrentCredentials: () => ({}) },
+    group: {}
+  })
+  await assert.rejects(() => noList.syncGroups(), /tidak tersedia/)
+})

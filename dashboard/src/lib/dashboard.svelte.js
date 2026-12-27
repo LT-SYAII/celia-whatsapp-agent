@@ -682,6 +682,14 @@ export class DashboardState {
     return data
   }
 
+  async syncGroupList() {
+    const result = await this.control('syncGroups', {})
+    if (result && this.selectedChat && isGroupJid(this.selectedChat)) {
+      void this.loadGroupDetails()
+    }
+    return result
+  }
+
   // ------------------------------------------------------------- session actions
 
   async sessionReconnect() {
