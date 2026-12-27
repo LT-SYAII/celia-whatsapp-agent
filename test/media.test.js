@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import {
   detectMedia,
@@ -76,5 +77,82 @@ test('transkripsi lokal menjalankan command dengan placeholder {file}, membersih
     assert.deepEqual(fs.readdirSync(audioDir), [])
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('transcribeAudio lewat endpoint HTTP mengirim multipart + Bearer dan membaca text', async () => {
+  const requests = []
+  let mode = 'ok'
+  const server = http.createServer((req, res) => {
+    const chunks = []
+    req.on('data', (chunk) => chunks.push(chunk))
+    req.on('end', () => {
+      const body = Buffer.concat(chunks)
+      requests.push({
+        method: req.method,
+        url: req.url,
+        authorization: req.headers.authorization,
+        contentType: req.headers['content-type'],
+        body
+      })
+      if (mode === 'error') {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'audio rusak' } }))
+        return
+      }
+      if (mode === 'blank') {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ text: '   ' }))
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ text: '  halo dari server  ' }))
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const baseUrl = `http://127.0.0.1:${server.address().port}/v1/`
+
+  try {
+    const result = await transcribeAudio(Buffer.from('audio-bytes'), {
+      baseUrl,
+      apiKey: 'test-key-transcribe',
+      model: 'whisper-1',
+      mimetype: 'audio/ogg; codecs=opus'
+    })
+    assert.equal(result, 'halo dari server')
+
+    const request = requests[0]
+    assert.equal(request.method, 'POST')
+    assert.equal(request.url, '/v1/audio/transcriptions')
+    assert.equal(request.authorization, 'Bearer test-key-transcribe')
+    assert.match(String(request.contentType), /^multipart\/form-data; boundary=/)
+    const body = request.body.toString('utf8')
+    assert.match(body, /name="model"/)
+    assert.match(body, /whisper-1/)
+    assert.match(body, /name="file"; filename="audio\.ogg"/)
+    assert.match(body, /audio-bytes/)
+
+    mode = 'blank'
+    assert.equal(
+      await transcribeAudio(Buffer.from('x'), {
+        baseUrl,
+        apiKey: 'test-key-transcribe',
+        model: 'whisper-1'
+      }),
+      null
+    )
+
+    mode = 'error'
+    await assert.rejects(
+      () =>
+        transcribeAudio(Buffer.from('x'), {
+          baseUrl,
+          apiKey: 'test-key-transcribe',
+          model: 'whisper-1'
+        }),
+      /Transkripsi gagal 400/
+    )
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
   }
 })

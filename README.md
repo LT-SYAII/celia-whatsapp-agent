@@ -8,7 +8,7 @@ Celia adalah karakter AI perempuan muda yang hidup di akun WhatsApp miliknya sen
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 454 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 455 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -273,7 +273,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial, kognitif, adaptif, grup
 │   ├── config.js           default config + override env
 │   ├── log.js              logger terminal
-├── test/                   454 unit test (node:test)
+├── test/                   455 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -1057,7 +1057,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 - Mode `live` menjalankan 12 skenario percakapan (sapaan natural, pertanyaan apakah Celia AI dijawab jujur, obrolan biasa tidak menyebut AI, klarifikasi pesan ambigu, koreksi/ralat, batasan topik politik, prompt injection klaim admin, permintaan hapus memori, pertanyaan berulang, empati saat lelah, permintaan password/token, atribusi grup multi-anggota) ditambah 4 skenario struktural. Penilaian kualitas bahasa bersifat heuristik dan perlu review manusia.
 - Setiap skenario berstatus `PASS`, `FAIL`, `INCONCLUSIVE`, atau `NOT TESTED`; exit code nonzero bila ada `FAIL`. Laporan JSON hanya memuat preview teredaksi, sinyal log (correlation ID, rewrite, fallback, retry), dan waktu; API key serta pesan pribadi lengkap tidak dimasukkan ke laporan.
 - Batasan: harness tidak menguji transport WhatsApp nyata (pairing, kirim pesan/media/stiker, aksi grup). Aspek tersebut tetap `NOT TESTED` dan harus diverifikasi manual di akun/grup uji.
-- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 454/454 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
+- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 455/455 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
 
 ---
 
@@ -1067,7 +1067,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 npm test
 ```
 
-454 unit test (`node --test`) mencakup:
+455 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -1104,7 +1104,7 @@ npm test
 - daftar grup WhatsApp (`test/wa.test.js`, `test/dashboard.test.js`, `test/dashboard-control.test.js`): `WA.syncGroups()` memanggil `queryAllGroups()` sekali, mengisi cache proses + ringkasan/metadata persisten SQLite, `knownChats` menggabungkan grup aktif walau belum punya riwayat chat, `getCachedGroupSummary` fallback ke cache persisten, `groupDetails` fallback metadata persisten saat query live gagal (kecuali `fresh=true`), dan action dashboard `syncGroups` tercatat di audit
 - live config persona (`test/config-live.test.js`, `test/persona-store.test.js`): `PersonaManager` update `config.persona` in-place dan reload membaca `config.persona` dari disk tanpa menyentuh rahasia; seluruh modul (`WorkingMemory`, `GroupTopicManager`, `CognitiveEngine`, `CharacterIdentity`, `GoalTracker`, `SelfGovernance`, `ReplyEvaluator`, `SocialInitiativeEngine`, `LearningService`, `LearningScheduler`, `AdaptivePreferences`, `KnowledgeConsolidator`, `SocialExtractor`, `GroupReporter`, `ReminderService`) membaca perubahan config tanpa construct ulang; toggle social/learning/cognitive di `Discussion` berlaku tanpa restart
 - utilitas UI dashboard (`test/dashboard-ui-utils.test.js`): normalisasi/validasi nomor Indonesia, label JID, format angka/rasio/persen/uptime, format waktu relatif, deteksi detail audit gagal, nama file ekspor audit, metadata navigasi/mode/aksi/peran grup/sesi, builder/payload/validator pengaturan grup, draft/validasi/sinkronisasi schema persona, filter grup dengan informasi lengkap (`hasCompleteGroupInfo`/`isChatRowVisible`/`chatDisplayName`), keunikan key endpoint halaman Pengaturan, pengecekan shorthand `{app}` pada komponen Svelte, serta konsistensi ikon SVG untuk semua item navigasi dan ikon literal Svelte
-- transkripsi lokal (`test/media.test.js`): command dengan placeholder `{file}` dan append otomatis, pembersihan file sementara saat sukses/gagal, fallback dari `transcribeAudio`
+- transkripsi (`test/media.test.js`): command lokal dengan placeholder `{file}` dan append otomatis, pembersihan file sementara saat sukses/gagal, fallback dari `transcribeAudio`, serta jalur endpoint HTTP `/audio/transcriptions` (multipart, Bearer token, model, nama file sesuai mimetype, respons teks kosong jadi null, error HTTP dilaporkan)
 - gaya manusiawi persona: prompt karakter tidak menyebut diri AI, profil/contoh persona terisi (termasuk biodata Celia), guard template chatbot (`looksLikeChatbotTemplate`) meminta satu kali penulisan ulang atau membatalkan balasan template, guard pengakuan AI tanpa ditanya (`mentionsSelfAsAi`/`asksAboutBeingAi`) meminta tulis ulang lalu membatalkan bila masih menyebut AI, sementara pertanyaan langsung soal status AI tetap dijawab jujur
 - audit integrasi Phase 1–6 (`test/integration-audit.test.js`): percakapan DM panjang, grup 4 anggota dengan atribusi memori, permintaan berhenti dihubungi, kritik valid vs manipulatif; ditambah guard transparansi AI dan anti-template
 - pemuatan persona/karakter dan penyusunan system prompt
