@@ -9,6 +9,7 @@
   } from '#lib/navigation.js'
   import {
     auditDetailFailed,
+    formatChatTitle,
     formatDateTimeUnix,
     makeAuditFilename,
     relativeSeconds
@@ -25,7 +26,7 @@
     { value: 'all', label: 'Semua' },
     { value: 'dashboard', label: 'Dashboard' },
     { value: 'session', label: 'Sesi WhatsApp' },
-    { value: 'persona', label: 'Persona' },
+    { value: 'persona', label: 'Kepribadian' },
     { value: 'moderation', label: 'Moderasi' },
     { value: 'other', label: 'Sistem lain' }
   ])
@@ -78,6 +79,12 @@
     category = 'all'
     onlyFailed = false
   }
+
+  function actorLabel(actor) {
+    if (actor === 'dashboard-owner') return 'Kamu'
+    if (!actor) return 'Sistem'
+    return String(actor)
+  }
 </script>
 
 <div class="page-stack fade-in">
@@ -87,15 +94,15 @@
         <span class="icon-box tone-accent"><Icon name="file-text" size={22} /></span>
         <div>
           <div class="cluster title-row">
-            <h2>Audit log</h2>
+            <h2>Riwayat Aktivitas</h2>
             <Badge tone="neutral" icon="file-text">{rows.length} baris dimuat</Badge>
             {#if filtered.length !== rows.length}
               <Badge tone="accent" icon="filter">{filtered.length} setelah filter</Badge>
             {/if}
           </div>
           <p class="head-desc">
-            Jejak aksi owner/dashboard dan sistem yang sudah diredaksi backend. Tidak memuat API
-            key, token, session, atau isi pesan.
+            Semua aksi yang dilakukan lewat dashboard atau sistem. Isinya sudah disensor aman dan
+            tidak memuat API key, token, sesi, atau isi pesan.
           </p>
         </div>
       </div>
@@ -233,10 +240,10 @@
           <thead>
             <tr>
               <th>Waktu</th>
-              <th>Aktor</th>
-              <th>Aksi</th>
-              <th>Target</th>
-              <th>Detail</th>
+              <th>Pelaku</th>
+              <th>Tindakan</th>
+              <th>Tujuan</th>
+              <th>Keterangan</th>
             </tr>
           </thead>
           <tbody>
@@ -253,21 +260,27 @@
                 <td class="nowrap">
                   <span class="actor-chip">
                     <Icon name={row.actor === 'dashboard-owner' ? 'shield-check' : 'user'} size={12} />
-                    {row.actor || '—'}
+                    {actorLabel(row.actor)}
                   </span>
                 </td>
                 <td>
                   <div class="cluster action-cell">
-                    <Badge tone={tone} icon={failed ? 'alert-triangle' : 'check'}>
+                    <Badge tone={tone} icon={failed ? 'alert-triangle' : 'check'} title={row.action}>
                       {actionLabel(row.action)}
                     </Badge>
-                    <span class="mono small muted break">{row.action || '—'}</span>
                   </div>
                 </td>
                 <td class="break target-cell">
-                  <span class="mono small">{row.target || '—'}</span>
+                  {#if row.target}
+                    <span class="small">{formatChatTitle(row.target)}</span>
+                  {/if}
                   {#if row.groupJid}
-                    <div class="small muted mono break">{row.groupJid}</div>
+                    <div class="small muted break">
+                      {app.groupInfoFor(row.groupJid)?.subject || 'Grup'}
+                    </div>
+                  {/if}
+                  {#if !row.target && !row.groupJid}
+                    <span class="small muted">—</span>
                   {/if}
                 </td>
                 <td class={['break', 'detail-cell', failed && 'failed-detail']}>

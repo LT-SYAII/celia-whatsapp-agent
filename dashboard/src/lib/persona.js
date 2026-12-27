@@ -11,13 +11,13 @@ export const PERSONA_LIMITS = Object.freeze({
 })
 
 const IDENTITY_OPTIONS = [
-  { value: 'character', label: 'Character (Celia sebagai karakter)' },
-  { value: 'mimic', label: 'Mimic (gaya manusia)' },
-  { value: 'assistant', label: 'Assistant (asisten AI jujur)' }
+  { value: 'character', label: 'Karakter Celia (gadis biasa, default)' },
+  { value: 'mimic', label: 'Meniru gaya manusia (mimic)' },
+  { value: 'assistant', label: 'Asisten AI jujur (assistant)' }
 ]
 
 const VISION_OPTIONS = [
-  { value: 'humanlike', label: 'Humanlike' },
+  { value: 'humanlike', label: 'Natural (humanlike)' },
   { value: 'default', label: 'Default' }
 ]
 
@@ -30,13 +30,13 @@ const AUTONOMY_LEVELS = [
 const GROUPS = [
   {
     id: 'identity',
-    title: 'Identitas & gaya balasan',
-    description: 'Nama pemilik, identitas persona, ritme balasan, multi-bubble, dan stiker.',
+    title: 'Identitas & cara menjawab',
+    description: 'Gaya Celia, nama owner, ritme balasan, dan stiker.',
     fields: [
       { path: 'enabled', label: 'Persona aktif', hint: 'Matikan untuk menonaktifkan balasan persona.', type: 'boolean', default: true },
       { path: 'identity', label: 'Identity', hint: 'Cara Celia menjawab pertanyaan identitas.', type: 'select', options: IDENTITY_OPTIONS, default: 'character' },
       { path: 'vision', label: 'Vision', hint: 'Mode pemrosesan gambar/stiker.', type: 'select', options: VISION_OPTIONS, default: 'humanlike' },
-      { path: 'ownerName', label: 'Nama owner', hint: 'Opsional, maks 80 karakter.', type: 'text', maxLength: 80, default: '' },
+      { path: 'ownerName', label: 'Nama kamu (owner)', hint: 'Boleh dikosongkan. Hanya untuk konteks owner internal.', type: 'text', maxLength: 80, default: '' },
       { path: 'replyChance', label: 'Peluang membalas', hint: '0–1 untuk obrolan grup yang tidak menyebut Celia.', type: 'float', min: 0, max: 1, step: 0.01, default: 0.35 },
       { path: 'autoChatGroups', label: 'Grup auto-chat', hint: 'Satu JID grup per baris; maks 100 item.', type: 'lines', maxItems: 100, maxLength: 100, default: [] },
       { path: 'replyDelayMs', label: 'Jeda balasan (ms)', hint: '[min, maks] 0–60000, min ≤ maks.', type: 'pair', min: 0, max: 60000, default: [1200, 3500] },
@@ -54,8 +54,8 @@ const GROUPS = [
   },
   {
     id: 'context',
-    title: 'Konteks, ingatan & tindak lanjut',
-    description: 'Batas konteks, memori jangka panjang, ringkasan, profil, dan pengingat.',
+    title: 'Ingatan & konteks',
+    description: 'Seberapa banyak Celia mengingat, meringkas, dan mengenali anggota.',
     fields: [
       { path: 'maxContextMessages', label: 'Maks pesan konteks', hint: '1–200 pesan.', type: 'int', min: 1, max: 200, default: 40 },
       { path: 'maxContextChars', label: 'Maks karakter konteks', hint: '200–200000 karakter.', type: 'int', min: 200, max: 200000, default: 12000 },
@@ -79,8 +79,8 @@ const GROUPS = [
   },
   {
     id: 'autonomy',
-    title: 'Otonomi',
-    description: 'Batas inisiatif otonom, peluang media/stiker, dan kata kunci pemicu.',
+    title: 'Kemandirian (otonomi)',
+    description: 'Batas Celia ikut ngobrol sendiri, peluang media/stiker, dan kata kunci.',
     fields: [
       { path: 'autonomy.enabled', label: 'Otonomi aktif', hint: 'Izinkan inisiatif balasan otonom.', type: 'boolean', default: true },
       { path: 'autonomy.level', label: 'Level otonomi', hint: 'Rendah/sedang/tinggi.', type: 'select', options: AUTONOMY_LEVELS, default: 'high' },
@@ -94,8 +94,8 @@ const GROUPS = [
   },
   {
     id: 'learning',
-    title: 'Pembelajaran & kognitif',
-    description: 'Pembelajaran adaptif, ekstraksi sosial, reasoning, dan governance strategi.',
+    title: 'Belajar & berpikir',
+    description: 'Pembelajaran dari obrolan, ekstraksi topik, penalaran, dan evaluasi.',
     fields: [
       { path: 'learning.enabled', label: 'Learning aktif', hint: 'Pembelajaran preferensi & kebiasaan.', type: 'boolean', default: true },
       { path: 'learning.minConfidence', label: 'Min confidence learning', hint: '0–1.', type: 'float', min: 0, max: 1, step: 0.01, default: 0.6 },
@@ -133,8 +133,8 @@ const GROUPS = [
   },
   {
     id: 'initiative',
-    title: 'Inisiatif & evaluasi',
-    description: 'Batas inisiatif proaktif, jam tenang, dan evaluator balasan opsional.',
+    title: 'Mulai ngobrol & penilaian',
+    description: 'Kapan Celia memulai obrolan, jam tenang, dan penilaian kualitas balasan.',
     fields: [
       { path: 'initiative.enabled', label: 'Inisiatif aktif', hint: 'Sapaan/topik proaktif sesuai batas.', type: 'boolean', default: true },
       { path: 'initiative.maxPerDay', label: 'Maks inisiatif/hari', hint: '0–100.', type: 'int', min: 0, max: 100, default: 1 },

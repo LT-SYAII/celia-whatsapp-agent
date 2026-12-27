@@ -1,5 +1,6 @@
 import { createDashboardApi } from './api.js'
 import {
+  chatDisplayName,
   isGroupJid,
   isValidPhone,
   normalizePhone
@@ -14,7 +15,7 @@ import {
   buildPersonaPayload,
   validatePersonaDraft
 } from './persona.js'
-import { VIEW_META } from './navigation.js'
+import { VIEW_META, isChatRowVisible } from './navigation.js'
 
 const TOKEN_KEY = 'celia-dashboard-token'
 const THEME_KEY = 'celia-dashboard-theme'
@@ -114,8 +115,25 @@ export class DashboardState {
     return this.status?.groups?.knownChats || []
   }
 
+  get visibleChats() {
+    return this.knownChats.filter((row) => isChatRowVisible(row))
+  }
+
+  get hiddenGroupCount() {
+    return this.knownChats.filter((row) => row.isGroup && !isChatRowVisible(row)).length
+  }
+
   get selectedGroup() {
     return this.knownChats.find((row) => row.chatJid === this.selectedChat) || null
+  }
+
+  get selectedChatLabel() {
+    const row = this.knownChats.find((item) => item.chatJid === this.selectedChat)
+    if (row) return chatDisplayName(row)
+    if (this.selectedChat) {
+      return chatDisplayName({ chatJid: this.selectedChat, isGroup: isGroupJid(this.selectedChat) })
+    }
+    return 'Belum ada chat dipilih'
   }
 
   get session() {
@@ -187,8 +205,12 @@ export class DashboardState {
     await this.refreshAll()
     if (this._destroyed) return
 
-    if (!this.selectedChat && this.knownChats.length) {
-      this.selectChat(this.knownChats[0].chatJid)
+    if (!this.selectedChat && this.visibleChats.length) {
+      const firstGroup =
+        this.view === 'groups' || this.view === 'moderation'
+          ? this.visibleChats.find((row) => row.isGroup)
+          : null
+      this.selectChat((firstGroup || this.visibleChats[0]).chatJid)
     }
     if (this.view === 'persona') void this.loadPersona()
     if (
@@ -276,13 +298,25 @@ export class DashboardState {
     else if (id === 'pairing') void this.loadPairing()
     else if (id === 'persona') {
       if (!this.personaDirty && !this.personaLoading) void this.loadPersona()
-    } else if (
-      id === 'groups' &&
-      this.selectedChat &&
-      isGroupJid(this.selectedChat) &&
-      this.groupDetails?.chatJid !== this.selectedChat
-    ) {
-      void this.loadGroupDetails()
+    } else if (id === 'groups' || id === 'moderation') {
+      const needsGroup =
+        !this.selectedChat ||
+        !isGroupJid(this.selectedChat) ||
+        !this.visibleChats.some(
+          (row) => row.chatJid === this.selectedChat && row.isGroup
+        )
+      if (needsGroup) {
+        const firstGroup = this.visibleChats.find((row) => row.isGroup)
+        if (firstGroup) this.selectChat(firstGroup.chatJid)
+      }
+      if (
+        id === 'groups' &&
+        this.selectedChat &&
+        isGroupJid(this.selectedChat) &&
+        this.groupDetails?.chatJid !== this.selectedChat
+      ) {
+        void this.loadGroupDetails()
+      }
     }
   }
 
@@ -399,6 +433,14 @@ export class DashboardState {
         !this.knownChats.some((row) => row.chatJid === this.selectedChat)
       ) {
         this.groupEdit = null
+      }
+      if (
+        this.selectedChat &&
+        !this.visibleChats.some((row) => row.chatJid === this.selectedChat) &&
+        this.groupDetails?.chatJid !== this.selectedChat
+      ) {
+        const fallback = this.visibleChats[0]?.chatJid || ''
+        if (fallback && fallback !== this.selectedChat) this.selectChat(fallback)
       }
       return true
     } catch (error) {

@@ -3,7 +3,7 @@
   import Badge from '#lib/components/Badge.svelte'
   import EmptyState from '#lib/components/EmptyState.svelte'
   import { modeInfo, moderationActionInfo } from '#lib/navigation.js'
-  import { formatDateTimeUnix, relativeSeconds } from '#lib/format.js'
+  import { formatDateTimeUnix, formatChatTitle, relativeSeconds } from '#lib/format.js'
 
   let { app } = $props()
 
@@ -19,16 +19,15 @@
         <span class="icon-box tone-warning"><Icon name="inbox" size={22} /></span>
         <div>
           <div class="cluster title-row">
-            <h2>Approval center</h2>
+            <h2>Aksi Menunggu Persetujuan</h2>
             <Badge tone={pending.length > 0 ? 'warning' : 'success'} icon="inbox">
               {pending.length} menunggu
             </Badge>
-            <Badge tone={mode.tone} icon="sliders">Mode global: {mode.label}</Badge>
+            <Badge tone={mode.tone} icon="sliders">Mode: {mode.label}</Badge>
           </div>
           <p class="head-desc">
-            Aksi moderasi yang menunggu persetujuan owner. Setujui untuk mengeksekusi lewat
-            <span class="mono">Moderator</span> + <span class="mono">targetGuard</span>; tolak untuk
-            membatalkan. Semua keputusan tercatat di audit log.
+            Celia menunggu izinmu sebelum menjalankan aksi di grup. Pilih <strong>Setujui</strong>
+            untuk menjalankan atau <strong>Tolak</strong> untuk membatalkan.
           </p>
         </div>
       </div>
@@ -42,7 +41,7 @@
         {:else}
           <Icon name="refresh-cw" size={14} />
         {/if}
-        Muat ulang antrean
+        Muat ulang daftar
       </button>
     </div>
 
@@ -50,8 +49,7 @@
       <div class="alert alert-warning head-alert">
         <Icon name="alert-triangle" size={16} />
         <span>
-          Service <span class="mono">Moderator</span> tidak tersedia. Approval belum bisa dieksekusi
-          sampai bot selesai inisialisasi.
+          Layanan moderasi belum siap. Aksi belum bisa dijalankan sampai bot selesai memuat data.
         </span>
       </div>
     {/if}
@@ -61,8 +59,8 @@
     <section class="card card-pad">
       <EmptyState
         icon="inbox"
-        title="Tidak ada aksi yang menunggu persetujuan"
-        description={`Antrean approval kosong. Pada mode ${mode.label} (${mode.value}), ${mode.description.toLowerCase()}`}
+        title="Tidak ada aksi yang menunggu"
+        description="Kalau ada aksi yang butuh persetujuanmu, daftarnya akan muncul di sini."
       >
         <button
           class="btn btn-sm btn-ghost"
@@ -79,13 +77,12 @@
         <table class="data-table">
           <thead>
             <tr>
-              <th>ID</th>
               <th>Grup</th>
-              <th>Target</th>
-              <th>Aksi</th>
+              <th>Anggota</th>
+              <th>Tindakan</th>
               <th>Alasan</th>
               <th>Waktu</th>
-              <th>Tindakan</th>
+              <th>Keputusan</th>
             </tr>
           </thead>
           <tbody>
@@ -93,14 +90,19 @@
               {const action = $derived(moderationActionInfo(item.action))}
               {const groupInfo = $derived(app.groupInfoFor(item.groupJid))}
               <tr>
-                <td class="mono nowrap">#{item.id}</td>
                 <td class="break jid-cell">
-                  <div class="mono">{item.groupJid}</div>
-                  {#if groupInfo?.subject}
-                    <div class="small muted">{groupInfo.subject}</div>
+                  <strong>
+                    {groupInfo?.subject || 'Grup tanpa nama'}
+                  </strong>
+                  {#if groupInfo?.participantCount}
+                    <div class="small muted">{groupInfo.participantCount} anggota</div>
+                  {:else}
+                    <div class="small muted">Info grup belum tersedia</div>
                   {/if}
                 </td>
-                <td class="mono break jid-cell">{item.memberJid}</td>
+                <td class="break jid-cell">
+                  <div>{formatChatTitle(item.memberJid)}</div>
+                </td>
                 <td>
                   <Badge tone={action.tone} icon={action.icon} title={action.description}>
                     {action.label}
@@ -185,12 +187,12 @@
   }
 
   .jid-cell {
-    max-width: 200px;
+    max-width: 220px;
     min-width: 150px;
   }
 
   .reason-cell {
-    max-width: 220px;
+    max-width: 240px;
   }
 
   .time-main {

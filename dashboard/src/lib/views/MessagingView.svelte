@@ -3,7 +3,7 @@
   import Badge from '#lib/components/Badge.svelte'
   import ChatSelector from '#lib/components/ChatSelector.svelte'
   import { STICKER_EMOTIONS } from '#lib/navigation.js'
-  import { isGroupJid, jidKindLabel } from '#lib/format.js'
+  import { isGroupJid } from '#lib/format.js'
 
   let { app } = $props()
 
@@ -24,8 +24,8 @@
     <div class="select-row">
       <ChatSelector
         {app}
-        label="Chat tujuan"
-        hint="Pesan manual dikirim sebagai Celia ke chat ini dan tercatat di audit log."
+        label="Pilih tujuan"
+        hint="Hanya grup dengan info lengkap yang ditampilkan, ditambah chat pribadi."
       />
       <div class="select-side">
         {#if selectedChat}
@@ -34,7 +34,7 @@
               tone={isGroup ? 'accent' : 'neutral'}
               icon={isGroup ? 'users' : 'message-square'}
             >
-              {jidKindLabel(selectedChat)}
+              {isGroup ? 'Grup' : 'Chat pribadi'}
             </Badge>
             {#if isGroup && groupInfo}
               <Badge tone="neutral" icon="users">
@@ -45,15 +45,15 @@
               tone={app.status?.connection?.connected ? 'success' : 'warning'}
               icon={app.status?.connection?.connected ? 'wifi' : 'wifi-off'}
             >
-              {app.status?.connection?.connected ? 'WA terhubung' : 'WA belum terhubung'}
+              {app.status?.connection?.connected ? 'WhatsApp tersambung' : 'WhatsApp belum tersambung'}
             </Badge>
           </div>
-          <p class="small muted mono break selected-jid">{selectedChat}</p>
+          <p class="small muted break selected-jid">{app.selectedChatLabel}</p>
         {:else}
-          <p class="small muted">Belum ada chat dipilih.</p>
+          <p class="small muted">Belum ada tujuan dipilih.</p>
         {/if}
         <button class="btn btn-sm btn-ghost" onclick={() => app.setView('groups')}>
-          <Icon name="users" size={14} /> Kelola grup &amp; chat
+          <Icon name="users" size={14} /> Buka Grup &amp; Chat
         </button>
       </div>
     </div>
@@ -62,8 +62,8 @@
       <div class="alert alert-warning inline-alert">
         <Icon name="alert-triangle" size={16} />
         <span>
-          WhatsApp belum terhubung ke bot. Pengiriman manual kemungkinan besar gagal sampai
-          koneksi WhatsApp kembali aktif.
+          WhatsApp belum tersambung. Pesan mungkin gagal terkirim sampai koneksi WhatsApp kembali
+          aktif.
         </span>
       </div>
     {/if}
@@ -71,7 +71,7 @@
     {#if !selectedChat}
       <div class="alert alert-info inline-alert">
         <Icon name="info" size={16} />
-        <span>Pilih chat tujuan di atas sebelum mengirim pesan atau stiker.</span>
+        <span>Pilih tujuan di atas sebelum mengirim pesan atau stiker.</span>
       </div>
     {/if}
   </section>
@@ -80,10 +80,9 @@
     <section class="card card-pad span-7">
       <div class="card-head">
         <div>
-          <h3 class="card-title">Kirim pesan teks manual</h3>
+          <h3 class="card-title">Kirim pesan sebagai Celia</h3>
           <p class="card-sub">
-            Dikirim langsung lewat koneksi WhatsApp Celia dengan action
-            <span class="mono">sendMessage</span>.
+            Pesan dikirim lewat akun WhatsApp Celia dan tercatat di Riwayat Aktivitas.
           </p>
         </div>
         <Badge tone={textReady ? 'accent' : 'neutral'} icon="message-square">
@@ -92,24 +91,21 @@
       </div>
 
       <label class="field">
-        <span class="field-label">Pesan teks</span>
+        <span class="field-label">Isi pesan</span>
         <textarea
           class="textarea message-box"
           rows="6"
           maxlength="4000"
-          placeholder="Tulis pesan sebagai Celia…"
+          placeholder="Tulis pesan yang mau dikirim Celia…"
           bind:value={app.sendText}
           disabled={app.busy}
         ></textarea>
-        <span class="field-hint">
-          Maksimal 4000 karakter. Pesan dicatat di riwayat diskusi chat dengan nama bot.
-        </span>
+        <span class="field-hint">Maksimal 4000 karakter. Sisa {4000 - textLength} karakter.</span>
       </label>
 
       <div class="between send-row">
         <p class="small muted">
-          Tujuan:
-          <span class="mono break">{selectedChat || '—'}</span>
+          Tujuan: <strong>{app.selectedChatLabel}</strong>
         </p>
         <div class="cluster">
           <button
@@ -125,7 +121,7 @@
             disabled={app.busy || !selectedChat || !textReady}
           >
             {#if app.busy}
-              <span class="spinner"></span> Memproses…
+              <span class="spinner"></span> Mengirim…
             {:else}
               <Icon name="send" size={15} /> Kirim pesan
             {/if}
@@ -137,9 +133,9 @@
     <section class="card card-pad span-5">
       <div class="card-head">
         <div>
-          <h3 class="card-title">Kirim stiker manual</h3>
+          <h3 class="card-title">Kirim stiker</h3>
           <p class="card-sub">
-            Pilih emosi untuk memilih stiker dari perpustakaan, atau biarkan kosong untuk acak.
+            Pilih suasana stiker, atau biarkan kosong supaya dipilih acak.
           </p>
         </div>
         <Badge tone="info" icon="smile">{app.status?.stickers?.total ?? 0} stiker</Badge>
@@ -148,12 +144,12 @@
       {#if app.status && !app.status.stickers?.enabled}
         <div class="alert alert-warning sticker-alert">
           <Icon name="alert-triangle" size={16} />
-          <span>Perpustakaan stiker sedang nonaktif di konfigurasi bot.</span>
+          <span>Perpustakaan stiker sedang nonaktif di pengaturan.</span>
         </div>
       {/if}
 
-      <div class="section-title">Emosi cepat</div>
-      <div class="emotion-grid" role="group" aria-label="Pilih emosi stiker">
+      <div class="section-title">Pilih suasana</div>
+      <div class="emotion-grid" role="group" aria-label="Pilih suasana stiker">
         {#each STICKER_EMOTIONS as emotion (emotion)}
           <button
             type="button"
@@ -178,7 +174,7 @@
       </div>
 
       <label class="field custom-emotion">
-        <span class="field-label">Emosi kustom (opsional)</span>
+        <span class="field-label">Suasana lain (opsional)</span>
         <input
           class="input"
           bind:value={app.stickerEmotion}
@@ -187,8 +183,7 @@
           autocomplete="off"
         />
         <span class="field-hint">
-          Nilai yang dipakai: <span class="mono">{emotionLabel}</span>. Backend memilih stiker
-          yang cocok dari perpustakaan.
+          Akan dicari stiker yang cocok untuk: <strong>{emotionLabel}</strong>.
         </span>
       </label>
 
@@ -198,16 +193,14 @@
         disabled={app.busy || !selectedChat}
       >
         {#if app.busy}
-          <span class="spinner"></span> Memproses…
+          <span class="spinner"></span> Mengirim…
         {:else}
           <Icon name="smile" size={15} /> Kirim stiker
         {/if}
       </button>
 
       <p class="field-hint sticker-note">
-        Stiker hanya bisa dikirim bila perpustakaan stiker aktif dan transport WhatsApp siap.
-        Semua pengiriman tercatat di audit log dengan panjang pesan atau emosi stiker, bukan isi
-        pesan.
+        Stiker hanya bisa dikirim bila perpustakaan stiker aktif dan WhatsApp sudah tersambung.
       </p>
     </section>
   </div>
@@ -262,13 +255,13 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 32px;
-    padding: 5px 10px;
+    min-height: 36px;
+    padding: 6px 11px;
     border: 1px solid var(--border);
     border-radius: 999px;
-    background: rgba(161, 161, 170, 0.04);
+    background: var(--surface-2);
     color: var(--text-soft);
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 600;
     transition:
       border-color 0.15s ease,

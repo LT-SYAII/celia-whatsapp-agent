@@ -26,7 +26,7 @@
       <div class="crumbs">
         <span class="eyebrow">{groupLabel}</span>
         <Icon name="chevron-right" size={11} />
-        <span class="crumb-current">Celia Control Center</span>
+        <span class="crumb-current">Dashboard Celia</span>
       </div>
       <h1>{meta.label}</h1>
       <p class="sub">{meta.description}</p>
@@ -40,9 +40,11 @@
           tone={app.status.connection?.connected ? 'success' : 'warning'}
           icon={app.status.connection?.connected ? 'wifi' : 'wifi-off'}
         >
-          {app.status.connection?.connected ? 'WA terhubung' : 'WA belum terhubung'}
+          {app.status.connection?.connected
+            ? 'WhatsApp tersambung'
+            : 'WhatsApp belum tersambung'}
         </Badge>
-        <Badge tone={mode.tone} icon="sliders">Mode {app.status.mode}</Badge>
+        <Badge tone={mode.tone} icon="sliders">Mode {mode.label}</Badge>
       </div>
     {/if}
 
@@ -52,7 +54,7 @@
       title="Kelola token dashboard di Pengaturan"
     >
       <Icon name={app.token ? 'lock' : 'key'} size={14} />
-      {app.token ? 'Token aktif' : 'Tanpa token'}
+      {app.token ? 'Token tersimpan' : 'Isi token'}
     </button>
 
     <button

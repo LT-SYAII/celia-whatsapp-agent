@@ -1,12 +1,9 @@
 <script>
   import Icon from '#lib/components/Icon.svelte'
   import Badge from '#lib/components/Badge.svelte'
+  import AdvancedSection from '#lib/components/AdvancedSection.svelte'
   import { SESSION_FACTS, pairingInfo } from '#lib/navigation.js'
-  import {
-    formatDateTimeMs,
-    isValidPhone,
-    relativeMs
-  } from '#lib/format.js'
+  import { formatDateTimeMs, isValidPhone, relativeMs } from '#lib/format.js'
 
   let { app } = $props()
 
@@ -37,7 +34,7 @@
     if (!code) return
     try {
       await navigator.clipboard.writeText(code)
-      app.notify('success', 'Pairing code disalin ke clipboard.')
+      app.notify('success', 'Kode pairing disalin.')
     } catch {
       app.notify('error', 'Gagal menyalin otomatis. Salin kode secara manual.')
     }
@@ -57,8 +54,8 @@
       </span>
       <div>
         <div class="cluster head-title-row">
-          <h2>{info.label}</h2>
-          <Badge tone={info.tone} icon={info.icon}>{rawStatus}</Badge>
+          <h2>Sambungkan WhatsApp</h2>
+          <Badge tone={info.tone} icon={info.icon}>{info.label}</Badge>
           {#if app.pairing?.updatedAt}
             <span class="small muted">
               Diperbarui {relativeMs(app.pairing.updatedAt)} ·
@@ -79,7 +76,7 @@
       {:else}
         <Icon name="refresh-cw" size={14} />
       {/if}
-      Muat ulang pairing
+      Muat ulang status
     </button>
   </section>
 
@@ -87,7 +84,7 @@
     <div class="alert alert-danger" role="alert">
       <Icon name="alert-triangle" size={17} />
       <div class="grow">
-        <strong>Error terakhir dari koneksi WhatsApp</strong>
+        <strong>Pesan terakhir dari WhatsApp</strong>
         <p class="break">{app.pairing.lastError}</p>
       </div>
     </div>
@@ -97,131 +94,24 @@
     <div class="alert alert-success">
       <Icon name="check-circle" size={17} />
       <div class="grow">
-        <strong>WhatsApp sudah terhubung.</strong>
+        <strong>WhatsApp sudah tersambung.</strong>
         <p class="break">
-          Akun bot: <span class="mono">{app.status?.connection?.botJid || app.pairing?.meJid || '—'}</span>.
-          Pairing ulang hanya diperlukan bila sesi terputus atau logout.
+          Celia sudah bisa menerima pesan. Kamu hanya perlu pairing ulang kalau sesi terputus
+          atau logout.
         </p>
       </div>
     </div>
   {/if}
 
-  <section class="card card-pad session-card">
-    <div class="card-head">
-      <div>
-        <h3 class="card-title">Kontrol sesi WhatsApp</h3>
-        <p class="card-sub">
-          Reconnect, putuskan koneksi, logout perangkat, atau reset sesi lokal langsung dari
-          website tanpa restart bot. Semua aksi tercatat di audit log.
-        </p>
-      </div>
-      <Badge
-        tone={app.status?.session?.canLogout ? 'success' : connected ? 'info' : 'warning'}
-        icon={connected ? 'wifi' : 'wifi-off'}
-      >
-        {app.status?.session?.canLogout
-          ? 'Sesi aktif & terautentikasi'
-          : connected
-            ? 'Terhubung'
-            : 'Belum terhubung'}
-      </Badge>
-    </div>
-
-    <dl class="session-facts">
-      {#each sessionFacts as fact (fact.key)}
-        <div>
-          <dt>{fact.label}</dt>
-          <dd>
-            <Badge tone={fact.value ? 'success' : 'neutral'} icon={fact.value ? 'check' : 'circle'}>
-              {fact.value ? fact.trueLabel : fact.falseLabel}
-            </Badge>
-          </dd>
-        </div>
-      {/each}
-      <div>
-        <dt>Generasi client</dt>
-        <dd class="mono">{app.session?.clientGeneration ?? '—'}</dd>
-      </div>
-      <div>
-        <dt>Akun / perangkat</dt>
-        <dd class="mono break">
-          {app.pairing?.meJid || app.status?.connection?.botJid || '—'}
-        </dd>
-      </div>
-    </dl>
-
-    <div class="session-actions">
-      <button
-        class="btn btn-secondary"
-        onclick={() => app.sessionReconnect()}
-        disabled={app.busy}
-      >
-        {#if app.busy}
-          <span class="spinner"></span>
-        {:else}
-          <Icon name="refresh-cw" size={15} />
-        {/if}
-        Reconnect
-      </button>
-      <button
-        class="btn btn-secondary"
-        onclick={() => app.sessionDisconnect()}
-        disabled={app.busy}
-      >
-        <Icon name="wifi-off" size={15} /> Putuskan koneksi
-      </button>
-      <button
-        class="btn btn-danger-soft"
-        onclick={() => app.sessionLogout()}
-        disabled={app.busy || !canLogout || !sessionConfirmReady}
-      >
-        <Icon name="log-out" size={15} /> Logout perangkat
-      </button>
-      <button
-        class="btn btn-danger-soft"
-        onclick={() => app.sessionReset()}
-        disabled={app.busy || !sessionConfirmReady}
-      >
-        <Icon name="rotate-ccw" size={15} /> Reset sesi lokal
-      </button>
-    </div>
-
-    <label class="field session-confirm">
-      <span class="field-label">Konfirmasi logout / reset sesi</span>
-      <input
-        class="input mono"
-        bind:value={app.sessionConfirm}
-        placeholder="YA"
-        autocomplete="off"
-        aria-label="Ketik YA untuk konfirmasi logout atau reset sesi"
-      />
-      <span class={['field-hint', sessionConfirmReady && 'confirm-ok']}>
-        {#if sessionConfirmReady}
-          Konfirmasi valid. Tombol logout dan reset sesi aktif.
-        {:else}
-          Wajib ketik <span class="mono">YA</span> (huruf besar). Logout hanya aktif saat sesi
-          terautentikasi dan terhubung; reset sesi lokal bisa dilakukan saat sesi terputus.
-        {/if}
-      </span>
-    </label>
-
-    <div class="alert alert-info session-note">
-      <Icon name="info" size={15} />
-      <span>
-        <strong>Reconnect</strong> memakai kredensial tersimpan. <strong>Putuskan koneksi</strong>
-        menutup socket tanpa menghapus kredensial. <strong>Logout</strong> memutus perangkat di server
-        WhatsApp. <strong>Reset sesi lokal</strong> menghapus kredensial/state zapo lokal dan
-        menyiapkan client baru untuk pairing ulang.
-      </span>
-    </div>
-  </section>
-
   <div class="panel-grid">
     <section class="card card-pad span-7">
       <div class="card-head">
         <div>
-          <h3 class="card-title">QR WhatsApp</h3>
-          <p class="card-sub">QR tampil otomatis saat bot menunggu scan. Halaman memeriksa status tiap 2,5 detik.</p>
+          <h3 class="card-title">Scan QR WhatsApp</h3>
+          <p class="card-sub">
+            QR muncul otomatis saat WhatsApp menunggu scan. Halaman ini memeriksa status tiap 2,5
+            detik.
+          </p>
         </div>
         <Badge tone={app.pairing?.qrDataUrl ? 'accent' : 'neutral'} icon="qr-code">
           {app.pairing?.qrDataUrl ? 'QR aktif' : 'Belum ada QR'}
@@ -243,17 +133,18 @@
             <p class="qr-caption">Scan QR ini dari ponsel yang menjalankan WhatsApp akun Celia.</p>
             <ol class="steps">
               <li>Buka WhatsApp → <strong>Perangkat tertaut</strong>.</li>
-              <li>Pilih <strong>Tautkan perangkat</strong> lalu arahkan kamera ke QR.</li>
-              <li>QR berganti otomatis bila kedaluwarsa; tetap di halaman ini.</li>
+              <li>Pilih <strong>Tautkan perangkat</strong>, lalu arahkan kamera ke QR.</li>
+              <li>QR berganti otomatis bila kedaluwarsa. Tetap di halaman ini.</li>
             </ol>
-            <p class="small muted">QR hanya ditampilkan di dashboard web ini dan tidak pernah dicetak ke terminal.</p>
+            <p class="small muted">QR hanya tampil di halaman dashboard ini.</p>
           </div>
         {:else}
           <div class="qr-empty">
             <span class="qr-empty-icon"><Icon name="qr-code" size={46} /></span>
             <p class="qr-caption">Belum ada QR aktif.</p>
             <p class="small muted">
-              QR muncul otomatis ketika bot mulai menunggu pairing. Jika bot baru dijalankan, tunggu beberapa detik.
+              QR akan muncul otomatis saat WhatsApp Celia menunggu scan. Kalau baru dijalankan,
+              tunggu beberapa detik.
             </p>
             {#if waiting}
               <span class="waiting-line"><span class="spinner"></span> Menunggu QR dari WhatsApp…</span>
@@ -266,8 +157,11 @@
     <section class="card card-pad span-5">
       <div class="card-head">
         <div>
-          <h3 class="card-title">Pairing code</h3>
-          <p class="card-sub">Alternatif scan QR: tautkan perangkat memakai kode 8 digit dan nomor telepon.</p>
+          <h3 class="card-title">Pakai kode pairing</h3>
+          <p class="card-sub">
+            Alternatif kalau tidak bisa scan QR: tautkan perangkat memakai kode 8 digit dan nomor
+            telepon.
+          </p>
         </div>
         <Badge tone={app.pairing?.pairingCode ? 'warning' : 'neutral'} icon="key">
           {app.pairing?.pairingCode ? 'Kode aktif' : 'Belum ada kode'}
@@ -280,8 +174,8 @@
           <button
             class="btn btn-sm btn-secondary btn-icon"
             onclick={copyCode}
-            title="Salin pairing code"
-            aria-label="Salin pairing code"
+            title="Salin kode pairing"
+            aria-label="Salin kode pairing"
           >
             <Icon name="copy" size={15} />
           </button>
@@ -294,7 +188,9 @@
       {:else}
         <div class="code-empty">
           <Icon name="key" size={20} />
-          <p class="small muted">Belum ada pairing code aktif. Isi nomor di bawah untuk meminta kode baru.</p>
+          <p class="small muted">
+            Belum ada kode aktif. Isi nomor WhatsApp di bawah untuk meminta kode baru.
+          </p>
         </div>
       {/if}
 
@@ -317,7 +213,7 @@
             {#if phoneEntered && !phoneValid}
               Format nomor belum valid. Gunakan 08xxx, 628xxx, atau +628xxx.
             {:else}
-              Format 08xxx, 628xxx, atau +628xxx. Nomor dinormalisasi sebelum dikirim.
+              Format 08xxx, 628xxx, atau +628xxx.
             {/if}
           </span>
         </label>
@@ -329,7 +225,7 @@
           {#if app.pairBusy}
             <span class="spinner"></span> Meminta…
           {:else}
-            <Icon name="key" size={15} /> Minta pairing code
+            <Icon name="key" size={15} /> Minta kode pairing
           {/if}
         </button>
       </form>
@@ -339,38 +235,130 @@
       <ol class="steps steps-compact">
         <li>Buka WhatsApp → <strong>Perangkat tertaut</strong> → <strong>Tautkan perangkat</strong>.</li>
         <li>Pilih <strong>Tautkan dengan nomor telepon</strong>, lalu masukkan kode di atas.</li>
-        <li>Kode dan QR tidak pernah ditampilkan di terminal.</li>
+        <li>Kode dan QR tidak ditampilkan di terminal.</li>
       </ol>
     </section>
   </div>
 
-  <section class="card card-pad">
-    <div class="facts-grid">
-      <div class="fact">
-        <span class="fact-label">Status koneksi</span>
-        <span class="fact-value">
-          <Badge tone={connected ? 'success' : 'warning'} icon={connected ? 'wifi' : 'wifi-off'}>
-            {connected ? 'Terhubung' : 'Belum terhubung'}
-          </Badge>
-        </span>
+  <section class="card card-pad session-card">
+    <div class="card-head">
+      <div>
+        <h3 class="card-title">Sesi WhatsApp</h3>
+        <p class="card-sub">
+          Kalau koneksi bermasalah, gunakan tombol di bawah. Tidak perlu restart bot.
+        </p>
       </div>
-      <div class="fact">
-        <span class="fact-label">Bot JID</span>
-        <span class="fact-value mono break">
-          {app.status?.connection?.botJid || app.pairing?.meJid || '—'}
-        </span>
-      </div>
-      <div class="fact">
-        <span class="fact-label">Status pairing mentah</span>
-        <span class="fact-value mono">{rawStatus}</span>
-      </div>
-      <div class="fact">
-        <span class="fact-label">Terakhir diperbarui</span>
-        <span class="fact-value">
-          {app.pairing?.updatedAt ? formatDateTimeMs(app.pairing.updatedAt) : '—'}
-        </span>
-      </div>
+      <Badge
+        tone={app.status?.session?.canLogout ? 'success' : connected ? 'info' : 'warning'}
+        icon={connected ? 'wifi' : 'wifi-off'}
+      >
+        {app.status?.session?.canLogout
+          ? 'Tersambung & login'
+          : connected
+            ? 'Tersambung'
+            : 'Belum tersambung'}
+      </Badge>
     </div>
+
+    <div class="session-actions">
+      <button
+        class="btn btn-secondary"
+        onclick={() => app.sessionReconnect()}
+        disabled={app.busy}
+      >
+        {#if app.busy}
+          <span class="spinner"></span>
+        {:else}
+          <Icon name="refresh-cw" size={15} />
+        {/if}
+        Sambungkan lagi
+      </button>
+      <button
+        class="btn btn-secondary"
+        onclick={() => app.sessionDisconnect()}
+        disabled={app.busy}
+      >
+        <Icon name="wifi-off" size={15} /> Putuskan sementara
+      </button>
+      <button
+        class="btn btn-danger-soft"
+        onclick={() => app.sessionLogout()}
+        disabled={app.busy || !canLogout || !sessionConfirmReady}
+      >
+        <Icon name="log-out" size={15} /> Logout perangkat
+      </button>
+      <button
+        class="btn btn-danger-soft"
+        onclick={() => app.sessionReset()}
+        disabled={app.busy || !sessionConfirmReady}
+      >
+        <Icon name="rotate-ccw" size={15} /> Hapus sesi di perangkat ini
+      </button>
+    </div>
+
+    <label class="field session-confirm">
+      <span class="field-label">Konfirmasi logout / hapus sesi</span>
+      <input
+        class="input"
+        bind:value={app.sessionConfirm}
+        placeholder="YA"
+        autocomplete="off"
+        aria-label="Ketik YA untuk konfirmasi logout atau hapus sesi"
+      />
+      <span class={['field-hint', sessionConfirmReady && 'confirm-ok']}>
+        {#if sessionConfirmReady}
+          Konfirmasi sudah benar. Tombol logout dan hapus sesi aktif.
+        {:else}
+          Ketik <span class="mono">YA</span> (huruf besar) untuk mengaktifkan logout dan hapus sesi.
+        {/if}
+      </span>
+    </label>
+
+    <AdvancedSection
+      title="Detail teknis sesi"
+      description="Status login, ID akun, dan data teknis koneksi WhatsApp."
+    >
+      <dl class="session-facts">
+        {#each sessionFacts as fact (fact.key)}
+          <div>
+            <dt>{fact.label}</dt>
+            <dd>
+              <Badge tone={fact.value ? 'success' : 'neutral'} icon={fact.value ? 'check' : 'circle'}>
+                {fact.value ? fact.trueLabel : fact.falseLabel}
+              </Badge>
+            </dd>
+          </div>
+        {/each}
+        <div>
+          <dt>Generasi client</dt>
+          <dd class="mono">{app.session?.clientGeneration ?? '—'}</dd>
+        </div>
+        <div>
+          <dt>Akun / perangkat</dt>
+          <dd class="mono break">
+            {app.pairing?.meJid || app.status?.connection?.botJid || '—'}
+          </dd>
+        </div>
+        <div>
+          <dt>Status teknis</dt>
+          <dd class="mono">{rawStatus}</dd>
+        </div>
+        <div>
+          <dt>Terakhir diperbarui</dt>
+          <dd>{app.pairing?.updatedAt ? formatDateTimeMs(app.pairing.updatedAt) : '—'}</dd>
+        </div>
+      </dl>
+
+      <div class="alert alert-info session-note">
+        <Icon name="info" size={15} />
+        <span>
+          <strong>Sambungkan lagi</strong> memakai sesi tersimpan. <strong>Putuskan sementara</strong>
+          menutup koneksi tanpa menghapus sesi. <strong>Logout perangkat</strong> memutus perangkat
+          di WhatsApp. <strong>Hapus sesi di perangkat ini</strong> menghapus data login lokal dan
+          menyiapkan pairing ulang.
+        </span>
+      </div>
+    </AdvancedSection>
   </section>
 </div>
 
@@ -547,39 +535,6 @@
     color: var(--warning);
   }
 
-  .session-facts {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
-    margin: 0 0 16px;
-  }
-
-  .session-facts > div {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface-2);
-    min-width: 0;
-  }
-
-  .session-facts dt {
-    color: var(--muted);
-    font-size: 10.5px;
-    font-weight: 650;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-  }
-
-  .session-facts dd {
-    margin: 0;
-    color: var(--text);
-    font-size: 12.5px;
-    line-height: 1.4;
-  }
-
   .session-actions {
     display: flex;
     flex-wrap: wrap;
@@ -589,53 +544,52 @@
 
   .session-confirm {
     max-width: 420px;
+    margin-bottom: 16px;
   }
 
   .confirm-ok {
     color: var(--success);
   }
 
-  .session-note {
-    margin-top: 14px;
-  }
-
-  .facts-grid {
+  .session-facts {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
+    gap: 12px;
+    margin: 0;
   }
 
-  .fact {
+  .session-facts > div {
     display: flex;
     flex-direction: column;
     gap: 5px;
     min-width: 0;
   }
 
-  .fact-label {
+  .session-facts dt {
     color: var(--muted);
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 650;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
 
-  .fact-value {
+  .session-facts dd {
+    margin: 0;
     color: var(--text);
     font-size: 12.5px;
-    line-height: 1.45;
+    line-height: 1.4;
+  }
+
+  .session-note {
+    margin-top: 14px;
   }
 
   @media (max-width: 860px) {
-    .session-facts,
-    .facts-grid {
+    .session-facts {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
   @media (max-width: 520px) {
-    .session-facts,
-    .facts-grid {
+    .session-facts {
       grid-template-columns: 1fr;
     }
   }

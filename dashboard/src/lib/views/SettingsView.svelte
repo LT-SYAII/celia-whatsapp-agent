@@ -1,6 +1,7 @@
 <script>
   import Icon from '#lib/components/Icon.svelte'
   import Badge from '#lib/components/Badge.svelte'
+  import AdvancedSection from '#lib/components/AdvancedSection.svelte'
   import {
     formatDateTimeMs,
     formatNumber,
@@ -20,10 +21,6 @@
     app.lastSyncedAt ? `${formatDateTimeMs(app.lastSyncedAt)} · ${relativeMs(app.lastSyncedAt)}` : 'Belum pernah'
   )
 
-  function saveToken() {
-    app.persistToken()
-  }
-
   function submitToken(event) {
     event.preventDefault()
     app.persistToken()
@@ -35,14 +32,14 @@
     <section class="card card-pad span-7">
       <div class="card-head">
         <div>
-          <h3 class="card-title">Token akses dashboard</h3>
+          <h3 class="card-title">Akses dashboard</h3>
           <p class="card-sub">
-            Token disimpan di penyimpanan browser lokal dan dikirim lewat header
-            <span class="mono">x-dashboard-token</span> untuk semua request API.
+            Isi hanya kalau dashboard meminta token. Token disimpan di browser ini dan dikirim lewat
+            header <span class="mono">x-dashboard-token</span>.
           </p>
         </div>
         <Badge tone={tokenReady ? 'success' : 'warning'} icon={tokenReady ? 'lock' : 'key'}>
-          {tokenReady ? 'Token aktif' : 'Tanpa token'}
+          {tokenReady ? 'Token tersimpan' : 'Belum ada token'}
         </Badge>
       </div>
 
@@ -50,17 +47,15 @@
         <div class="alert alert-warning token-alert">
           <Icon name="alert-triangle" size={16} />
           <span>
-            Belum ada token tersimpan di browser ini. Jika backend mengaktifkan
-            <span class="mono">dashboard.token</span>, semua request API akan ditolak sampai token
-            diisi.
+            Belum ada token tersimpan di browser ini. Kalau dashboard meminta token, isi di bawah
+            agar semua data bisa dimuat.
           </span>
         </div>
       {:else}
         <div class="alert alert-success token-alert">
           <Icon name="check-circle" size={16} />
           <span>
-            Token aktif ({app.token.length} karakter). Request tulis tetap mengirim token lewat
-            header, bukan query string.
+            Token aktif ({app.token.length} karakter) dan tersimpan di browser ini.
           </span>
         </div>
       {/if}
@@ -91,17 +86,13 @@
             </button>
           </div>
           <span class="field-hint">
-            Mendukung juga pembukaan sekali pakai lewat <span class="mono">?token=…</span>; query
-            langsung dihapus dari URL setelah disimpan. Token query ditolak untuk request tulis.
+            Bisa juga membuka sekali lewat <span class="mono">?token=...</span>; token akan
+            disimpan lalu alamatnya dibersihkan.
           </span>
         </label>
 
         <div class="token-actions">
-          <button
-            class="btn btn-primary"
-            type="submit"
-            disabled={!tokenDirty}
-          >
+          <button class="btn btn-primary" type="submit" disabled={!tokenDirty}>
             <Icon name="save" size={15} /> Simpan token
           </button>
           <button
@@ -119,13 +110,13 @@
 
       <div class="between status-row">
         <div class="small muted">
-          Status koneksi:
+          Status WhatsApp:
           <Badge tone={connected ? 'success' : 'warning'} icon={connected ? 'wifi' : 'wifi-off'}>
-            {connected ? 'WhatsApp terhubung' : 'WhatsApp belum terhubung'}
+            {connected ? 'Tersambung' : 'Belum tersambung'}
           </Badge>
         </div>
         <div class="small muted">
-          Sinkron terakhir: <span class="text-soft">{lastSynced}</span>
+          Terakhir dimuat: <span class="text-soft">{lastSynced}</span>
         </div>
       </div>
     </section>
@@ -134,7 +125,7 @@
       <div class="card-head">
         <div>
           <h3 class="card-title">Tampilan</h3>
-          <p class="card-sub">Preferensi tema disimpan lokal di browser ini.</p>
+          <p class="card-sub">Pilih tema yang paling nyaman di mata.</p>
         </div>
         <Badge tone="neutral" icon={app.theme === 'dark' ? 'moon' : 'sun'}>
           {app.theme === 'dark' ? 'Gelap' : 'Terang'}
@@ -153,7 +144,7 @@
           </span>
           <span class="theme-copy">
             <strong>Mode gelap</strong>
-            <small>Kontras tinggi untuk ruang redup.</small>
+            <small>Nyaman di ruang redup.</small>
           </span>
           {#if app.theme === 'dark'}
             <span class="theme-check"><Icon name="check-circle" size={16} /></span>
@@ -170,7 +161,7 @@
           </span>
           <span class="theme-copy">
             <strong>Mode terang</strong>
-            <small>Bersih dan terang untuk siang hari.</small>
+            <small>Lebih jelas saat siang.</small>
           </span>
           {#if app.theme === 'light'}
             <span class="theme-check"><Icon name="check-circle" size={16} /></span>
@@ -189,7 +180,7 @@
           {#if app.healthBusy}
             <span class="spinner"></span> Memeriksa…
           {:else}
-            <Icon name="activity" size={15} /> Cek endpoint /health
+            <Icon name="activity" size={15} /> Cek koneksi server
           {/if}
         </button>
         <button
@@ -198,7 +189,7 @@
           disabled={app.loading || app.busy}
         >
           {#if app.loading}
-            <span class="spinner"></span> Menyegarkan…
+            <span class="spinner"></span> Memuat…
           {:else}
             <Icon name="refresh-cw" size={15} /> Muat ulang semua data
           {/if}
@@ -207,219 +198,209 @@
     </section>
   </div>
 
-  <div class="panel-grid">
-    <section class="card card-pad span-7">
-      <div class="card-head">
-        <div>
-          <h3 class="card-title">Keamanan &amp; batas dashboard</h3>
-          <p class="card-sub">Perilaku default yang ditegakkan backend, bukan sekadar UI.</p>
+  <AdvancedSection
+    title="Informasi teknis & keamanan"
+    description="Daftar endpoint, status runtime, interval pembaruan, dan aturan keamanan dashboard untuk yang butuh detail."
+  >
+    <div class="advanced-grid">
+      <section>
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">Ringkasan runtime &amp; sesi</h3>
+            <p class="card-sub">Data live dari <span class="mono">/api/status</span> tanpa rahasia.</p>
+          </div>
+          <Badge tone="neutral" icon="activity">Live</Badge>
         </div>
-        <Badge tone="success" icon="shield-check">Aman secara default</Badge>
-      </div>
+        <dl class="settings-facts">
+          <div><dt>Bot</dt><dd>{app.status?.botName || 'Celia'} · {app.status?.mode || '—'}</dd></div>
+          <div>
+            <dt>WhatsApp</dt>
+            <dd>{app.status?.connection?.connected ? 'Tersambung' : 'Belum tersambung'}</dd>
+          </div>
+          <div><dt>Sudah login</dt><dd>{app.session?.authenticated ? 'Ya' : 'Tidak'}</dd></div>
+          <div><dt>Bisa logout</dt><dd>{app.session?.canLogout ? 'Ya' : 'Tidak'}</dd></div>
+          <div><dt>Generasi client</dt><dd class="mono">{app.session?.clientGeneration ?? '—'}</dd></div>
+          <div><dt>Uptime</dt><dd>{formatUptime(app.status?.runtime?.uptimeSec)}</dd></div>
+          <div>
+            <dt>Node / RAM</dt>
+            <dd>
+              {app.status?.runtime?.nodeVersion || '—'} · {app.status?.runtime?.rssMb ?? '—'} MB
+            </dd>
+          </div>
+          <div>
+            <dt>Gaya identitas</dt>
+            <dd>
+              {app.status?.persona?.identity || '—'} · owner {app.status?.persona?.ownerName || '—'}
+            </dd>
+          </div>
+          <div>
+            <dt>Pesan / peristiwa tersimpan</dt>
+            <dd>
+              {formatNumber(app.operational?.memories ?? 0)} /
+              {formatNumber(app.operational?.episodes ?? 0)}
+            </dd>
+          </div>
+          <div>
+            <dt>Catatan 24 jam</dt>
+            <dd>{formatNumber(app.operational?.auditActions24h ?? 0)}</dd>
+          </div>
+        </dl>
+      </section>
 
-      <ul class="check-list">
-        <li>
-          <span class="icon-box tone-success"><Icon name="server" size={17} /></span>
+      <section>
+        <div class="card-head">
           <div>
-            <strong>Bind lokal secara default</strong>
-            <p class="small muted">
-              Default <span class="mono">127.0.0.1:8787</span>; ubah lewat konfigurasi
-              <span class="mono">dashboard.*</span> / environment <span class="mono">DASHBOARD_*</span>
-              hanya bila paham risikonya.
-            </p>
+            <h3 class="card-title">Keamanan &amp; batas dashboard</h3>
+            <p class="card-sub">Perilaku default yang ditegakkan backend, bukan sekadar tampilan.</p>
           </div>
-        </li>
-        <li>
-          <span class="icon-box tone-accent"><Icon name="lock" size={17} /></span>
-          <div>
-            <strong>Autentikasi token ditegakkan</strong>
-            <p class="small muted">
-              Bila <span class="mono">dashboard.token</span> diisi, semua endpoint
-              <span class="mono">/api/*</span> dan <span class="mono">/health</span> menerima token
-              lewat header <span class="mono">Authorization: Bearer</span> atau
-              <span class="mono">x-dashboard-token</span>. Query token hanya untuk GET.
-            </p>
-          </div>
-        </li>
-        <li>
-          <span class="icon-box tone-info"><Icon name="shield" size={17} /></span>
-          <div>
-            <strong>POST wajib JSON + header token</strong>
-            <p class="small muted">
-              Request tulis tanpa <span class="mono">content-type: application/json</span> ditolak
-              (415), JSON rusak ditolak (400), dan token query ditolak untuk POST (401).
-            </p>
-          </div>
-        </li>
-        <li>
-          <span class="icon-box tone-warning"><Icon name="alert-triangle" size={17} /></span>
-          <div>
-            <strong>Konfirmasi eksplisit untuk aksi sensitif</strong>
-            <p class="small muted">
-              Kick, lupakan chat, logout perangkat, dan reset sesi wajib mengetik
-              <span class="mono">YA</span>; reset token dan reset pengaturan grup memakai dialog
-              konfirmasi. Backend tetap memvalidasi ulang.
-            </p>
-          </div>
-        </li>
-        <li>
-          <span class="icon-box tone-accent"><Icon name="shield-check" size={17} /></span>
-          <div>
-            <strong>Moderasi lewat Moderator + audit log</strong>
-            <p class="small muted">
-              Aksi moderasi mengikuti mode global/grup, target guard, dan otorisasi
-              <span class="mono">Moderator</span>; semua aksi dashboard (termasuk sesi WhatsApp dan
-              simpan persona) tercatat di audit log tanpa membocorkan rahasia.
-            </p>
-          </div>
-        </li>
-        <li>
-          <span class="icon-box tone-info"><Icon name="user-cog" size={17} /></span>
-          <div>
-            <strong>Persona hanya bisa diedit lewat whitelist</strong>
-            <p class="small muted">
-              <span class="mono">POST /api/persona</span> hanya menerima field persona yang
-              diizinkan, memvalidasi tipe/rentang, menulis file secara bertahap, dan tidak pernah
-              mengembalikan API key/token dari <span class="mono">config.json</span>.
-            </p>
-          </div>
-        </li>
-      </ul>
-    </section>
+          <Badge tone="success" icon="shield-check">Aman secara default</Badge>
+        </div>
 
-    <section class="card card-pad span-5">
-      <div class="card-head">
-        <div>
-          <h3 class="card-title">Polling &amp; runtime</h3>
-          <p class="card-sub">Ringkasan perilaku pembaruan otomatis dashboard.</p>
-        </div>
-        <Badge tone="info" icon="clock">Otomatis</Badge>
-      </div>
+        <ul class="check-list">
+          <li>
+            <span class="icon-box tone-success"><Icon name="server" size={17} /></span>
+            <div>
+              <strong>Hanya bisa diakses lokal secara default</strong>
+              <p class="small muted">
+                Default <span class="mono">127.0.0.1:8787</span>. Ubah lewat
+                <span class="mono">dashboard.*</span> / <span class="mono">DASHBOARD_*</span> hanya
+                bila paham risikonya.
+              </p>
+            </div>
+          </li>
+          <li>
+            <span class="icon-box tone-accent"><Icon name="lock" size={17} /></span>
+            <div>
+              <strong>Token diperlukan bila diatur</strong>
+              <p class="small muted">
+                Endpoint <span class="mono">/api/*</span> dan <span class="mono">/health</span>
+                menerima token lewat header <span class="mono">x-dashboard-token</span> atau
+                <span class="mono">Authorization: Bearer</span>. Query token hanya untuk GET.
+              </p>
+            </div>
+          </li>
+          <li>
+            <span class="icon-box tone-info"><Icon name="shield" size={17} /></span>
+            <div>
+              <strong>POST wajib JSON + header token</strong>
+              <p class="small muted">
+                Request tulis tanpa <span class="mono">content-type: application/json</span> ditolak
+                (415), JSON rusak ditolak (400), dan token query ditolak untuk POST (401).
+              </p>
+            </div>
+          </li>
+          <li>
+            <span class="icon-box tone-warning"><Icon name="alert-triangle" size={17} /></span>
+            <div>
+              <strong>Konfirmasi untuk aksi sensitif</strong>
+              <p class="small muted">
+                Keluarkan anggota, lupakan chat, logout perangkat, dan hapus sesi wajib mengetik
+                <span class="mono">YA</span>. Reset token dan reset pengaturan grup memakai dialog
+                konfirmasi.
+              </p>
+            </div>
+          </li>
+          <li>
+            <span class="icon-box tone-accent"><Icon name="shield-check" size={17} /></span>
+            <div>
+              <strong>Moderasi lewat Moderator + audit log</strong>
+              <p class="small muted">
+                Aksi moderasi mengikuti mode global/grup, target guard, dan otorisasi
+                <span class="mono">Moderator</span>; semua aksi dashboard tercatat di audit log tanpa
+                membocorkan rahasia.
+              </p>
+            </div>
+          </li>
+          <li>
+            <span class="icon-box tone-info"><Icon name="user-cog" size={17} /></span>
+            <div>
+              <strong>Persona hanya lewat whitelist</strong>
+              <p class="small muted">
+                <span class="mono">POST /api/persona</span> hanya menerima field persona yang
+                diizinkan, memvalidasi tipe/rentang, dan tidak pernah mengembalikan API key/token
+                dari <span class="mono">config.json</span>.
+              </p>
+            </div>
+          </li>
+        </ul>
+      </section>
 
-      <div class="runtime-list">
-        <div class="runtime-row">
-          <span class="icon-box tone-accent"><Icon name="refresh-cw" size={16} /></span>
+      <section>
+        <div class="card-head">
           <div>
-            <strong>Status &amp; approval · 15 detik</strong>
-            <p class="small muted">Status bot dan antrean pending diperbarui berkala.</p>
+            <h3 class="card-title">Endpoint API dashboard</h3>
+            <p class="card-sub">Ringkasan route API lokal yang dipakai UI.</p>
           </div>
+          <Badge tone="accent" icon="server">API lokal</Badge>
         </div>
-        <div class="runtime-row">
-          <span class="icon-box tone-warning"><Icon name="qr-code" size={16} /></span>
-          <div>
-            <strong>Pairing · 2,5 detik saat perlu</strong>
-            <p class="small muted">
-              Polling pairing aktif saat WhatsApp belum terhubung atau status masih menunggu
-              scan/kode.
-            </p>
-          </div>
+        <div class="endpoint-list">
+          {#each DASHBOARD_ENDPOINTS as row (endpointKey(row))}
+            <div class="endpoint-row">
+              <span class="mono endpoint-method">{row.method}</span>
+              <span class="mono break endpoint-path">{row.path}</span>
+              <span class="small muted endpoint-label">{row.label}</span>
+            </div>
+          {/each}
         </div>
-        <div class="runtime-row">
-          <span class="icon-box tone-info"><Icon name="file-text" size={16} /></span>
-          <div>
-            <strong>Audit &amp; diagnostik manual</strong>
-            <p class="small muted">
-              Audit dapat dimuat ulang dengan batas 1–200 baris; diagnostik dimuat per JID chat.
-            </p>
-          </div>
-        </div>
-        <div class="runtime-row">
-          <span class="icon-box tone-info"><Icon name="plug" size={16} /></span>
-          <div>
-            <strong>Kontrol sesi WhatsApp</strong>
-            <p class="small muted">
-              Reconnect, putuskan koneksi, logout, dan reset sesi lokal dijalankan lewat
-              <span class="mono">/api/control</span> tanpa restart bot; QR dan pairing code tetap
-              hanya tampil di UI.
-            </p>
-          </div>
-        </div>
-        <div class="runtime-row">
-          <span class="icon-box tone-success"><Icon name="bot" size={16} /></span>
-          <div>
-            <strong>Celia adalah AI</strong>
-            <p class="small muted">
-              Celia mengaku sebagai AI, bukan manusia atau mahluk sadar. Dashboard tidak mengubah
-              persona tersebut.
-            </p>
-          </div>
-        </div>
-      </div>
+      </section>
 
-      <div class="alert alert-info runtime-note">
-        <Icon name="info" size={16} />
-        <span>
-          Build frontend statis di <span class="mono">dashboard/build/</span> disajikan langsung
-          oleh server dashboard; perubahan UI cukup dibangun ulang lalu muat ulang halaman.
-        </span>
-      </div>
-    </section>
-  </div>
-
-  <div class="panel-grid">
-    <section class="card card-pad span-6">
-      <div class="card-head">
-        <div>
-          <h3 class="card-title">Ringkasan runtime &amp; sesi</h3>
-          <p class="card-sub">Data live dari <span class="mono">/api/status</span> tanpa rahasia.</p>
-        </div>
-        <Badge tone="neutral" icon="activity">Live</Badge>
-      </div>
-      <dl class="settings-facts">
-        <div><dt>Bot</dt><dd>{app.status?.botName || 'Celia'} · {app.status?.mode || '—'}</dd></div>
-        <div>
-          <dt>WhatsApp</dt>
-          <dd>{app.status?.connection?.connected ? 'Terhubung' : 'Belum terhubung'}</dd>
-        </div>
-        <div><dt>Sesi terautentikasi</dt><dd>{app.session?.authenticated ? 'Ya' : 'Tidak'}</dd></div>
-        <div><dt>Bisa logout</dt><dd>{app.session?.canLogout ? 'Ya' : 'Tidak'}</dd></div>
-        <div><dt>Generasi client</dt><dd class="mono">{app.session?.clientGeneration ?? '—'}</dd></div>
-        <div><dt>Uptime</dt><dd>{formatUptime(app.status?.runtime?.uptimeSec)}</dd></div>
-        <div>
-          <dt>Node / RSS</dt>
-          <dd>
-            {app.status?.runtime?.nodeVersion || '—'} · {app.status?.runtime?.rssMb ?? '—'} MB
-          </dd>
-        </div>
-        <div>
-          <dt>Persona</dt>
-          <dd>
-            {app.status?.persona?.identity || '—'} · owner {app.status?.persona?.ownerName || '—'}
-          </dd>
-        </div>
-        <div>
-          <dt>Memori / episode</dt>
-          <dd>
-            {formatNumber(app.operational?.memories ?? 0)} /
-            {formatNumber(app.operational?.episodes ?? 0)}
-          </dd>
-        </div>
-        <div>
-          <dt>Audit 24 jam</dt>
-          <dd>{formatNumber(app.operational?.auditActions24h ?? 0)}</dd>
-        </div>
-      </dl>
-    </section>
-
-    <section class="card card-pad span-6">
-      <div class="card-head">
-        <div>
-          <h3 class="card-title">Endpoint &amp; aksi dashboard</h3>
-          <p class="card-sub">Ringkasan route API lokal yang dipakai UI.</p>
-        </div>
-        <Badge tone="accent" icon="server">API lokal</Badge>
-      </div>
-      <div class="endpoint-list">
-        {#each DASHBOARD_ENDPOINTS as row (endpointKey(row))}
-          <div class="endpoint-row">
-            <span class="mono endpoint-method">{row.method}</span>
-            <span class="mono break endpoint-path">{row.path}</span>
-            <span class="small muted endpoint-label">{row.label}</span>
+      <section>
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">Pembaruan otomatis &amp; runtime</h3>
+            <p class="card-sub">Kapan dashboard mengambil data baru sendiri.</p>
           </div>
-        {/each}
-      </div>
-    </section>
-  </div>
+          <Badge tone="info" icon="clock">Otomatis</Badge>
+        </div>
+        <div class="runtime-list">
+          <div class="runtime-row">
+            <span class="icon-box tone-accent"><Icon name="refresh-cw" size={16} /></span>
+            <div>
+              <strong>Status &amp; persetujuan · 15 detik</strong>
+              <p class="small muted">Status bot dan daftar yang menunggu diperbarui berkala.</p>
+            </div>
+          </div>
+          <div class="runtime-row">
+            <span class="icon-box tone-warning"><Icon name="qr-code" size={16} /></span>
+            <div>
+              <strong>Status WhatsApp · 2,5 detik saat perlu</strong>
+              <p class="small muted">
+                Polling aktif saat WhatsApp belum tersambung atau sedang menunggu scan/kode.
+              </p>
+            </div>
+          </div>
+          <div class="runtime-row">
+            <span class="icon-box tone-info"><Icon name="file-text" size={16} /></span>
+            <div>
+              <strong>Riwayat &amp; diagnostik · manual</strong>
+              <p class="small muted">
+                Riwayat aktivitas dimuat ulang lewat tombol; diagnostik dimuat per chat.
+              </p>
+            </div>
+          </div>
+          <div class="runtime-row">
+            <span class="icon-box tone-success"><Icon name="check-circle" size={16} /></span>
+            <div>
+              <strong>Perubahan setting langsung dipakai</strong>
+              <p class="small muted">
+                Setelah disimpan, perubahan persona, grup, mode, dan sesi langsung dipakai tanpa
+                restart bot.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="alert alert-info runtime-note">
+          <Icon name="info" size={16} />
+          <span>
+            Build frontend statis di <span class="mono">dashboard/build/</span> disajikan langsung
+            oleh server dashboard; perubahan UI cukup di-build ulang lalu muat ulang halaman.
+            Perubahan kode backend butuh restart proses sekali.
+          </span>
+        </div>
+      </section>
+    </div>
+  </AdvancedSection>
 </div>
 
 <style>
@@ -471,8 +452,8 @@
     gap: 10px;
     padding: 12px;
     border: 1px solid var(--border);
-    border-radius: 14px;
-    background: rgba(161, 161, 170, 0.035);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
     color: var(--text-soft);
     text-align: left;
     transition:
@@ -485,8 +466,8 @@
   }
 
   .theme-option.selected {
-    border-color: rgba(168, 85, 247, 0.36);
-    background: linear-gradient(150deg, rgba(168, 85, 247, 0.1), rgba(139, 92, 246, 0.06));
+    border-color: rgba(168, 85, 247, 0.4);
+    background: rgba(168, 85, 247, 0.08);
   }
 
   .theme-swatch {
@@ -554,7 +535,7 @@
 
   .theme-copy small {
     color: var(--muted);
-    font-size: 11px;
+    font-size: 11.5px;
     line-height: 1.4;
   }
 
@@ -568,71 +549,10 @@
     border-radius: 999px;
   }
 
-  .check-list {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .check-list li {
-    display: flex;
-    align-items: flex-start;
-    gap: 11px;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: 13px;
-    background: rgba(161, 161, 170, 0.03);
-  }
-
-  .check-list .icon-box {
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
-  }
-
-  .check-list strong {
-    font-size: 12.5px;
-    color: var(--text);
-  }
-
-  .check-list p {
-    margin-top: 2px;
-    line-height: 1.5;
-  }
-
-  .runtime-list {
-    display: flex;
-    flex-direction: column;
-    gap: 11px;
-  }
-
-  .runtime-row {
-    display: flex;
-    align-items: flex-start;
-    gap: 11px;
-  }
-
-  .runtime-row .icon-box {
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
-  }
-
-  .runtime-row strong {
-    font-size: 12.5px;
-    color: var(--text);
-  }
-
-  .runtime-row p {
-    margin-top: 2px;
-    line-height: 1.45;
-  }
-
-  .runtime-note {
-    margin-top: 16px;
+  .advanced-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 22px;
   }
 
   .settings-facts {
@@ -655,18 +575,51 @@
 
   .settings-facts dt {
     color: var(--muted);
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
   }
 
   .settings-facts dd {
     margin: 0;
     color: var(--text);
-    font-size: 12px;
+    font-size: 12.5px;
     line-height: 1.4;
     word-break: break-word;
+  }
+
+  .check-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .check-list li {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+  }
+
+  .check-list .icon-box {
+    width: 34px;
+    height: 34px;
+    border-radius: var(--radius-md);
+  }
+
+  .check-list strong {
+    font-size: 13px;
+    color: var(--text);
+  }
+
+  .check-list p {
+    margin-top: 2px;
+    line-height: 1.5;
   }
 
   .endpoint-list {
@@ -688,7 +641,7 @@
 
   .endpoint-method {
     color: var(--accent);
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 700;
   }
 
@@ -699,6 +652,44 @@
 
   .endpoint-label {
     line-height: 1.35;
+  }
+
+  .runtime-list {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+
+  .runtime-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+  }
+
+  .runtime-row .icon-box {
+    width: 34px;
+    height: 34px;
+    border-radius: var(--radius-md);
+  }
+
+  .runtime-row strong {
+    font-size: 13px;
+    color: var(--text);
+  }
+
+  .runtime-row p {
+    margin-top: 2px;
+    line-height: 1.45;
+  }
+
+  .runtime-note {
+    margin-top: 14px;
+  }
+
+  @media (max-width: 900px) {
+    .advanced-grid {
+      grid-template-columns: 1fr;
+    }
   }
 
   @media (max-width: 720px) {
@@ -712,8 +703,7 @@
   }
 
   @media (max-width: 560px) {
-    .theme-grid,
-    .settings-facts {
+    .theme-grid {
       grid-template-columns: 1fr;
     }
   }

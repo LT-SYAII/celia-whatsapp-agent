@@ -20,7 +20,7 @@
     </div>
     <div class="brand-text">
       <span class="brand-name">Celia</span>
-      <span class="brand-sub">Control Center</span>
+      <span class="brand-sub">Dashboard</span>
     </div>
     <button
       class="btn btn-ghost btn-icon mobile-close"
@@ -35,7 +35,7 @@
     <div class="bot-card-head">
       <span class="bot-name">{app.status?.botName || 'Celia'}</span>
       <Badge tone={app.status?.paused ? 'warning' : 'success'} dot>
-        {app.status ? (app.status.paused ? 'Paused' : 'Aktif') : 'Memuat'}
+        {app.status ? (app.status.paused ? 'Dijeda' : 'Aktif') : 'Memuat'}
       </Badge>
     </div>
     <div class="bot-meta">
@@ -87,8 +87,8 @@
 
   <div class="sidebar-foot">
     <div class="honesty">
-      <Icon name="bot" size={14} />
-      <span>Celia adalah AI, bukan manusia.</span>
+      <Icon name="message-square" size={14} />
+      <span>Celia mengelola akun WhatsApp ini.</span>
     </div>
     <div class="foot-row">
       <button class="theme-btn" onclick={() => app.toggleTheme()} title="Ganti tema">
@@ -240,7 +240,7 @@
     border-radius: var(--radius-md);
     background: transparent;
     color: var(--text-soft);
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 500;
     text-align: left;
     transition:

@@ -147,8 +147,14 @@ export function formatChatTitle(jid) {
   if (!raw) return '—'
   if (raw.endsWith('@g.us')) return `Grup ${raw.replace('@g.us', '')}`
   if (raw.endsWith('@s.whatsapp.net')) return `+${raw.replace('@s.whatsapp.net', '')}`
-  if (raw.endsWith('@lid')) return `LID ${raw.replace('@lid', '')}`
+  if (raw.endsWith('@lid')) return `Kontak ${raw.replace('@lid', '')}`
   return raw
+}
+
+export function chatDisplayName(row) {
+  if (!row) return '—'
+  if (row.isGroup && row.group?.subject) return String(row.group.subject)
+  return formatChatTitle(row.chatJid)
 }
 
 export function truncateMiddle(value, max = 32) {

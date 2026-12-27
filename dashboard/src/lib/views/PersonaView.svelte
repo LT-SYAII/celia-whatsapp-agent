@@ -96,22 +96,20 @@
       <span class="icon-box tone-accent"><Icon name="sparkles" size={22} /></span>
       <div>
         <div class="cluster title-row">
-          <h2>Persona Celia</h2>
+          <h2>Kepribadian Celia</h2>
           <Badge tone={enabled ? 'success' : 'neutral'} icon={enabled ? 'check-circle' : 'pause'}>
-            {enabled ? 'Persona aktif' : 'Persona nonaktif'}
+            {enabled ? 'Aktif' : 'Nonaktif'}
           </Badge>
           <Badge
             tone={app.personaDirty ? 'warning' : 'neutral'}
             icon={app.personaDirty ? 'pen-line' : 'check'}
           >
-            {app.personaDirty ? 'Ada perubahan belum disimpan' : 'Tersinkron'}
+            {app.personaDirty ? 'Ada perubahan' : 'Sudah tersimpan'}
           </Badge>
         </div>
         <p class="head-desc">
-          Edit isi persona (<span class="mono">persona.md</span>,
-          <span class="mono">character.md</span>, <span class="mono">examples.json</span>) dan
-          konfigurasi <span class="mono">config.persona</span> langsung dari web. Field config lain
-          dan rahasia tidak diubah. Celia tetap mengaku sebagai AI bila ditanya.
+          Atur cara Celia bicara, bersikap, dan mengingat. Perubahan langsung dipakai setelah
+          disimpan. Pengaturan lain di file config tidak ikut berubah.
         </p>
       </div>
     </div>
@@ -126,14 +124,14 @@
         {:else}
           <Icon name="refresh-cw" size={14} />
         {/if}
-        Muat ulang dari disk
+        Muat ulang dari file
       </button>
       <button
         class="btn btn-ghost btn-sm"
         onclick={() => app.resetPersonaDraft()}
         disabled={!app.personaDirty || app.personaBusy}
       >
-        <Icon name="rotate-ccw" size={14} /> Buang perubahan
+        <Icon name="rotate-ccw" size={14} /> Batalkan perubahan
       </button>
       <button
         class="btn btn-primary btn-sm"
@@ -145,7 +143,7 @@
         {:else}
           <Icon name="save" size={14} />
         {/if}
-        Simpan persona
+        Simpan perubahan
       </button>
     </div>
   </section>
@@ -174,15 +172,15 @@
     <section class="card card-pad">
       <EmptyState
         icon="sparkles"
-        title="Persona belum dimuat"
-        description="Muat data persona dari server untuk mulai mengedit profil, karakter, contoh, dan config."
+        title="Kepribadian belum dimuat"
+        description="Muat data terlebih dahulu untuk mulai mengubah profil, karakter, contoh obrolan, dan pengaturan."
       >
         <button
           class="btn btn-sm btn-primary"
           onclick={() => app.loadPersona({ notify: true })}
           disabled={app.personaLoading}
         >
-          <Icon name="refresh-cw" size={13} /> Muat persona
+          <Icon name="refresh-cw" size={13} /> Muat data
         </button>
       </EmptyState>
     </section>
@@ -190,9 +188,9 @@
     <section class="card card-pad">
       <div class="card-head">
         <div>
-          <h3 class="card-title">Berkas persona</h3>
+          <h3 class="card-title">Isi kepribadian</h3>
           <p class="card-sub">
-            Teks disimpan apa adanya (newline dinormalisasi) dan divalidasi ulang backend.
+            Tulis dengan bahasa biasa. Perubahan disimpan ke file persona lalu langsung dipakai.
           </p>
         </div>
         <Badge tone="neutral" icon="clock">Diperbarui {updatedAt}</Badge>
@@ -201,7 +199,7 @@
       <div class="grid-2 persona-files">
         <label class="field">
           <span class="field-label">
-            persona.md
+            Profil Celia (persona.md)
             <span class="count-pill">{profileLength}/{PERSONA_LIMITS.profileMaxChars}</span>
           </span>
           <textarea
@@ -215,7 +213,7 @@
         </label>
         <label class="field">
           <span class="field-label">
-            character.md
+Karakter Celia (character.md)
             <span class="count-pill">{characterLength}/{PERSONA_LIMITS.characterMaxChars}</span>
           </span>
           <textarea
@@ -231,7 +229,7 @@
 
       <label class="field examples-field">
         <span class="field-label">
-          examples.json
+          Contoh obrolan (examples.json)
           <span class="count-pill">
             {examplesCount}/{PERSONA_LIMITS.examplesMaxItems} contoh
           </span>
@@ -244,8 +242,8 @@
           placeholder="Satu contoh percakapan per baris…"
         ></textarea>
         <span class="field-hint">
-          Satu contoh per baris, maks {PERSONA_LIMITS.examplesMaxItems} contoh, tiap contoh maks
-          {PERSONA_LIMITS.exampleMaxChars} karakter. File: {fileInfo('examples')}
+          Satu contoh per baris. Maksimal {PERSONA_LIMITS.examplesMaxItems} contoh, tiap contoh
+          maksimal {PERSONA_LIMITS.exampleMaxChars} karakter. File: {fileInfo('examples')}
         </span>
       </label>
     </section>
@@ -253,13 +251,12 @@
     <section class="card card-pad">
       <div class="card-head">
         <div>
-          <h3 class="card-title">Konfigurasi persona</h3>
+          <h3 class="card-title">Pengaturan perilaku</h3>
           <p class="card-sub">
-            {fieldCount} field dari whitelist backend; nilai divalidasi tipe, rentang, dan daftar
-            sebelum ditulis.
+            {fieldCount} pilihan bisa diatur. Bagian yang jarang dipakai bisa dibuka saat perlu.
           </p>
         </div>
-        <Badge tone="accent" icon="sliders">config.persona</Badge>
+        <Badge tone="accent" icon="sliders">Pengaturan</Badge>
       </div>
 
       <div class="persona-groups">
@@ -386,9 +383,8 @@
     <section class="card card-pad">
       <div class="between footer-row">
         <div class="small muted footer-note">
-          <strong>Catatan:</strong> simpan menulis file di folder <span class="mono">persona/</span> dan
-          <span class="mono">config/config.json</span> lalu memuat ulang ke runtime. Field rahasia dan
-          config lain tidak ikut berubah. Tindakan tercatat di audit log.
+          <strong>Catatan:</strong> setelah disimpan, perubahan langsung dipakai Celia tanpa restart.
+          Tindakan ini tercatat di Riwayat Aktivitas.
         </div>
         <div class="cluster">
           <button
@@ -396,7 +392,7 @@
             onclick={() => app.resetPersonaDraft()}
             disabled={!app.personaDirty || app.personaBusy}
           >
-            <Icon name="rotate-ccw" size={15} /> Buang perubahan
+            <Icon name="rotate-ccw" size={15} /> Batalkan perubahan
           </button>
           <button
             class="btn btn-primary"
@@ -408,7 +404,7 @@
             {:else}
               <Icon name="save" size={15} />
             {/if}
-            Simpan persona
+            Simpan perubahan
           </button>
         </div>
       </div>

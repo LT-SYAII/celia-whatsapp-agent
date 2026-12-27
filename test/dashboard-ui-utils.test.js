@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   auditDetailFailed,
+  chatDisplayName,
   clampPercent,
   formatBooleanFlag,
   formatNumber,
@@ -33,6 +34,8 @@ import {
   actionLabel,
   actionTone,
   getViewMeta,
+  hasCompleteGroupInfo,
+  isChatRowVisible,
   modeInfo,
   moderationActionInfo,
   pairingInfo,
@@ -394,6 +397,59 @@ test('helper persona frontend: draft, payload, validasi, dan sinkron dengan sche
   assert.equal(formatPersonaBytes(512), '512 B')
   assert.equal(formatPersonaBytes(2048), '2.0 KB')
   assert.equal(formatPersonaBytes(1024 * 1024 * 2), '2.0 MB')
+})
+
+test('filter grup: hanya grup dengan informasi lengkap yang ditampilkan', () => {
+  const complete = {
+    chatJid: '1203@g.us',
+    isGroup: true,
+    group: {
+      subject: 'Grup Lengkap',
+      participantCount: 3,
+      adminCount: 1,
+      superAdminCount: 0,
+      botIsAdmin: true
+    }
+  }
+  const noGroup = { chatJid: '1204@g.us', isGroup: true, group: null }
+  const noSubject = {
+    chatJid: '1205@g.us',
+    isGroup: true,
+    group: { subject: ' ', participantCount: 2, botIsAdmin: false }
+  }
+  const noCount = {
+    chatJid: '1206@g.us',
+    isGroup: true,
+    group: { subject: 'Grup', participantCount: 0, botIsAdmin: false }
+  }
+  const noBotFlag = {
+    chatJid: '1207@g.us',
+    isGroup: true,
+    group: { subject: 'Grup', participantCount: 2 }
+  }
+  const dm = { chatJid: '6281111111111@s.whatsapp.net', isGroup: false, group: null }
+
+  assert.equal(hasCompleteGroupInfo(complete.group), true)
+  assert.equal(hasCompleteGroupInfo(null), false)
+  assert.equal(hasCompleteGroupInfo(noSubject.group), false)
+  assert.equal(hasCompleteGroupInfo(noCount.group), false)
+  assert.equal(hasCompleteGroupInfo(noBotFlag.group), false)
+
+  assert.equal(isChatRowVisible(complete), true)
+  assert.equal(isChatRowVisible(noGroup), false)
+  assert.equal(isChatRowVisible(noSubject), false)
+  assert.equal(isChatRowVisible(noCount), false)
+  assert.equal(isChatRowVisible(noBotFlag), false)
+  assert.equal(isChatRowVisible(dm), true)
+  assert.equal(isChatRowVisible(null), false)
+
+  assert.equal(chatDisplayName(complete), 'Grup Lengkap')
+  assert.equal(
+    chatDisplayName({ chatJid: '6281111111111@s.whatsapp.net', isGroup: false }),
+    '+6281111111111'
+  )
+  assert.equal(chatDisplayName({ chatJid: '123456@lid', isGroup: false }), 'Kontak 123456')
+  assert.equal(chatDisplayName(null), '—')
 })
 
 test('komponen Svelte memakai shorthand {app} dan tidak mengirim prop app mentah', () => {

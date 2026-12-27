@@ -1,12 +1,12 @@
 export const NAV_GROUPS = [
   {
-    label: 'Ikhtisar',
+    label: 'Utama',
     items: [
       {
         id: 'overview',
-        label: 'Overview',
+        label: 'Beranda',
         icon: 'layout-dashboard',
-        description: 'Ringkasan kesehatan bot, koneksi, dan anggaran token.'
+        description: 'Ringkasan singkat kondisi Celia dan hal yang perlu kamu cek.'
       }
     ]
   },
@@ -15,75 +15,69 @@ export const NAV_GROUPS = [
     items: [
       {
         id: 'pairing',
-        label: 'Pairing WhatsApp',
+        label: 'Sambungkan WhatsApp',
         icon: 'qr-code',
-        description: 'QR dan pairing code langsung dari website.'
+        description: 'Scan QR atau minta kode untuk menautkan WhatsApp Celia.'
       },
       {
         id: 'groups',
         label: 'Grup & Chat',
         icon: 'users',
-        description: 'Kelola mode, otonomi, aturan, dan daftar khusus per grup.',
+        description: 'Lihat grup, atur cara Celia menjawab, dan ubah aturan per grup.',
         badgeKey: 'groups'
       },
       {
         id: 'approvals',
-        label: 'Approval',
+        label: 'Perlu Persetujuan',
         icon: 'inbox',
-        description: 'Tinjau aksi moderasi yang menunggu persetujuan owner.',
+        description: 'Aksi yang menunggu izinmu sebelum dijalankan.',
         badgeKey: 'pending'
       }
     ]
   },
   {
-    label: 'Operasional',
+    label: 'Kelola Celia',
     items: [
       {
         id: 'moderation',
         label: 'Moderasi',
         icon: 'shield',
-        description: 'Warn, kick, promote, dan demote lewat jalur Moderator.'
+        description: 'Peringatkan, keluarkan, atau atur admin di grup.'
       },
       {
         id: 'messaging',
         label: 'Kirim Pesan',
         icon: 'send',
-        description: 'Kirim pesan teks atau stiker manual sebagai Celia.'
+        description: 'Kirim pesan teks atau stiker sebagai Celia.'
       },
       {
-        id: 'diagnostics',
-        label: 'Diagnostik',
-        icon: 'activity',
-        description: 'State diri, topik, goals, strategi, refleksi, dan inisiatif.'
+        id: 'persona',
+        label: 'Kepribadian Celia',
+        icon: 'sparkles',
+        description: 'Ubah profil, karakter, contoh obrolan, dan perilaku Celia.'
       }
     ]
   },
   {
-    label: 'Persona',
+    label: 'Lainnya',
     items: [
       {
-        id: 'persona',
-        label: 'Persona Celia',
-        icon: 'sparkles',
-        description:
-          'Edit profil, karakter, contoh percakapan, dan konfigurasi persona tanpa terminal.'
-      }
-    ]
-  },
-  {
-    label: 'Sistem',
-    items: [
+        id: 'diagnostics',
+        label: 'Catatan & Diagnostik',
+        icon: 'activity',
+        description: 'Lihat topik, tujuan, ingatan, dan aktivitas Celia per chat.'
+      },
       {
         id: 'audit',
-        label: 'Audit Log',
+        label: 'Riwayat Aktivitas',
         icon: 'file-text',
-        description: 'Jejak aksi owner dan sistem yang sudah diredaksi.'
+        description: 'Semua aksi yang pernah dilakukan di dashboard dan sistem.'
       },
       {
         id: 'settings',
         label: 'Pengaturan',
         icon: 'settings',
-        description: 'Token akses, tema, polling, dan batas keamanan dashboard.'
+        description: 'Token akses, tema, dan informasi sistem.'
       }
     ]
   }
@@ -97,24 +91,47 @@ export function getViewMeta(id) {
   return VIEW_META[id] || VIEW_META.overview
 }
 
+/**
+ * Grup hanya ditampilkan di daftar UI bila metadata penting sudah lengkap:
+ * nama grup, jumlah peserta, dan status bot admin. Grup yang hanya berupa ID
+ * tanpa info lengkap disembunyikan agar pengguna awam tidak melihat baris kosong.
+ */
+export function hasCompleteGroupInfo(group) {
+  if (!group || typeof group !== 'object') return false
+  const subject = String(group.subject || '').trim()
+  const participantCount = Number(group.participantCount)
+  return (
+    Boolean(subject) &&
+    Number.isFinite(participantCount) &&
+    participantCount > 0 &&
+    typeof group.botIsAdmin === 'boolean'
+  )
+}
+
+export function isChatRowVisible(row) {
+  if (!row) return false
+  if (!row.isGroup) return true
+  return hasCompleteGroupInfo(row.group)
+}
+
 export const MODES = [
   {
     value: 'dry-run',
     label: 'Dry-run',
     tone: 'neutral',
-    description: 'Catat keputusan tanpa mengeksekusi aksi.'
+    description: 'Celia mencatat keputusan tanpa menjalankan aksi. Aman untuk mencoba.'
   },
   {
     value: 'approve',
     label: 'Perlu approval',
     tone: 'warning',
-    description: 'Aksi sensitif masuk antrean approval owner.'
+    description: 'Aksi sensitif menunggu persetujuanmu di halaman Perlu Persetujuan.'
   },
   {
     value: 'auto',
     label: 'Autonomi',
     tone: 'success',
-    description: 'Eksekusi otomatis sesuai aturan & otorisasi.'
+    description: 'Celia menjalankan aksi otomatis sesuai aturan dan izin.'
   }
 ]
 
@@ -123,39 +140,43 @@ export function modeInfo(mode) {
 }
 
 export const ADMIN_TOOL_OPTIONS = [
-  { value: 'owner+admin', label: 'Owner + Admin' },
-  { value: 'owner', label: 'Owner saja' },
+  { value: 'owner+admin', label: 'Pemilik + Admin' },
+  { value: 'owner', label: 'Pemilik saja' },
   { value: 'all', label: 'Semua anggota' }
 ]
 
 export const MODERATION_ACTIONS = [
   {
     value: 'warn',
-    label: 'Warn',
+    label: 'Peringatkan',
+    submitLabel: 'Kirim peringatan',
     tone: 'warning',
     icon: 'alert-triangle',
-    description: 'Kirim peringatan ke anggota lewat jalur Moderator.'
+    description: 'Kirim peringatan ke anggota lewat jalur moderasi.'
   },
   {
     value: 'kick',
-    label: 'Kick',
+    label: 'Keluarkan',
+    submitLabel: 'Keluarkan anggota',
     tone: 'danger',
     icon: 'user-x',
-    description: 'Keluarkan anggota dari grup. Wajib konfirmasi ketik YA.'
+    description: 'Keluarkan anggota dari grup. Wajib ketik YA.'
   },
   {
     value: 'promote',
-    label: 'Promote',
+    label: 'Jadikan admin',
+    submitLabel: 'Jadikan admin',
     tone: 'success',
     icon: 'user-check',
     description: 'Jadikan anggota sebagai admin grup.'
   },
   {
     value: 'demote',
-    label: 'Demote',
+    label: 'Turunkan admin',
+    submitLabel: 'Turunkan admin',
     tone: 'warning',
     icon: 'user',
-    description: 'Turunkan admin grup menjadi anggota biasa.'
+    description: 'Jadikan admin kembali menjadi anggota biasa.'
   }
 ]
 
@@ -164,6 +185,7 @@ export function moderationActionInfo(action) {
     MODERATION_ACTIONS.find((item) => item.value === action) || {
       value: action || 'unknown',
       label: action || 'Aksi',
+      submitLabel: action || 'Aksi',
       tone: 'neutral',
       icon: 'shield',
       description: ''
@@ -300,27 +322,27 @@ export const GROUP_MODES = [
 ]
 
 export const SESSION_FACTS = [
-  { key: 'connected', label: 'Terhubung', trueLabel: 'Ya', falseLabel: 'Tidak' },
-  { key: 'registered', label: 'Terdaftar', trueLabel: 'Ya', falseLabel: 'Tidak' },
-  { key: 'authenticated', label: 'Terautentikasi', trueLabel: 'Ya', falseLabel: 'Tidak' },
-  { key: 'hasCredentials', label: 'Kredensial tersimpan', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'connected', label: 'WhatsApp tersambung', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'registered', label: 'Sudah terdaftar', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'authenticated', label: 'Sudah login', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'hasCredentials', label: 'Sesi tersimpan', trueLabel: 'Ya', falseLabel: 'Tidak' },
   { key: 'canLogout', label: 'Bisa logout', trueLabel: 'Ya', falseLabel: 'Tidak' }
 ]
 
 const ACTION_LABELS = {
-  'dashboard-pause': 'Pause Celia',
-  'dashboard-resume': 'Resume Celia',
-  'dashboard-set-mode-global': 'Ubah mode global',
-  'dashboard-set-mode': 'Ubah mode grup',
+  'dashboard-pause': 'Celia dijeda',
+  'dashboard-resume': 'Celia dilanjutkan',
+  'dashboard-set-mode-global': 'Mode global diubah',
+  'dashboard-set-mode': 'Mode grup diubah',
   'dashboard-set-group-settings': 'Ubah pengaturan grup',
   'dashboard-reset-group-settings': 'Reset pengaturan grup',
   'dashboard-reset-usage': 'Reset pemakaian token',
-  'dashboard-approve-pending': 'Setujui approval',
-  'dashboard-reject-pending': 'Tolak approval',
-  'dashboard-moderation-warn': 'Moderasi: warn',
-  'dashboard-moderation-kick': 'Moderasi: kick',
-  'dashboard-moderation-promote': 'Moderasi: promote',
-  'dashboard-moderation-demote': 'Moderasi: demote',
+  'dashboard-approve-pending': 'Setujui aksi',
+  'dashboard-reject-pending': 'Tolak aksi',
+  'dashboard-moderation-warn': 'Moderasi: peringatkan',
+  'dashboard-moderation-kick': 'Moderasi: keluarkan anggota',
+  'dashboard-moderation-promote': 'Moderasi: jadikan admin',
+  'dashboard-moderation-demote': 'Moderasi: turunkan admin',
   'dashboard-send-message': 'Kirim pesan manual',
   'dashboard-send-sticker': 'Kirim stiker manual',
   'dashboard-forget-chat': 'Lupakan chat',
@@ -331,10 +353,10 @@ const ACTION_LABELS = {
   'dashboard-sync-groups': 'Sinkronkan daftar grup',
   'dashboard-save-persona': 'Simpan persona',
   'dashboard-reload-persona': 'Muat ulang persona',
-  'moderation-warn': 'Moderasi: warn',
-  'moderation-kick': 'Moderasi: kick',
-  'moderation-promote': 'Moderasi: promote',
-  'moderation-demote': 'Moderasi: demote'
+  'moderation-warn': 'Moderasi: peringatkan',
+  'moderation-kick': 'Moderasi: keluarkan anggota',
+  'moderation-promote': 'Moderasi: jadikan admin',
+  'moderation-demote': 'Moderasi: turunkan admin'
 }
 
 export function actionLabel(action) {
