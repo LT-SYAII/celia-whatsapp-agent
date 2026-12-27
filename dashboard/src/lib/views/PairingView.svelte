@@ -58,8 +58,7 @@
           <Badge tone={info.tone} icon={info.icon}>{info.label}</Badge>
           {#if app.pairing?.updatedAt}
             <span class="small muted">
-              Diperbarui {relativeMs(app.pairing.updatedAt)} ·
-              {formatDateTimeMs(app.pairing.updatedAt)}
+              Diperbarui {relativeMs(app.pairing.updatedAt)}{' · '}{formatDateTimeMs(app.pairing.updatedAt)}
             </span>
           {/if}
         </div>

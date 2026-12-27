@@ -177,6 +177,44 @@ export function auditDetailFailed(detail) {
   return /^gagal\b/i.test(String(detail || '').trim())
 }
 
+export function friendlyAuditDetail(detail) {
+  const text = String(detail ?? '').trim()
+  if (!text) return ''
+  return text.replace(/^ok\b/i, 'berhasil')
+}
+
+/**
+ * Ringkas audit terbaru untuk tampilan awam: satu penolakan dari dashboard
+ * menghasilkan dua baris (dashboard-reject-pending + reject-*), cukup tampilkan
+ * satu baris; data audit mentah di DB tetap utuh.
+ */
+export function collapseRecentAudit(rows = [], limit = 5) {
+  const list = Array.isArray(rows) ? rows : []
+  const out = []
+  for (let index = 0; index < list.length && out.length < limit; index += 1) {
+    const row = list[index]
+    const next = list[index + 1]
+    const action = String(row?.action || '')
+    const nextAction = String(next?.action || '')
+    const sameSecond =
+      Math.abs(Number(row?.createdAt || 0) - Number(next?.createdAt || 0)) <= 5
+    if (action === 'dashboard-reject-pending' && /^reject-/.test(nextAction) && sameSecond) {
+      out.push(row)
+      index += 1
+      continue
+    }
+    if (
+      /^reject-/.test(action) &&
+      String(list[index - 1]?.action || '') === 'dashboard-reject-pending' &&
+      Math.abs(Number(row?.createdAt || 0) - Number(list[index - 1]?.createdAt || 0)) <= 5
+    ) {
+      continue
+    }
+    out.push(row)
+  }
+  return out
+}
+
 export function makeAuditFilename(now = new Date()) {
   const pad = (value) => String(value).padStart(2, '0')
   return `celia-audit-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(

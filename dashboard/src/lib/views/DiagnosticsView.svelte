@@ -10,6 +10,7 @@
     formatNumber,
     formatRatio,
     formatUptime,
+    friendlyAuditDetail,
     isGroupJid,
     prettyJson,
     relativeSeconds
@@ -431,7 +432,7 @@
                     {relativeSeconds(row.createdAt)}
                   </span>
                   <span class="small break">
-                    <strong>{row.action || '—'}</strong>{#if row.detail} · {row.detail}{/if}
+                    <strong>{row.action || '—'}</strong>{#if friendlyAuditDetail(row.detail)}{' · '}{friendlyAuditDetail(row.detail)}{/if}
                   </span>
                 </div>
               {/each}

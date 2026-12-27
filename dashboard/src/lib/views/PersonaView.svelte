@@ -213,7 +213,7 @@
         </label>
         <label class="field">
           <span class="field-label">
-Karakter Celia (character.md)
+            Karakter Celia (character.md)
             <span class="count-pill">{characterLength}/{PERSONA_LIMITS.characterMaxChars}</span>
           </span>
           <textarea

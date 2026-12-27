@@ -337,8 +337,8 @@ const ACTION_LABELS = {
   'dashboard-set-group-settings': 'Ubah pengaturan grup',
   'dashboard-reset-group-settings': 'Reset pengaturan grup',
   'dashboard-reset-usage': 'Reset pemakaian token',
-  'dashboard-approve-pending': 'Setujui aksi',
-  'dashboard-reject-pending': 'Tolak aksi',
+  'dashboard-approve-pending': 'Setujui permintaan',
+  'dashboard-reject-pending': 'Tolak permintaan',
   'dashboard-moderation-warn': 'Moderasi: peringatkan',
   'dashboard-moderation-kick': 'Moderasi: keluarkan anggota',
   'dashboard-moderation-promote': 'Moderasi: jadikan admin',
@@ -356,7 +356,35 @@ const ACTION_LABELS = {
   'moderation-warn': 'Moderasi: peringatkan',
   'moderation-kick': 'Moderasi: keluarkan anggota',
   'moderation-promote': 'Moderasi: jadikan admin',
-  'moderation-demote': 'Moderasi: turunkan admin'
+  'moderation-demote': 'Moderasi: turunkan admin',
+  warn: 'Peringatan dikirim',
+  kick: 'Anggota dikeluarkan',
+  promote: 'Dijadikan admin',
+  demote: 'Admin diturunkan',
+  'request-warn': 'Minta persetujuan peringatan',
+  'request-kick': 'Minta persetujuan pengeluaran anggota',
+  'request-promote': 'Minta persetujuan jadikan admin',
+  'request-demote': 'Minta persetujuan turunkan admin',
+  'would-warn': 'Rencana peringatan (dry-run)',
+  'would-kick': 'Rencana keluarkan anggota (dry-run)',
+  'would-promote': 'Rencana jadikan admin (dry-run)',
+  'would-demote': 'Rencana turunkan admin (dry-run)',
+  'approve-warn': 'Setujui peringatan',
+  'approve-kick': 'Setujui pengeluaran anggota',
+  'approve-promote': 'Setujui jadikan admin',
+  'approve-demote': 'Setujui turunkan admin',
+  'reject-warn': 'Tolak peringatan',
+  'reject-kick': 'Tolak pengeluaran anggota',
+  'reject-promote': 'Tolak jadikan admin',
+  'reject-demote': 'Tolak turunkan admin',
+  'denied-warn': 'Ditolak: peringatan',
+  'denied-kick': 'Ditolak: keluarkan anggota',
+  'denied-promote': 'Ditolak: jadikan admin',
+  'denied-demote': 'Ditolak: turunkan admin',
+  'security-signal': 'Sinyal keamanan',
+  'read-daftar_anggota': 'Baca daftar anggota',
+  'read-cek_strike': 'Cek peringatan anggota',
+  'read-info_akun': 'Lihat info akun'
 }
 
 export function actionLabel(action) {
@@ -381,6 +409,8 @@ export function actionCategory(action) {
 export function actionTone(action, detail = '') {
   if (/^gagal\b/i.test(String(detail || '').trim())) return 'danger'
   const raw = String(action || '')
+  if (raw.startsWith('would-')) return 'neutral'
+  if (raw.startsWith('denied-')) return 'danger'
   if (
     raw.includes('kick') ||
     raw.includes('logout') ||
@@ -389,10 +419,11 @@ export function actionTone(action, detail = '') {
   ) {
     return 'danger'
   }
-  if (raw.includes('promote')) return 'success'
+  if (raw.includes('promote') || raw.includes('approve')) return 'success'
   if (
     raw.includes('warn') ||
     raw.includes('reject') ||
+    raw.includes('request') ||
     raw.includes('reset') ||
     raw.includes('disconnect') ||
     raw.includes('reconnect')

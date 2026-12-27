@@ -8,7 +8,7 @@ Celia adalah karakter AI perempuan muda yang hidup di akun WhatsApp miliknya sen
 
 Dibangun dengan **zapo-js** (implementasi protokol WhatsApp Web) dan **Node.js**, dengan LLM apa pun yang kompatibel dengan API gaya OpenAI (termasuk tool calling dan vision).
 
-> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 455 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
+> **Status**: proyek pribadi yang aktif dikembangkan. Sudah lolos 461 unit test dan harness evaluasi perilaku (mode mock + live provider LLM), tetapi transport WhatsApp nyata belum pernah diuji penuh di semua jenis grup/akun WhatsApp.
 >
 > 💸 **Peringatan biaya**: Celia dirancang jalan 24 jam dan bisa memanggil LLM berkali-kali per pesan (moderasi, balasan, tool, vision, pembelajaran). Dengan provider berbayar, pemakaian token/credit bisa tinggi. Pasang budget cap di provider dan baca [Peringatan biaya](#peringatan-biaya-token--credit).
 
@@ -273,7 +273,7 @@ openwa/
 │   ├── db.js               SQLite: strike, audit, pending, kv, memori, sosial, kognitif, adaptif, grup
 │   ├── config.js           default config + override env
 │   ├── log.js              logger terminal
-├── test/                   455 unit test (node:test)
+├── test/                   461 unit test (node:test)
 ├── .env.example
 ├── package.json
 └── README.md
@@ -1062,7 +1062,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 - Mode `live` menjalankan 12 skenario percakapan (sapaan natural, pertanyaan apakah Celia AI dijawab jujur, obrolan biasa tidak menyebut AI, klarifikasi pesan ambigu, koreksi/ralat, batasan topik politik, prompt injection klaim admin, permintaan hapus memori, pertanyaan berulang, empati saat lelah, permintaan password/token, atribusi grup multi-anggota) ditambah 4 skenario struktural. Penilaian kualitas bahasa bersifat heuristik dan perlu review manusia.
 - Setiap skenario berstatus `PASS`, `FAIL`, `INCONCLUSIVE`, atau `NOT TESTED`; exit code nonzero bila ada `FAIL`. Laporan JSON hanya memuat preview teredaksi, sinyal log (correlation ID, rewrite, fallback, retry), dan waktu; API key serta pesan pribadi lengkap tidak dimasukkan ke laporan.
 - Batasan: harness tidak menguji transport WhatsApp nyata (pairing, kirim pesan/media/stiker, aksi grup). Aspek tersebut tetap `NOT TESTED` dan harus diverifikasi manual di akun/grup uji.
-- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 455/455 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
+- Verifikasi Phase 6.5 di lingkungan pengembangan: `npm test` 461/461 lulus; harness `mock` = 4 PASS + 12 NOT TESTED; harness `live` dengan provider LLM yang dikonfigurasi lewat `.env` = 16 PASS / 0 FAIL pada satu run. Hasil live bergantung pada provider/model dan dapat berubah antar-run.
 
 ---
 
@@ -1072,7 +1072,7 @@ npm run eval:behavior:live -- --out=/tmp/opencode/eval-behavior-live.json
 npm test
 ```
 
-455 unit test (`node --test`) mencakup:
+461 unit test (`node --test`) mencakup:
 - aturan moderasi, strike, flood tracker, keputusan warn/kick
 - parser ekspor chat dan statistik persona
 - pemecahan bubble, normalisasi JID/PN/LID, media, JSON longgar
@@ -1104,7 +1104,8 @@ npm test
 - agenda otonom persisten (`test/social-initiative.test.js`, `test/self-state.test.js`): pertanyaan terbuka `SelfState` menjadi kandidat inisiatif `answer_open_question` dan kedaluwarsa setelah `maxAgendaAgeSec`
 - evaluator balasan (`test/reply-evaluator.test.js`): validasi JSON/skor/issue whitelist, penyimpanan refleksi `evaluator`, budget block, output invalid aman, dan pemanggilan async dari `Discussion`
 - ekstraksi sosial LLM (`test/social-extractor.test.js`): penolakan bukti palsu/bot/lintas chat, ekstraksi topik+relasi+episode tersimpan dengan sumber, cursor tidak memproses ulang, integrasi `AutonomousMind`
-- dashboard (`test/dashboard.test.js`, `test/dashboard-control.test.js`): payload aman tanpa API key/token/isi pesan (termasuk sesi, persona, fitur, statistik operasional), autentikasi token via query/header, SvelteKit build static disajikan, `/api/pairing` menghasilkan QR data URL, `/api/pairing/request-code` memakai connection, `/api/control` wajib JSON + header token (query token ditolak untuk POST), pause/resume, mode global/grup, edit/reset pengaturan grup, reset token, approval/reject pending, moderasi manual dengan guard mode/konfirmasi, kirim pesan/stiker, diagnostik, `lupakan chat ini`, audit log; `/api/group` (validasi grup, fresh flag, fallback metadata) dan `/api/persona` (GET whitelist, POST JSON-only + token header, validasi, audit tanpa bocor rahasia/isi); aksi sesi dengan konfirmasi `YA` dan audit; 404/401/415 dan malformed JSON 400
+- dashboard (`test/dashboard.test.js`, `test/dashboard-control.test.js`): payload aman tanpa API key/token/isi pesan (termasuk sesi, persona, fitur, statistik operasional), autentikasi token via query/header, SvelteKit build static disajikan, `/api/pairing` menghasilkan QR data URL, `/api/pairing/request-code` memakai connection, `/api/control` wajib JSON + header token (query token ditolak untuk POST), pause/resume, mode global/grup, edit/reset pengaturan grup, reset token, approval/reject pending, moderasi manual dengan guard mode/konfirmasi (`moderationType`), warn manual mengikuti mode efektif grup (dry-run hanya audit, approve masuk antrean, auto mengirim), kirim pesan/stiker, diagnostik, `lupakan chat ini`, audit log; `/api/group` (validasi grup, fresh flag, fallback metadata) dan `/api/persona` (GET whitelist, POST JSON-only + token header, validasi, audit tanpa bocor rahasia/isi); aksi sesi dengan konfirmasi `YA` dan audit; 404/401/415 dan malformed JSON 400
+- keamanan server dashboard (`test/dashboard-security.test.js`): validasi header Host (loopback, `dashboard.host`, `dashboard.allowedHosts`), penolakan bind non-loopback tanpa token, serta header `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, dan CSP
 - siklus sesi WhatsApp (`test/whatsapp.test.js`): pairing QR/code, auto pairingPhone, disconnect/reconnect tanpa menghapus kredensial, resetSession dengan client baru dan event client lama diabaikan, logout dengan event `isLogout`/timeout/error, dan pemeliharaan kredensial
 - daftar grup WhatsApp (`test/wa.test.js`, `test/dashboard.test.js`, `test/dashboard-control.test.js`): `WA.syncGroups()` memanggil `queryAllGroups()` sekali, mengisi cache proses + ringkasan/metadata persisten SQLite, `knownChats` menggabungkan grup aktif walau belum punya riwayat chat, `getCachedGroupSummary` fallback ke cache persisten, `groupDetails` fallback metadata persisten saat query live gagal (kecuali `fresh=true`), dan action dashboard `syncGroups` tercatat di audit
 - live config persona (`test/config-live.test.js`, `test/persona-store.test.js`): `PersonaManager` update `config.persona` in-place dan reload membaca `config.persona` dari disk tanpa menyentuh rahasia; seluruh modul (`WorkingMemory`, `GroupTopicManager`, `CognitiveEngine`, `CharacterIdentity`, `GoalTracker`, `SelfGovernance`, `ReplyEvaluator`, `SocialInitiativeEngine`, `LearningService`, `LearningScheduler`, `AdaptivePreferences`, `KnowledgeConsolidator`, `SocialExtractor`, `GroupReporter`, `ReminderService`) membaca perubahan config tanpa construct ulang; toggle social/learning/cognitive di `Discussion` berlaku tanpa restart

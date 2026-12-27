@@ -286,7 +286,7 @@ export function createDashboardControl({
         chatJid: store.getPending?.(pendingId)?.group_jid || null,
         action: 'approve-pending',
         target: store.getPending?.(pendingId)?.member_jid || null,
-        detail: `#${pendingId} ${result.ok ? 'ok' : result.message || 'gagal'}`,
+        detail: result.ok ? `#${pendingId}` : `#${pendingId} ${result.message || 'gagal'}`,
         actor,
         ok: result.ok !== false
       })
@@ -303,7 +303,7 @@ export function createDashboardControl({
         chatJid: pending?.group_jid || null,
         action: 'reject-pending',
         target: pending?.member_jid || null,
-        detail: `#${pendingId} ${result.ok ? 'ok' : result.message || 'gagal'}`,
+        detail: result.ok ? `#${pendingId}` : `#${pendingId} ${result.message || 'gagal'}`,
         actor,
         ok: result.ok !== false
       })

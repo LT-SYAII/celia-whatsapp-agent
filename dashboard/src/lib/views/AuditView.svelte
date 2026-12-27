@@ -11,6 +11,7 @@
     auditDetailFailed,
     formatChatTitle,
     formatDateTimeUnix,
+    friendlyAuditDetail,
     makeAuditFilename,
     relativeSeconds
   } from '#lib/format.js'
@@ -284,7 +285,7 @@
                   {/if}
                 </td>
                 <td class={['break', 'detail-cell', failed && 'failed-detail']}>
-                  {row.detail || '—'}
+                  {friendlyAuditDetail(row.detail) || '—'}
                 </td>
               </tr>
             {/each}

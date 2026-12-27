@@ -81,4 +81,19 @@
     margin-top: auto;
     padding-top: 4px;
   }
+
+  @media (max-width: 720px) {
+    .stat-card {
+      padding: 12px;
+      gap: 6px;
+    }
+
+    .stat-value {
+      font-size: 20px;
+    }
+
+    .stat-hint {
+      font-size: 11.5px;
+    }
+  }
 </style>

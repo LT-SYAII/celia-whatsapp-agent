@@ -7,10 +7,12 @@ import {
   auditDetailFailed,
   chatDisplayName,
   clampPercent,
+  collapseRecentAudit,
   formatBooleanFlag,
   formatNumber,
   formatRatio,
   formatUptime,
+  friendlyAuditDetail,
   isGroupJid,
   isValidPhone,
   jidKindLabel,
@@ -110,7 +112,26 @@ test('format helper dashboard: nomor, JID, angka, waktu, audit', () => {
   assert.equal(relativeMs(null), '—')
   assert.equal(auditDetailFailed('gagal: koneksi'), true)
   assert.equal(auditDetailFailed('berhasil'), false)
-  assert.equal(makeAuditFilename(new Date(2026, 11, 26, 9, 5)), 'celia-audit-20261226-0905.json')
+  assert.equal(friendlyAuditDetail('ok: #2'), 'berhasil: #2')
+  assert.equal(friendlyAuditDetail('ok'), 'berhasil')
+  assert.equal(friendlyAuditDetail('gagal: x'), 'gagal: x')
+  assert.equal(friendlyAuditDetail(''), '')
+
+  const collapsed = collapseRecentAudit(
+    [
+      { id: 10, action: 'dashboard-reject-pending', detail: 'ok: #2', createdAt: 1000 },
+      { id: 9, action: 'reject-kick', detail: '#2 spam', createdAt: 1000 },
+      { id: 8, action: 'dashboard-pause', detail: 'ok', createdAt: 900 },
+      { id: 7, action: 'reject-warn', detail: 'tanpa pasangan', createdAt: 800 }
+    ],
+    5
+  )
+  assert.deepEqual(collapsed.map((row) => row.id), [10, 8, 7])
+  assert.equal(collapseRecentAudit([{ id: 1, action: 'dashboard-pause' }], 1).length, 1)
+  assert.equal(
+    makeAuditFilename(new Date(2026, 11, 26, 9, 5)),
+    'celia-audit-20261226-0905.json'
+  )
 })
 
 test('navigation metadata dashboard lengkap dan aman fallback', () => {

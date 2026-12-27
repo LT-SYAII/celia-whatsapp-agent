@@ -15,7 +15,7 @@
     "tag-stickers": "node --env-file-if-exists=.env scripts/tag-stickers.js",
     "eval:behavior": "node scripts/eval-behavior.mjs",
     "eval:behavior:live": "node --env-file-if-exists=.env scripts/eval-behavior.mjs --mode=live",
-    "test": "node --test test/",
+    "test": "node --test test/*.test.js",
     "dashboard:build": "npm --prefix dashboard run build",
     "dashboard:dev": "npm --prefix dashboard run dev"
   },

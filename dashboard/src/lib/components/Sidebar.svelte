@@ -1,10 +1,12 @@
 <script>
   import Icon from './Icon.svelte'
   import Badge from './Badge.svelte'
-  import { NAV_GROUPS } from '../navigation.js'
+  import { NAV_GROUPS, modeInfo } from '../navigation.js'
   import { formatNumber } from '../format.js'
 
   let { app } = $props()
+
+  const mode = $derived(modeInfo(app.status?.mode || 'dry-run'))
 
   function badgeCount(item) {
     if (item.badgeKey === 'pending') return app.pending.length
@@ -48,7 +50,7 @@
       </span>
       <span>
         <Icon name="sliders" size={13} />
-        Mode {app.status?.mode || '—'}
+        Mode {app.status ? mode.label : '—'}
       </span>
     </div>
   </div>

@@ -15,11 +15,13 @@
   import {
     chatDisplayName,
     clampPercent,
+    collapseRecentAudit,
     formatCompact,
     formatDateTimeUnix,
     formatNumber,
     formatRatio,
     formatUptime,
+    friendlyAuditDetail,
     relativeMs,
     relativeSeconds
   } from '#lib/format.js'
@@ -30,8 +32,8 @@
   const usage = $derived(status?.usage || null)
   const knownChats = $derived(app.visibleChats)
   const hiddenGroupCount = $derived(app.hiddenGroupCount)
-  const previewChats = $derived(knownChats.slice(0, 5))
-  const recentAudit = $derived(app.audit.slice(0, 5))
+  const previewChats = $derived(knownChats.slice(0, 4))
+  const recentAudit = $derived(collapseRecentAudit(app.audit, 4))
 
   const pairingRaw = $derived(app.pairing || status?.pairing || null)
   const pairingState = $derived(pairingInfo(pairingRaw?.status || 'starting'))
@@ -207,23 +209,6 @@
 
   <section class="stat-grid" aria-label="Ringkasan utama Celia">
     <StatCard
-      label="Status Celia"
-      icon={status?.paused ? 'pause' : 'play'}
-      tone={status?.paused ? 'warning' : 'success'}
-      value={status ? (status.paused ? 'Dijeda' : 'Aktif') : '—'}
-      hint={status ? `Mode ${mode.label}` : 'Memuat status…'}
-    >
-      <button
-        class="btn btn-sm {status?.paused ? 'btn-primary' : 'btn-secondary'}"
-        onclick={() => app.togglePause()}
-        disabled={app.busy || !status}
-      >
-        <Icon name={status?.paused ? 'play' : 'pause'} size={13} />
-        {status?.paused ? 'Lanjutkan' : 'Jeda'}
-      </button>
-    </StatCard>
-
-    <StatCard
       label="Pemakaian AI hari ini"
       icon="zap"
       tone="accent"
@@ -271,15 +256,7 @@
             status.stickers.sets?.length || 0
           } set`
         : 'Memuat…'}
-    >
-      <div class="cluster sets-preview">
-        {#each (status?.stickers?.sets || []).slice(0, 3) as set, index (`${set}-${index}`)}
-          <Badge tone="neutral">{set}</Badge>
-        {:else}
-          <span class="small muted">Belum ada set stiker.</span>
-        {/each}
-      </div>
-    </StatCard>
+    />
   </section>
 
   <section class="card card-pad">
@@ -296,7 +273,6 @@
           <strong>Atur Grup &amp; Chat</strong>
           <small>Pilih grup, lihat anggota, dan atur cara Celia menjawab.</small>
         </span>
-        <Icon name="chevron-right" size={16} />
       </button>
       <button class="quick-link" onclick={() => app.setView('persona')}>
         <span class="icon-box tone-accent"><Icon name="sparkles" size={18} /></span>
@@ -304,7 +280,6 @@
           <strong>Ubah Kepribadian Celia</strong>
           <small>Atur profil, gaya bicara, contoh obrolan, dan perilakunya.</small>
         </span>
-        <Icon name="chevron-right" size={16} />
       </button>
       <button class="quick-link" onclick={() => app.setView('messaging')}>
         <span class="icon-box tone-info"><Icon name="send" size={18} /></span>
@@ -312,7 +287,6 @@
           <strong>Kirim Pesan</strong>
           <small>Kirim teks atau stiker sebagai Celia ke grup atau chat.</small>
         </span>
-        <Icon name="chevron-right" size={16} />
       </button>
       <button class="quick-link" onclick={() => app.setView('approvals')}>
         <span class="icon-box tone-warning"><Icon name="inbox" size={18} /></span>
@@ -320,7 +294,6 @@
           <strong>Perlu Persetujuan</strong>
           <small>Lihat aksi yang menunggu keputusanmu.</small>
         </span>
-        <Icon name="chevron-right" size={16} />
       </button>
     </div>
   </section>
@@ -334,48 +307,26 @@
       <Badge tone={mode.tone} icon="sliders">{mode.label}</Badge>
     </div>
 
-    <div class="grid-2 quick-grid">
-      <label class="field">
-        <span class="field-label">Mode global</span>
-        <select
-          class="select"
-          value={status?.mode || 'dry-run'}
-          onchange={(event) => {
-            const select = event.currentTarget
-            const previous = status?.mode || 'dry-run'
-            void app.setGlobalMode(select.value).then((result) => {
-              if (!result) select.value = previous
-            })
-          }}
-          disabled={app.busy || !status}
-        >
-          {#each MODES as item (item.value)}
-            <option value={item.value}>{item.label}</option>
-          {/each}
-        </select>
-        <span class="field-hint">{mode.description}</span>
-      </label>
-
-      <div class="quick-card">
-        <p class="small muted">Status sekarang</p>
-        <p class="quick-title">
-          {status?.paused ? 'Celia sedang dijeda' : 'Celia aktif merespons'}
-        </p>
-        <p class="small muted">
-          {status?.paused
-            ? 'Semua balasan dan moderasi dihentikan sementara.'
-            : 'Balasan mengikuti mode, aturan grup, dan persetujuan.'}
-        </p>
-        <button
-          class="btn btn-sm {status?.paused ? 'btn-primary' : 'btn-secondary'}"
-          onclick={() => app.togglePause()}
-          disabled={app.busy || !status}
-        >
-          <Icon name={status?.paused ? 'play' : 'pause'} size={13} />
-          {status?.paused ? 'Lanjutkan Celia' : 'Jeda Celia'}
-        </button>
-      </div>
-    </div>
+    <label class="field quick-mode">
+      <span class="field-label">Mode global</span>
+      <select
+        class="select"
+        value={status?.mode || 'dry-run'}
+        onchange={(event) => {
+          const select = event.currentTarget
+          const previous = status?.mode || 'dry-run'
+          void app.setGlobalMode(select.value).then((result) => {
+            if (!result) select.value = previous
+          })
+        }}
+        disabled={app.busy || !status}
+      >
+        {#each MODES as item (item.value)}
+          <option value={item.value}>{item.label}</option>
+        {/each}
+      </select>
+      <span class="field-hint">{mode.description}</span>
+    </label>
   </section>
 
   <div class="panel-grid">
@@ -384,8 +335,7 @@
         <div>
           <h3 class="card-title">Grup &amp; chat siap dipakai</h3>
           <p class="card-sub">
-            {knownChats.length} tempat tampil{#if hiddenGroupCount > 0}
-              · {hiddenGroupCount} grup disembunyikan karena info belum lengkap{/if}.
+            {knownChats.length} tempat tampil{#if hiddenGroupCount > 0}{' · '}{hiddenGroupCount} grup disembunyikan karena info belum lengkap{/if}.
           </p>
         </div>
         <button class="btn btn-sm btn-secondary" onclick={() => app.setView('groups')}>
@@ -499,7 +449,7 @@
                   </span>
                 </div>
                 <p class="small muted break activity-detail">
-                  {actorLabel(row.actor)}{#if row.detail} · {row.detail}{/if}
+                  {actorLabel(row.actor)}{#if friendlyAuditDetail(row.detail)}{' · '}{friendlyAuditDetail(row.detail)}{/if}
                 </p>
               </div>
             </div>
@@ -797,32 +747,6 @@
     font-size: 11.5px;
   }
 
-  .sets-preview {
-    gap: 5px;
-  }
-
-  .quick-grid {
-    align-items: stretch;
-  }
-
-  .quick-card {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 5px;
-    padding: 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface-2);
-  }
-
-  .quick-title {
-    font-size: 13.5px;
-    font-weight: 660;
-    color: var(--text);
-    line-height: 1.35;
-  }
-
   .budget-main {
     display: flex;
     align-items: flex-end;
@@ -1101,13 +1025,26 @@
     }
   }
 
-  @media (max-width: 1024px) {
-    .quick-links {
-      grid-template-columns: 1fr;
-    }
-  }
-
   @media (max-width: 720px) {
+    .quick-links {
+      gap: 8px;
+    }
+
+    .quick-link {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 10px;
+    }
+
+    .quick-link-copy strong {
+      font-size: 12.5px;
+    }
+
+    .quick-link-copy small {
+      display: none;
+    }
+
     .op-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }

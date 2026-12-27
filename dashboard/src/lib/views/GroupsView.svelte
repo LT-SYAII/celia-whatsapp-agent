@@ -534,8 +534,7 @@
           <div class="alert alert-info">
             <Icon name="info" size={16} />
             <span>
-              Info singkat sudah tersedia: <strong>{cachedGroup.subject || '—'}</strong> ·
-              {cachedGroup.participantCount} peserta · {cachedGroup.adminCount} admin · bot
+              Info singkat sudah tersedia: <strong>{cachedGroup.subject || '—'}</strong>{' · '}{cachedGroup.participantCount} peserta{' · '}{cachedGroup.adminCount} admin{' · '}bot
               {cachedGroup.botIsAdmin ? 'admin' : 'bukan admin'}. Klik
               <strong>Muat metadata</strong> untuk detail lengkap.
             </span>
@@ -629,10 +628,7 @@
           <div class="info-fact">
             <span class="fact-label">Appeal</span>
             <span class="fact-value break">
-              {groupData.appealStatus || '—'}
-              {#if groupData.appealUpdateTime}
-                · {formatDateTimeUnix(groupData.appealUpdateTime)}
-              {/if}
+              {groupData.appealStatus || '—'}{#if groupData.appealUpdateTime}{' · '}{formatDateTimeUnix(groupData.appealUpdateTime)}{/if}
             </span>
           </div>
           <div class="info-fact">
