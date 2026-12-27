@@ -2,7 +2,10 @@
  * Dashboard operasional dan kontrol Celia (HTTP lokal + SvelteKit static UI).
  *
  * Keamanan default:
- * - bind ke 127.0.0.1 kecuali diubah di config;
+ * - bind ke 127.0.0.1 kecuali diubah di config; bind non-loopback wajib token;
+ * - header `Host` hanya menerima loopback, `dashboard.host`, atau `dashboard.allowedHosts`;
+ * - header keamanan (X-Frame-Options, X-Content-Type-Options, Referrer-Policy, CSP)
+ *   dikirim di semua respons;
  * - semua endpoint `/api/*` dan `/health` memerlukan `dashboard.token` bila diisi
  *   (header `Authorization: Bearer`, `x-dashboard-token`, atau `?token=` untuk GET);
  * - POST wajib `content-type: application/json` dan token lewat header;
@@ -25,8 +28,68 @@ export const DEFAULT_DASHBOARD = Object.freeze({
   enabled: false,
   host: '127.0.0.1',
   port: 8787,
-  token: ''
+  token: '',
+  allowedHosts: []
 })
+
+export const SECURITY_HEADERS = Object.freeze({
+  'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+})
+
+function stripHostPort(value) {
+  let host = String(value || '').trim().toLowerCase()
+  if (!host) return ''
+  if (host.startsWith('[')) {
+    const end = host.indexOf(']')
+    return end === -1 ? host : host.slice(1, end)
+  }
+  const firstColon = host.indexOf(':')
+  if (firstColon !== -1 && firstColon === host.lastIndexOf(':')) {
+    host = host.slice(0, firstColon)
+  }
+  return host.replace(/\.$/, '')
+}
+
+/** Apakah host adalah alamat loopback (localhost / 127.x.x.x / ::1). */
+export function isLoopbackHost(host) {
+  const clean = stripHostPort(host)
+  if (!clean) return false
+  return (
+    clean === 'localhost' ||
+    clean === '::1' ||
+    clean === '0:0:0:0:0:0:0:1' ||
+    /^127(?:\.\d{1,3}){3}$/.test(clean)
+  )
+}
+
+/**
+ * Host yang diizinkan untuk header Host: loopback + dashboard.host +
+ * dashboard.allowedHosts (untuk akses lewat domain/tunnel).
+ */
+export function isAllowedHost(hostHeader, settings = {}) {
+  const host = stripHostPort(hostHeader)
+  if (!host) return false
+  if (isLoopbackHost(host)) return true
+  const allowed = new Set()
+  for (const value of [settings?.host, ...(Array.isArray(settings?.allowedHosts) ? settings.allowedHosts : [])]) {
+    const clean = stripHostPort(value)
+    if (clean) allowed.add(clean)
+  }
+  return allowed.has(host)
+}
+
+export function assertDashboardHostSafe(settings = {}, token = '') {
+  const host = stripHostPort(settings?.host || '127.0.0.1')
+  if (!isLoopbackHost(host) && !cleanText(token)) {
+    throw new Error(
+      `Dashboard menolak bind ke host non-loopback "${host}" tanpa token. Isi dashboard.token (atau DASHBOARD_TOKEN) atau bind ke 127.0.0.1.`
+    )
+  }
+}
 
 const DEFAULT_STATIC_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -57,7 +120,8 @@ function json(res, status, payload, { head = false } = {}) {
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
-    'content-length': Buffer.byteLength(body)
+    'content-length': Buffer.byteLength(body),
+    ...SECURITY_HEADERS
   })
   res.end(head ? undefined : body)
 }
@@ -409,7 +473,8 @@ function serveStatic(res, staticDir, pathname, { head = false } = {}) {
   res.writeHead(200, {
     'content-type': MIME_TYPES[ext] || 'application/octet-stream',
     'cache-control': ext === '.html' ? 'no-store' : 'public, max-age=3600',
-    'content-length': body.length
+    'content-length': body.length,
+    ...SECURITY_HEADERS
   })
   res.end(head ? undefined : body)
 }
@@ -439,6 +504,7 @@ export function createDashboardServer({
     ...(config?.dashboard || {})
   }
   const token = cleanText(settings.token || process.env.DASHBOARD_TOKEN || '')
+  assertDashboardHostSafe(settings, token)
   const controller =
     control ||
     createDashboardControl({
@@ -464,6 +530,13 @@ export function createDashboardServer({
 
   async function handleRequest(req, res) {
     const url = new URL(req.url || '/', 'http://localhost')
+    if (!isAllowedHost(req.headers.host, settings)) {
+      json(res, 403, {
+        error: 'invalid_host',
+        message: `Host tidak diizinkan. Tambahkan ke dashboard.allowedHosts bila diakses lewat domain/tunnel.`
+      })
+      return
+    }
     const isApi = url.pathname.startsWith('/api/') || url.pathname === '/health'
     const head = req.method === 'HEAD'
     if (isApi) {
@@ -702,6 +775,8 @@ export function startDashboard(options = {}) {
       ...(options?.config?.dashboard || {})
     }
     const host = settings.host || '127.0.0.1'
+    const token = cleanText(settings.token || process.env.DASHBOARD_TOKEN || '')
+    assertDashboardHostSafe(settings, token)
     const port = Math.max(0, Number(settings.port) || 0)
     const server = createDashboardServer(options)
     server.once('error', reject)

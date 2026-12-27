@@ -479,6 +479,7 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `dashboard.host` | `127.0.0.1` | Alamat bind dashboard (default hanya lokal) |
 | `dashboard.port` | `8787` | Port dashboard |
 | `dashboard.token` | `""` | Token akses opsional; GET boleh lewat `?token=`, header `Authorization: Bearer`, atau `x-dashboard-token`; POST write wajib lewat header token (query token ditolak) |
+| `dashboard.allowedHosts` | `[]` | Daftar host tambahan yang diizinkan di header `Host` (mis. domain tunnel). Loopback selalu diizinkan; host asing ditolak 403. Bind non-loopback tanpa token ditolak saat start |
 | `telegram.stickerSets` | `["marinkitagawas2", "p_uNBehWg2Xu0DimYicdiC_by_SigStick7Bot", "ws_L2B4J_by_SoylanetAI_bot", "FrierenAnim", "MeguminKS", "Forger_Anya", "GSSipm"]` | Nama set stiker Telegram (Marin Kitagawa, Hiura Mihate, Frieren, Megumin, Anya Forger, Hu Tao) |
 | `telegram.stickerSetWeights` | `{"p_uNBehWg2Xu0DimYicdiC_by_SigStick7Bot": 8, "ws_L2B4J_by_SoylanetAI_bot": 8}` | Bobot pemilihan per set; set Hiura Mihate berbobot 8× agar lebih sering dikirim |
 | `telegram.maxPerSet` | `120` | Batas stiker per set |

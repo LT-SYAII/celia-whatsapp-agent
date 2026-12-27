@@ -177,7 +177,8 @@ const DEFAULTS = {
     enabled: false,
     host: '127.0.0.1',
     port: 8787,
-    token: ''
+    token: '',
+    allowedHosts: []
   },
   telegram: {
     token: '',
