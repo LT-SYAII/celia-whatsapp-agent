@@ -398,6 +398,7 @@ async function respond(batch) {
         model: config.llm.transcribeModel,
         command: config.llm.transcribeCommand,
         args: config.llm.transcribeArgs,
+        timeoutMs: config.llm.transcribeTimeoutMs,
         mimetype: media.mimetype
       })
       mediaNote = transcript

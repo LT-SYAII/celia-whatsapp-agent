@@ -218,6 +218,7 @@ const DEFAULTS = {
     transcribeBaseUrl: '',
     transcribeApiKey: '',
     transcribeModel: '',
+    transcribeTimeoutMs: 180000,
     // Transkripsi lokal opsional, mis. whisper.cpp:
     // transcribeCommand: '/usr/local/bin/whisper-cli'
     // transcribeArgs: ['-m', '/path/model.bin', '-f', '{file}', '-nt']
@@ -263,6 +264,10 @@ export function loadConfig(file = path.join(ROOT_DIR, 'config', 'config.json')) 
   config.llm.transcribeBaseUrl = process.env.TRANSCRIBE_BASE_URL || config.llm.transcribeBaseUrl
   config.llm.transcribeApiKey = process.env.TRANSCRIBE_API_KEY || config.llm.transcribeApiKey
   config.llm.transcribeModel = process.env.TRANSCRIBE_MODEL || config.llm.transcribeModel
+  if (process.env.TRANSCRIBE_TIMEOUT_MS) {
+    config.llm.transcribeTimeoutMs =
+      Number(process.env.TRANSCRIBE_TIMEOUT_MS) || config.llm.transcribeTimeoutMs
+  }
   config.llm.transcribeCommand = process.env.TRANSCRIBE_COMMAND || config.llm.transcribeCommand
   if (process.env.TRANSCRIBE_ARGS) {
     try {

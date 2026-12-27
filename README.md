@@ -334,6 +334,7 @@ Untuk moderasi, jadikan akun bot admin di grup target.
 | `TRANSCRIBE_MODEL` | tidak | `whisper-1` | Model transkripsi |
 | `TRANSCRIBE_COMMAND` | tidak | `/usr/local/bin/whisper-cli` | Command transkripsi lokal (mis. whisper.cpp) |
 | `TRANSCRIBE_ARGS` | tidak | `["-m","model.bin","-f","{file}","-nt"]` | Argumen JSON untuk transkripsi lokal; `{file}` diganti path audio |
+| `TRANSCRIBE_TIMEOUT_MS` | tidak | `180000` | Batas waktu satu proses transkripsi (ms) |
 | `DASHBOARD_ENABLED` | tidak | `true` | Override `dashboard.enabled` |
 | `DASHBOARD_HOST` | tidak | `127.0.0.1` | Override host dashboard |
 | `DASHBOARD_PORT` | tidak | `8787` | Override port dashboard |
@@ -494,6 +495,7 @@ Semua nilai di bawah bisa diubah. Env mengalahkan file config untuk nilai rahasi
 | `llm.maxMediaBytes` | `8388608` | Batas unduh media |
 | `llm.transcribeCommand` | `""` | Command CLI transkripsi lokal (mis. `/usr/local/bin/whisper-cli`); dipakai bila endpoint OpenAI tidak dikonfigurasi |
 | `llm.transcribeArgs` | `[]` | Argument command lokal; placeholder `{file}` diganti path audio sementara (bila tidak ada, path ditambahkan di akhir) |
+| `llm.transcribeTimeoutMs` | `180000` | Batas waktu satu proses transkripsi (ms), termasuk whisper.cpp lokal |
 
 ---
 
@@ -770,6 +772,8 @@ Prompt grup menyertakan secara terbatas:
 
 - **Gambar** diunduh lewat socket dan dikirim ke model vision sebagai data URL. Jika provider tidak mendukung gambar, Celia otomatis mencoba ulang tanpa gambar.
 - **Voice note** diunduh lalu ditranskripsi lewat endpoint bergaya OpenAI (`TRANSCRIBE_BASE_URL`/`TRANSCRIBE_API_KEY`/`TRANSCRIBE_MODEL`), atau lewat command lokal (`TRANSCRIBE_COMMAND`/`TRANSCRIBE_ARGS`, mis. whisper.cpp) bila endpoint tidak dikonfigurasi. Placeholder `{file}` di args diganti path audio sementara, dan file selalu dibersihkan setelah proses selesai. Jika keduanya belum dikonfigurasi, Celia hanya mencatat bahwa voice note diterima.
+  - Batas waktu transkripsi diatur `llm.transcribeTimeoutMs` / `TRANSCRIBE_TIMEOUT_MS` (default `180000` ms).
+  - **Catatan whisper.cpp + OGG Opus**: build `whisper-cli` tanpa dukungan FFmpeg/Opus tidak bisa membaca langsung voice note WhatsApp (OGG Opus). Gunakan wrapper yang mengonversi audio ke WAV 16 kHz mono dengan `ffmpeg` lalu memanggil `whisper-cli`; set `TRANSCRIBE_COMMAND` ke wrapper tersebut dan `TRANSCRIBE_ARGS=["{file}"]`.
 - **Video/dokumen** dikenali, tetapi isinya belum dianalisis.
 
 ---
@@ -864,7 +868,7 @@ Total 49 tool untuk owner di grup; 33 untuk admin grup; 19 untuk member biasa di
   - **Perubahan setting berlaku live tanpa restart bot**: `PersonaManager` memperbarui `config.persona` in-place (identitas objek tetap), semua layanan membaca `config.persona` lewat getter dinamis, dan modul social/learning/cognitive selalu tersedia lalu digerbang flag config terkini. Satu kali restart proses hanya diperlukan untuk memuat versi kode backend yang baru; setelah itu simpan persona/group/mode/sesi langsung berlaku di runtime.
   - Dashboard tidak pernah mengirim API key, token Telegram, session, atau isi pesan; default bind ke `127.0.0.1`. Bila `dashboard.token` diisi, endpoint API wajib token; POST wajib header token + `content-type: application/json` (query token ditolak untuk write; JSON rusak 400). Token dari `?token=` disimpan ke `localStorage` (`celia-dashboard-token`) lalu query dihapus dari URL. Semua aksi kontrol tercatat di `audit_log` dengan aktor `dashboard-owner`.
   - Frontend dibangun dengan SvelteKit; build ulang dengan `npm run dashboard:build` (atau `npm --prefix dashboard run build`). Hasil `dashboard/build/` ikut di-commit dan disajikan langsung, jadi rebuild frontend cukup di-refresh browser; perubahan backend butuh restart proses sekali untuk memuat kode baru. Verifikasi visual/UX dashboard dilakukan manual oleh pengguna (tidak memakai otomasi browser).
-- **Pemantauan transkripsi**: bila voice note tidak terbaca, cek konfigurasi endpoint `TRANSCRIBE_*` atau `llm.transcribeCommand`/`llm.transcribeArgs`.
+- **Pemantauan transkripsi**: bila voice note tidak terbaca, cek konfigurasi endpoint `TRANSCRIBE_*` atau `llm.transcribeCommand`/`llm.transcribeArgs`, pastikan model whisper tersedia, dan untuk voice note OGG Opus pastikan command bisa men-decode audio (mis. lewat wrapper `ffmpeg`). Naikkan `TRANSCRIBE_TIMEOUT_MS` bila audio panjang butuh waktu lebih lama.
 - **Memori**: `lupakan chat ini` menghapus memori, topik grup, relasi, profil, preference, mood, dan state diri fungsional untuk chat tersebut.
 - **Pemeliharaan memori**: memori, ringkasan, dan profil lebih dari 90 hari dibersihkan otomatis tiap jam; pengetahuan adaptif non-aktif (expired/superseded) lebih dari `persona.learning.retentionDays` dibersihkan tick otonom tiap 5 menit; pengiriman ulang pesan dengan ID WhatsApp yang sama tidak dicatat dua kali.
 
