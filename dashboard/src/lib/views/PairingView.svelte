@@ -1,7 +1,7 @@
 <script>
   import Icon from '#lib/components/Icon.svelte'
   import Badge from '#lib/components/Badge.svelte'
-  import { pairingInfo } from '#lib/navigation.js'
+  import { SESSION_FACTS, pairingInfo } from '#lib/navigation.js'
   import {
     formatDateTimeMs,
     isValidPhone,
@@ -20,6 +20,17 @@
   )
   const phoneValid = $derived(isValidPhone(app.phoneInput))
   const phoneEntered = $derived(Boolean(app.phoneInput.trim()))
+  const sessionFacts = $derived(
+    SESSION_FACTS.map((fact) => ({
+      ...fact,
+      value:
+        fact.key === 'connected'
+          ? Boolean(app.session?.connected || app.status?.connection?.connected)
+          : Boolean(app.session?.[fact.key])
+    }))
+  )
+  const sessionConfirmReady = $derived(app.sessionConfirm.trim() === 'YA')
+  const canLogout = $derived(Boolean(app.session?.canLogout))
 
   async function copyCode() {
     const code = app.pairing?.pairingCode
@@ -94,6 +105,116 @@
       </div>
     </div>
   {/if}
+
+  <section class="card card-pad session-card">
+    <div class="card-head">
+      <div>
+        <h3 class="card-title">Kontrol sesi WhatsApp</h3>
+        <p class="card-sub">
+          Reconnect, putuskan koneksi, logout perangkat, atau reset sesi lokal langsung dari
+          website tanpa restart bot. Semua aksi tercatat di audit log.
+        </p>
+      </div>
+      <Badge
+        tone={app.status?.session?.canLogout ? 'success' : connected ? 'info' : 'warning'}
+        icon={connected ? 'wifi' : 'wifi-off'}
+      >
+        {app.status?.session?.canLogout
+          ? 'Sesi aktif & terautentikasi'
+          : connected
+            ? 'Terhubung'
+            : 'Belum terhubung'}
+      </Badge>
+    </div>
+
+    <dl class="session-facts">
+      {#each sessionFacts as fact (fact.key)}
+        <div>
+          <dt>{fact.label}</dt>
+          <dd>
+            <Badge tone={fact.value ? 'success' : 'neutral'} icon={fact.value ? 'check' : 'circle'}>
+              {fact.value ? fact.trueLabel : fact.falseLabel}
+            </Badge>
+          </dd>
+        </div>
+      {/each}
+      <div>
+        <dt>Generasi client</dt>
+        <dd class="mono">{app.session?.clientGeneration ?? '—'}</dd>
+      </div>
+      <div>
+        <dt>Akun / perangkat</dt>
+        <dd class="mono break">
+          {app.pairing?.meJid || app.status?.connection?.botJid || '—'}
+        </dd>
+      </div>
+    </dl>
+
+    <div class="session-actions">
+      <button
+        class="btn btn-secondary"
+        onclick={() => app.sessionReconnect()}
+        disabled={app.busy}
+      >
+        {#if app.busy}
+          <span class="spinner"></span>
+        {:else}
+          <Icon name="refresh-cw" size={15} />
+        {/if}
+        Reconnect
+      </button>
+      <button
+        class="btn btn-secondary"
+        onclick={() => app.sessionDisconnect()}
+        disabled={app.busy}
+      >
+        <Icon name="wifi-off" size={15} /> Putuskan koneksi
+      </button>
+      <button
+        class="btn btn-danger-soft"
+        onclick={() => app.sessionLogout()}
+        disabled={app.busy || !canLogout || !sessionConfirmReady}
+      >
+        <Icon name="log-out" size={15} /> Logout perangkat
+      </button>
+      <button
+        class="btn btn-danger-soft"
+        onclick={() => app.sessionReset()}
+        disabled={app.busy || !sessionConfirmReady}
+      >
+        <Icon name="rotate-ccw" size={15} /> Reset sesi lokal
+      </button>
+    </div>
+
+    <label class="field session-confirm">
+      <span class="field-label">Konfirmasi logout / reset sesi</span>
+      <input
+        class="input mono"
+        bind:value={app.sessionConfirm}
+        placeholder="YA"
+        autocomplete="off"
+        aria-label="Ketik YA untuk konfirmasi logout atau reset sesi"
+      />
+      <span class={['field-hint', sessionConfirmReady && 'confirm-ok']}>
+        {#if sessionConfirmReady}
+          Konfirmasi valid. Tombol logout dan reset sesi aktif.
+        {:else}
+          Wajib ketik <span class="mono">YA</span> (huruf besar). Logout hanya aktif saat sesi
+          terautentikasi dan terhubung; reset sesi lokal bisa dilakukan saat sesi terputus.
+        {/if}
+      </span>
+    </label>
+
+    <div class="alert alert-info session-note">
+      <Icon name="info" size={15} />
+      <span>
+        <strong>Reconnect</strong> memakai kredensial tersimpan. <strong>Putuskan koneksi</strong>
+        menutup socket tanpa menghapus kredensial. <strong>Logout</strong> memutus perangkat di server
+        WhatsApp. <strong>Reset sesi lokal</strong> menghapus kredensial/state zapo lokal dan
+        menyiapkan client baru untuk pairing ulang.
+      </span>
+    </div>
+  </section>
 
   <div class="panel-grid">
     <section class="card card-pad span-7">
@@ -335,7 +456,7 @@
     padding: 28px;
     border: 1px dashed var(--border-strong);
     border-radius: 18px;
-    background: rgba(148, 163, 184, 0.03);
+    background: rgba(161, 161, 170, 0.03);
     text-align: center;
   }
 
@@ -346,7 +467,7 @@
     height: 84px;
     margin-bottom: 4px;
     border-radius: 24px;
-    background: linear-gradient(140deg, rgba(94, 234, 212, 0.14), rgba(129, 140, 248, 0.14));
+    background: linear-gradient(140deg, rgba(168, 85, 247, 0.14), rgba(139, 92, 246, 0.14));
     color: var(--accent);
   }
 
@@ -386,9 +507,9 @@
     justify-content: space-between;
     gap: 12px;
     padding: 12px 14px;
-    border: 1px solid rgba(251, 191, 36, 0.28);
-    border-radius: 15px;
-    background: rgba(251, 191, 36, 0.06);
+    border: 1px solid rgba(168, 85, 247, 0.35);
+    border-radius: 12px;
+    background: rgba(168, 85, 247, 0.08);
   }
 
   .pairing-code {
@@ -426,6 +547,58 @@
     color: var(--warning);
   }
 
+  .session-facts {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin: 0 0 16px;
+  }
+
+  .session-facts > div {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+    min-width: 0;
+  }
+
+  .session-facts dt {
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  .session-facts dd {
+    margin: 0;
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.4;
+  }
+
+  .session-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+    margin-bottom: 14px;
+  }
+
+  .session-confirm {
+    max-width: 420px;
+  }
+
+  .confirm-ok {
+    color: var(--success);
+  }
+
+  .session-note {
+    margin-top: 14px;
+  }
+
   .facts-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -454,12 +627,14 @@
   }
 
   @media (max-width: 860px) {
+    .session-facts,
     .facts-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
   @media (max-width: 520px) {
+    .session-facts,
     .facts-grid {
       grid-template-columns: 1fr;
     }

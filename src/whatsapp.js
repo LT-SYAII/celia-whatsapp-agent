@@ -46,12 +46,28 @@ function prettyPairingCode(code) {
   return String(code || '').replace(/[^0-9A-Za-z-]/g, '')
 }
 
+function safeCall(fn, fallback = null) {
+  try {
+    const value = fn()
+    return value === undefined ? fallback : value
+  } catch {
+    return fallback
+  }
+}
+
 /**
  * Membuat koneksi WhatsApp memakai zapo-js.
  * Pairing QR dan pairing code diproses lewat state yang dibaca dashboard web;
  * tidak ada QR/kode yang dicetak ke terminal.
- * connect() harus dipanggil untuk mulai terhubung; client yang sama bisa
- * dipakai lagi untuk reconnect setelah koneksi tertutup.
+ *
+ * Siklus hidup:
+ * - connect() dipanggil untuk mulai terhubung;
+ * - disconnect() menutup socket tanpa menghapus kredensial (bisa reconnect);
+ * - logout() memutus perangkat di server lalu menyiapkan client baru;
+ * - resetSession() memutus koneksi, menghapus state tersimpan, lalu menyiapkan
+ *   client baru agar pairing ulang bisa dilakukan tanpa restart proses.
+ * WaClient bersifat single-shot setelah logout, sehingga kedua aksi terakhir
+ * selalu membuat instance client baru di atas store yang sama.
  */
 export async function createWhatsAppConnection({
   databasePath,
@@ -59,29 +75,31 @@ export async function createWhatsAppConnection({
   pairingPhone = '',
   onMessage,
   onOpen,
-  onClose
-}) {
-  const logger = P({ level: 'silent' })
-  const store = await createPersistentStore(databasePath, logger)
-  const client = new WaClient(
-    {
-      store,
-      sessionId,
-      history: { enabled: false },
-      markOnlineOnConnect: false,
-      recoverFromClientTooOld: true
-    },
-    logger
-  )
+  onClose,
+  onClient,
+  logoutWaitMs = 8000,
+  logger = P({ level: 'silent' }),
+  storeFactory = createPersistentStore,
+  clientFactory = null
+} = {}) {
+  const store = await storeFactory(databasePath, logger)
 
   let pairingPhoneValue = normalizePhone(pairingPhone)
   let pairingRequested = false
+  const suppressedClients = new WeakSet()
+  let logoutRequested = false
+  let replacing = null
+  let client = null
+  let generation = 0
+  let logoutWaiters = []
+
   const pairing = {
     status: 'starting',
     qr: null,
     pairingCode: null,
     pairingPhone: pairingPhoneValue || null,
     lastError: null,
+    meJid: null,
     updatedAt: Date.now()
   }
 
@@ -92,7 +110,39 @@ export async function createWhatsAppConnection({
     return snapshot()
   }
 
+  const resetPairingState = () => {
+    pairingRequested = false
+    updatePairing({
+      status: 'starting',
+      qr: null,
+      pairingCode: null,
+      lastError: null,
+      meJid: null
+    })
+  }
+
+  const resolveLogoutWaiters = () => {
+    const waiters = logoutWaiters
+    logoutWaiters = []
+    for (const resolve of waiters) resolve()
+  }
+
+  const createClientInstance = () => {
+    if (clientFactory) return clientFactory(store)
+    return new WaClient(
+      {
+        store,
+        sessionId,
+        history: { enabled: false },
+        markOnlineOnConnect: false,
+        recoverFromClientTooOld: true
+      },
+      logger
+    )
+  }
+
   const requestPairingCode = async (inputPhone = '') => {
+    if (replacing) await replacing.catch(() => {})
     const phone = normalizePhone(inputPhone || pairingPhoneValue)
     if (!phone) {
       throw new Error('Nomor telepon wajib diisi untuk meminta pairing code.')
@@ -119,103 +169,312 @@ export async function createWhatsAppConnection({
       return snapshot()
     } catch (e) {
       pairingRequested = false
-      updatePairing({
-        lastError: safeError(e)
-      })
+      updatePairing({ lastError: safeError(e) })
       throw e
     }
   }
 
-  client.on('auth_qr', ({ qr }) => {
-    // Bila nomor pairing sudah dikonfigurasi, otomatis minta kode pairing,
-    // tetapi tampilkan hasilnya hanya di dashboard.
-    if (pairingPhoneValue && !pairing.pairingCode) {
-      void requestPairingCode(pairingPhoneValue).catch((e) =>
-        updatePairing({ lastError: safeError(e) })
-      )
-      return
-    }
-    if (pairing.status === 'waiting_pairing_code') {
-      // QR tetap diperbarui, tetapi status kode pairing dipertahankan.
-      updatePairing({ qr })
-      return
-    }
-    updatePairing({
-      status: 'waiting_scan',
-      qr,
-      pairingCode: null,
-      lastError: null
-    })
-  })
-
-  client.on('auth_pairing_required', () => {
-    if (pairingPhoneValue && !pairing.pairingCode) {
-      void requestPairingCode(pairingPhoneValue).catch((e) =>
-        updatePairing({ lastError: safeError(e) })
-      )
-    }
-  })
-
-  client.on('auth_paired', ({ credentials }) => {
-    pairingRequested = false
-    updatePairing({
-      status: 'paired',
-      qr: null,
-      pairingCode: null,
-      pairingPhone: pairingPhoneValue || null,
-      lastError: null,
-      meJid: credentials?.meJid || null
-    })
-  })
-
-  client.on('connection', (event) => {
+  const handleConnectionEvent = (sourceClient, event) => {
+    if (sourceClient !== client) return
     if (event.status === 'open') {
-      updatePairing({ status: 'connected', lastError: null })
+      pairingRequested = false
+      const meJid = safeCall(() => sourceClient.getCredentials?.()?.meJid, null)
+      updatePairing({
+        status: 'connected',
+        qr: null,
+        pairingCode: null,
+        lastError: null,
+        meJid: meJid || pairing.meJid || null
+      })
       onOpen?.()
       return
     }
     const loggedOut = Boolean(event.isLogout)
+    const intentional = suppressedClients.has(sourceClient) || logoutRequested
+    if (loggedOut) pairingRequested = false
     updatePairing({
       status: loggedOut ? 'logged_out' : 'disconnected',
       qr: loggedOut ? null : pairing.qr,
       pairingCode: loggedOut ? null : pairing.pairingCode,
-      lastError: `reason ${event.reason ?? '?'} code ${event.code ?? '?'}`
+      lastError:
+        intentional && !loggedOut
+          ? null
+          : `reason ${event.reason ?? '?'} code ${event.code ?? '?'}`
     })
     if (loggedOut) {
-      log('Sesi WhatsApp logout; pairing ulang lewat dashboard.')
-    } else {
+      log('Sesi WhatsApp logout; menyiapkan sesi baru untuk pairing ulang lewat dashboard.')
+    } else if (!intentional) {
       log(
         `Koneksi tertutup (reason ${event.reason ?? '?'}, code ${event.code ?? '?'})`
       )
     }
-    onClose?.({ loggedOut, reason: event.reason, code: event.code })
-  })
+    onClose?.({
+      loggedOut,
+      intentional,
+      reason: event.reason ?? null,
+      code: event.code ?? null
+    })
+    if (loggedOut) {
+      resolveLogoutWaiters()
+      void prepareFreshClient({ autoConnect: true }).catch((error) => {
+        warn('Gagal menyiapkan client baru setelah logout:', safeError(error))
+      })
+    }
+  }
 
-  client.on('stream_failure', (event) => {
-    warn(
-      'Stream failure:',
-      redactSecrets(event.failureReason || 'unknown', 120),
-      redactSecrets(event.failureMessage || '', 240)
-    )
-  })
+  const attachHandlers = (targetClient) => {
+    targetClient.on('auth_qr', ({ qr }) => {
+      if (targetClient !== client) return
+      // Bila nomor pairing sudah dikonfigurasi, otomatis minta kode pairing,
+      // tetapi tampilkan hasilnya hanya di dashboard.
+      if (pairingPhoneValue && !pairing.pairingCode) {
+        void requestPairingCode(pairingPhoneValue).catch((e) =>
+          updatePairing({ lastError: safeError(e) })
+        )
+        return
+      }
+      if (pairing.status === 'waiting_pairing_code') {
+        // QR tetap diperbarui, tetapi status kode pairing dipertahankan.
+        updatePairing({ qr })
+        return
+      }
+      updatePairing({
+        status: 'waiting_scan',
+        qr,
+        pairingCode: null,
+        lastError: null
+      })
+    })
 
-  client.on('stanza_error', (event) => {
-    warn('Stanza error:', event.code, redactSecrets(event.text || '', 240))
-  })
+    targetClient.on('auth_pairing_required', () => {
+      if (targetClient !== client) return
+      if (pairingPhoneValue && !pairing.pairingCode) {
+        void requestPairingCode(pairingPhoneValue).catch((e) =>
+          updatePairing({ lastError: safeError(e) })
+        )
+      }
+    })
 
-  client.on('message', (event) => {
-    Promise.resolve(onMessage(event)).catch((e) => warn('Gagal memproses pesan:', safeError(e)))
-  })
+    targetClient.on('auth_paired', ({ credentials }) => {
+      if (targetClient !== client) return
+      pairingRequested = false
+      updatePairing({
+        status: 'paired',
+        qr: null,
+        pairingCode: null,
+        pairingPhone: pairingPhoneValue || null,
+        lastError: null,
+        meJid: credentials?.meJid || null
+      })
+    })
 
-  const connect = () => client.connect()
-  const disconnect = () => client.disconnect()
+    targetClient.on('connection', (event) => handleConnectionEvent(targetClient, event))
+
+    targetClient.on('stream_failure', (event) => {
+      warn(
+        'Stream failure:',
+        redactSecrets(event.failureReason || 'unknown', 120),
+        redactSecrets(event.failureMessage || '', 240)
+      )
+    })
+
+    targetClient.on('stanza_error', (event) => {
+      warn('Stanza error:', event.code, redactSecrets(event.text || '', 240))
+    })
+
+    targetClient.on('message', (event) => {
+      Promise.resolve(onMessage(event)).catch((e) => warn('Gagal memproses pesan:', safeError(e)))
+    })
+  }
+
+  const setCurrentClient = (next, { notify = true } = {}) => {
+    client = next
+    generation += 1
+    if (notify) onClient?.(next)
+  }
+
+  const prepareFreshClient = ({ autoConnect = true } = {}) => {
+    if (replacing) return replacing
+    replacing = (async () => {
+      const next = createClientInstance()
+      attachHandlers(next)
+      setCurrentClient(next, { notify: true })
+      resetPairingState()
+      if (!autoConnect) return snapshot()
+      // connect() sengaja tidak di-await: pada pairing pertama promise baru
+      // selesai setelah QR/scan atau pairing code, sedangkan endpoint dashboard
+      // harus tetap responsif dan status pairing tetap bisa di-poll.
+      void Promise.resolve(next.connect()).catch((error) => {
+        if (next !== client) return
+        updatePairing({
+          status: 'disconnected',
+          lastError: safeError(error)
+        })
+        onClose?.({
+          loggedOut: false,
+          intentional: false,
+          reason: 'connect_error',
+          code: null
+        })
+      })
+      return snapshot()
+    })().finally(() => {
+      replacing = null
+    })
+    return replacing
+  }
+
+  const initialClient = createClientInstance()
+  attachHandlers(initialClient)
+  setCurrentClient(initialClient, { notify: false })
+
+  const connect = async () => {
+    if (replacing) await replacing.catch(() => {})
+    suppressedClients.delete(client)
+    return client.connect()
+  }
+
+  const disconnect = async () => {
+    if (replacing) await replacing.catch(() => {})
+    suppressedClients.add(client)
+    await client.disconnect()
+    return snapshot()
+  }
+
+  const reconnect = async () => {
+    if (replacing) await replacing.catch(() => {})
+    const state = safeCall(() => client.getState?.(), {}) || {}
+    if (state.connected) return snapshot()
+    suppressedClients.delete(client)
+    void Promise.resolve(client.connect()).catch((error) => {
+      updatePairing({
+        status: 'disconnected',
+        lastError: safeError(error)
+      })
+      onClose?.({
+        loggedOut: false,
+        intentional: false,
+        reason: 'connect_error',
+        code: null
+      })
+    })
+    return snapshot()
+  }
+
+  const logout = async () => {
+    if (replacing) await replacing.catch(() => {})
+    const previous = client
+    const credentials = safeCall(() => previous.getCredentials?.(), null)
+    const state = safeCall(() => previous.getState?.(), {}) || {}
+    if (!credentials?.meJid) {
+      throw new Error(
+        'Sesi belum terautentikasi; tidak ada perangkat tertaut yang bisa di-logout.'
+      )
+    }
+    if (!state.connected) {
+      throw new Error(
+        'Koneksi WhatsApp belum terhubung; logout hanya bisa dijalankan saat sesi aktif.'
+      )
+    }
+    let closeTimer = null
+    let settleClose = null
+    const onCloseWaiter = () => {
+      if (closeTimer) clearTimeout(closeTimer)
+      settleClose?.(true)
+    }
+    const closePromise = new Promise((resolve) => {
+      settleClose = resolve
+      closeTimer = setTimeout(() => {
+        logoutWaiters = logoutWaiters.filter((waiter) => waiter !== onCloseWaiter)
+        resolve(false)
+      }, logoutWaitMs)
+      logoutWaiters.push(onCloseWaiter)
+    })
+    logoutRequested = true
+    suppressedClients.add(previous)
+    try {
+      await previous.logout()
+    } catch (error) {
+      logoutRequested = false
+      suppressedClients.delete(previous)
+      if (closeTimer) clearTimeout(closeTimer)
+      logoutWaiters = logoutWaiters.filter((waiter) => waiter !== onCloseWaiter)
+      settleClose?.(false)
+      throw error
+    }
+    const closed = await closePromise
+    logoutRequested = false
+
+    // Bila server belum menutup socket dalam batas waktu, bersihkan state pada
+    // client lama saja agar sesi tetap bisa dipasangkan ulang. Jangan pernah
+    // memanggil clearStoredState pada client baru hasil prepareFreshClient.
+    if (!closed && client === previous) {
+      const stillAuthenticated = Boolean(
+        safeCall(() => previous.getCredentials?.()?.meJid, null)
+      )
+      const stillConnected = Boolean(safeCall(() => previous.getState?.()?.connected, false))
+      if (stillAuthenticated || stillConnected) {
+        await previous.disconnect().catch((error) => {
+          warn('Gagal menutup client lama saat logout timeout:', safeError(error))
+        })
+        await previous.clearStoredState().catch((error) => {
+          warn('Gagal membersihkan state client lama saat logout timeout:', safeError(error))
+        })
+      }
+    }
+    if (client === previous) {
+      await prepareFreshClient({ autoConnect: true })
+    } else if (replacing) {
+      await replacing.catch(() => {})
+    }
+    return snapshot()
+  }
+
+  const resetSession = async () => {
+    if (replacing) await replacing.catch(() => {})
+    const previous = client
+    suppressedClients.add(previous)
+    try {
+      await previous.disconnect().catch(() => {})
+      await previous.clearStoredState()
+    } finally {
+      logoutRequested = false
+      resetPairingState()
+    }
+    await prepareFreshClient({ autoConnect: true })
+    return snapshot()
+  }
+
+  const getSessionState = () => {
+    const state = safeCall(() => client.getState?.(), {}) || {}
+    const credentials = safeCall(() => client.getCredentials?.(), null) || {}
+    const meJid = credentials?.meJid || pairing.meJid || null
+    return {
+      connected: Boolean(state.connected),
+      registered: Boolean(state.registered),
+      authenticated: Boolean(meJid || state.registered),
+      hasCredentials: Boolean(credentials?.meJid),
+      hasQr: Boolean(state.hasQr || pairing.qr),
+      hasPairingCode: Boolean(state.hasPairingCode || pairing.pairingCode),
+      canLogout: Boolean(credentials?.meJid && state.connected),
+      meJid,
+      clientGeneration: generation
+    }
+  }
 
   return {
-    client,
+    get client() {
+      return client
+    },
+    store,
     connect,
     disconnect,
+    reconnect,
+    logout,
+    resetSession,
     pairing,
     getPairingState: snapshot,
+    getSessionState,
     requestPairingCode
   }
 }

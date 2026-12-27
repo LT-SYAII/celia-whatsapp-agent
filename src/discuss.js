@@ -99,6 +99,7 @@ export class Discussion {
       workingMemory ||
       new WorkingMemory({
         store,
+        config,
         maxMessages: config.persona?.maxContextMessages,
         maxChars: config.persona?.maxContextChars,
         botName: config.botName
@@ -114,14 +115,12 @@ export class Discussion {
         : null)
     this.social =
       social ||
-      (config.persona?.socialEnabled === false
-        ? null
-        : createSocialModules({
-            store,
-            workingMemory: this.workingMemory,
-            episodic: this.episodic,
-            botName: config.botName
-          }))
+      createSocialModules({
+        store,
+        workingMemory: this.workingMemory,
+        episodic: this.episodic,
+        botName: config.botName
+      })
     this.groupTopics =
       groupTopics ||
       (store &&
@@ -147,7 +146,7 @@ export class Discussion {
         : null)
     this.learning =
       learning ||
-      (config.persona?.learning?.enabled !== false && canUseLearningLayer(store)
+      (canUseLearningLayer(store)
         ? new LearningService({
             store,
             llm: this.llm,
@@ -168,14 +167,12 @@ export class Discussion {
     this.character = new CharacterIdentity({ name: config.botName, config })
     this.cognitive =
       cognitive ||
-      (config.persona?.cognitive?.enabled === true
-        ? new CognitiveEngine({
-            llm: this.llm,
-            config: this.config,
-            store: this.store,
-            character: this.character
-          })
-        : null)
+      new CognitiveEngine({
+        llm: this.llm,
+        config: this.config,
+        store: this.store,
+        character: this.character
+      })
     this.selfState = new SelfState({
       store: this.store,
       config: this.config,
@@ -246,6 +243,18 @@ export class Discussion {
     this.seenReactions = new Set()
   }
 
+  get socialEnabled() {
+    return this.config?.persona?.socialEnabled !== false
+  }
+
+  get learningEnabled() {
+    return this.config?.persona?.learning?.enabled !== false
+  }
+
+  get cognitiveEnabled() {
+    return this.config?.persona?.cognitive?.enabled === true
+  }
+
   // Facade lama agar pemanggil yang membaca map konteks tetap kompatibel.
   get contexts() {
     return this.workingMemory.contexts
@@ -279,7 +288,7 @@ export class Discussion {
       }
     }
 
-    if (this.social && entry?.text && !this.wa.isBot(senderJid)) {
+    if (this.socialEnabled && this.social && entry?.text && !this.wa.isBot(senderJid)) {
       try {
         noteSocialMessage(this.social, {
           chatJid,
@@ -334,7 +343,7 @@ export class Discussion {
         })
 
         const cfg = this.config.persona
-        if (this.learning) {
+        if (this.learning && this.learningEnabled) {
           this.#triggerPersistentLearning({
             chatJid,
             senderJid,
@@ -750,7 +759,9 @@ export class Discussion {
    * tetapi payload mentions tidak lagi menyertakan JID tersebut.
    */
   #sanitizeBlockedMentions({ chatJid, text, correlationId = null }) {
-    if (!text || typeof this.social?.boundaries?.list !== 'function') return text
+    if (!this.socialEnabled || !text || typeof this.social?.boundaries?.list !== 'function') {
+      return text
+    }
     let blocked = []
     try {
       blocked = this.social.boundaries
@@ -916,11 +927,13 @@ export class Discussion {
       ? Math.min(maxEpisodes, governanceHints.episodeLimit ?? maxEpisodes)
       : 0
     const avoidEpisodeIds =
-      this.cognitive?.reflection?.contextIrrelevantEpisodeIds?.({
-        chatJid,
-        memberJid: senderJid,
-        limit: 50
-      }) || []
+      (this.cognitiveEnabled &&
+        this.cognitive?.reflection?.contextIrrelevantEpisodeIds?.({
+          chatJid,
+          memberJid: senderJid,
+          limit: 50
+        })) ||
+      []
     const retrievalStarted = Date.now()
     let retrievalStatus = 'ok'
     let memoryResult = {
@@ -959,6 +972,18 @@ export class Discussion {
       )
       throw e
     }
+    if (!this.socialEnabled && memoryResult) {
+      memoryResult = {
+        ...memoryResult,
+        boundaries: [],
+        relationships: [],
+        interactions: null,
+        continuity: null
+      }
+    }
+    if (!this.learningEnabled && memoryResult) {
+      memoryResult = { ...memoryResult, preferences: [], groupMemories: [] }
+    }
     log(
       `[memori]${cid} ${chatJid}: status=${retrievalStatus} episode=${
         memoryResult.episodes?.length || 0
@@ -971,14 +996,15 @@ export class Discussion {
       maxItems: maxEpisodes,
       timezone: this.config.timezone
     })
-    const personalPreferences =
-      memoryResult.preferences ||
-      this.learning?.effectivePreferences({
-        chatJid,
-        memberJid: senderJid,
-        limit: this.config.persona?.socialMaxItems || 5
-      }) ||
-      []
+    const personalPreferences = !this.learningEnabled
+      ? []
+      : memoryResult.preferences ||
+        this.learning?.effectivePreferences({
+          chatJid,
+          memberJid: senderJid,
+          limit: this.config.persona?.socialMaxItems || 5
+        }) ||
+        []
     if (memoryResult) memoryResult.preferences = personalPreferences
     const socialMaxItems = this.config.persona?.socialMaxItems || 5
     const memberNames = {}
@@ -1047,7 +1073,7 @@ export class Discussion {
 
     const effectiveMode = mode || this.config.mode || 'dry-run'
     const cognitiveStarted = Date.now()
-    const cognitive = this.cognitive
+    const cognitive = this.cognitive && this.cognitiveEnabled
       ? await this.cognitive.analyze({
           chatJid,
           groupName: groupName || '',
@@ -1553,7 +1579,7 @@ export class Discussion {
     const row = this.store.getStyleRow(chatJid)
     if (!row || row.samples - (row.notes_samples || 0) < cfg.reflectEvery) return
 
-    if (this.learning) {
+    if (this.learning && this.learningEnabled) {
       void this.learning.scheduler
         .runExclusive(
           {
@@ -1646,7 +1672,7 @@ export class Discussion {
   async #maybeSummarize(chatJid) {
     const cfg = this.config.persona
     if (!cfg.summaryEnabled || !this.llm?.enabled || !this.store) return
-    if (this.learning) {
+    if (this.learning && this.learningEnabled) {
       const result = await this.learning.scheduler.runExclusive(
         {
           job: LEARNING_JOBS.SUMMARY,
@@ -1686,7 +1712,7 @@ export class Discussion {
     const cfg = this.config.persona
     if (!cfg.profilesEnabled || !this.llm?.enabled || !this.store) return
 
-    if (this.learning) {
+    if (this.learning && this.learningEnabled) {
       const result = await this.learning.learnMember({ chatJid, memberJid, memberName })
       if (result?.error) log(`[profil] gagal memperbarui profil member: ${safeError(result.error)}`)
       return

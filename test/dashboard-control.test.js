@@ -6,6 +6,7 @@ import { Store } from '../src/db.js'
 import { DEFAULTS } from '../src/config.js'
 import { GroupSettings } from '../src/group-settings.js'
 import { Moderator } from '../src/moderator.js'
+import { createPersonaManager } from '../src/persona-store.js'
 import { createDashboardControl } from '../src/dashboard-control.js'
 
 const GROUP = '120363000000000001@g.us'
@@ -18,7 +19,7 @@ function tempStore() {
   return { store: new Store(path.join(dir, 'test.db')), dir }
 }
 
-function makeEnv({ mode = 'auto' } = {}) {
+function makeEnv({ mode = 'auto', session = null, personaManager = null, waOverrides = {} } = {}) {
   const { store, dir } = tempStore()
   const config = structuredClone(DEFAULTS)
   config.mode = mode
@@ -44,7 +45,8 @@ function makeEnv({ mode = 'auto' } = {}) {
     sticker: async (chat, file) => {
       actions.push(['sticker', chat, file])
       return { id: `STK-${actions.length}` }
-    }
+    },
+    ...waOverrides
   }
   const moderator = new Moderator({
     config,
@@ -80,6 +82,8 @@ function makeEnv({ mode = 'auto' } = {}) {
     moderator,
     discussion,
     wa,
+    session,
+    personaManager,
     stickerLibrary,
     mood,
     now: () => 1700000000
@@ -328,5 +332,290 @@ test('dashboard control: moderasi manual menghormati mode dan konfirmasi, kirim 
   } finally {
     env.store.close()
     fs.rmSync(env.dir, { recursive: true, force: true })
+  }
+})
+
+test('dashboard control: aksi sesi WhatsApp butuh konfirmasi YA, memanggil controller, dan tercatat di audit', async () => {
+  const calls = []
+  let logoutError = null
+  const session = {
+    reconnect: async () => calls.push('reconnect'),
+    disconnect: async () => calls.push('disconnect'),
+    logout: async () => {
+      if (logoutError) throw new Error(logoutError)
+      calls.push('logout')
+    },
+    resetSession: async () => calls.push('resetSession')
+  }
+  const env = makeEnv({ session })
+  try {
+    assert.equal((await env.control.handleAction('sessionReconnect')).ok, true)
+    assert.equal((await env.control.handleAction('sessionDisconnect')).ok, true)
+
+    const logoutDenied = await env.control.handleAction('sessionLogout', {})
+    assert.equal(logoutDenied.ok, false)
+    assert.match(logoutDenied.message, /confirm "YA"/)
+    assert.equal(calls.includes('logout'), false)
+
+    const resetDenied = await env.control.handleAction('sessionReset', { confirm: 'ya' })
+    assert.equal(resetDenied.ok, false)
+    assert.equal(calls.includes('resetSession'), false)
+
+    assert.equal((await env.control.handleAction('sessionLogout', { confirm: 'YA' })).ok, true)
+    assert.equal((await env.control.handleAction('sessionReset', { confirm: 'YA' })).ok, true)
+    assert.deepEqual(calls, ['reconnect', 'disconnect', 'logout', 'resetSession'])
+
+    logoutError = 'server menolak logout'
+    const logoutFailed = await env.control.handleAction('sessionLogout', { confirm: 'YA' })
+    assert.equal(logoutFailed.ok, false)
+    assert.match(logoutFailed.message, /server menolak logout/)
+
+    const audit = env.store.recentAudit(50)
+    for (const action of [
+      'dashboard-session-reconnect',
+      'dashboard-session-disconnect',
+      'dashboard-session-logout',
+      'dashboard-session-reset'
+    ]) {
+      assert.equal(audit.some((row) => row.action === action), true, action)
+    }
+    const failed = audit.find((row) => row.action === 'dashboard-session-logout')
+    assert.match(String(failed.detail), /^gagal: server menolak logout/)
+  } finally {
+    env.store.close()
+    fs.rmSync(env.dir, { recursive: true, force: true })
+  }
+})
+
+test('dashboard control: aksi sesi gagal rapi bila controller sesi tidak tersedia', async () => {
+  const env = makeEnv()
+  try {
+    for (const action of ['sessionReconnect', 'sessionDisconnect']) {
+      const result = await env.control.handleAction(action)
+      assert.equal(result.ok, false)
+      assert.match(result.message, /belum tersedia/)
+    }
+    assert.match(
+      (await env.control.handleAction('sessionLogout', { confirm: 'YA' })).message,
+      /belum tersedia/
+    )
+    assert.match(
+      (await env.control.handleAction('sessionReset', { confirm: 'YA' })).message,
+      /belum tersedia/
+    )
+    assert.equal(
+      env.store.recentAudit(20).some((row) => row.action.startsWith('dashboard-session-')),
+      false
+    )
+  } finally {
+    env.store.close()
+    fs.rmSync(env.dir, { recursive: true, force: true })
+  }
+})
+
+test('dashboard control: detail grup lengkap, fresh, fallback metadata, dan validasi', async () => {
+  const env = makeEnv({
+    waOverrides: {
+      metadata: async (jid) => ({
+        jid,
+        subject: 'Grup Uji',
+        desc: 'Deskripsi grup',
+        participants: [
+          { jid: '6281111111111@s.whatsapp.net', isAdmin: true, isSuperAdmin: true },
+          { jid: '6282222222222@s.whatsapp.net', isAdmin: false }
+        ]
+      })
+    }
+  })
+  try {
+    const fallback = await env.control.handleAction('getGroupDetails', { chatJid: GROUP })
+    assert.equal(fallback.ok, true)
+    assert.equal(fallback.chatJid, GROUP)
+    assert.equal(fallback.fresh, false)
+    assert.equal(fallback.group.subject, 'Grup Uji')
+    assert.equal(fallback.group.participantCount, 2)
+    assert.equal(fallback.group.adminCount, 1)
+    assert.equal(fallback.group.participants[0].role, 'superadmin')
+    assert.equal(fallback.settings.mode, 'auto')
+
+    env.groupSettings.set(GROUP, { mode: 'approve' })
+    const withSettings = await env.control.handleAction('getGroupDetails', { chatJid: GROUP })
+    assert.equal(withSettings.settings.mode, 'approve')
+
+    const nonGroup = await env.control.handleAction('getGroupDetails', {
+      chatJid: '6281111111111@s.whatsapp.net'
+    })
+    assert.equal(nonGroup.ok, false)
+    assert.match(nonGroup.message, /grup/)
+
+    const noWa = createDashboardControl({
+      store: env.store,
+      config: env.config,
+      groupSettings: env.groupSettings,
+      moderator: env.moderator,
+      wa: null,
+      now: () => 1700000000
+    })
+    const noConnection = await noWa.handleAction('getGroupDetails', { chatJid: GROUP })
+    assert.equal(noConnection.ok, false)
+    assert.match(noConnection.message, /belum siap/)
+  } finally {
+    env.store.close()
+    fs.rmSync(env.dir, { recursive: true, force: true })
+  }
+
+  const calls = []
+  const freshEnv = makeEnv({
+    waOverrides: {
+      groupDetails: async (chatJid, options) => {
+        calls.push([chatJid, options])
+        return {
+          jid: chatJid,
+          subject: 'Grup Detail',
+          size: 3,
+          participantCount: 3,
+          adminCount: 2,
+          superAdminCount: 1,
+          botIsAdmin: true,
+          participants: [
+            { jid: '999999999999@lid', role: 'admin', isBot: true },
+            { jid: '6282222222222@s.whatsapp.net', role: 'member', isBot: false }
+          ],
+          fetchedAt: 1234
+        }
+      }
+    }
+  })
+  try {
+    const result = await freshEnv.control.handleAction('getGroupDetails', {
+      chatJid: GROUP,
+      fresh: '1'
+    })
+    assert.equal(result.ok, true)
+    assert.equal(result.fresh, true)
+    assert.equal(result.group.subject, 'Grup Detail')
+    assert.equal(result.group.botIsAdmin, true)
+    assert.equal(result.group.participants.length, 2)
+    assert.deepEqual(calls, [[GROUP, { fresh: true }]])
+
+    const cached = await freshEnv.control.handleAction('getGroupDetails', { chatJid: GROUP })
+    assert.equal(cached.fresh, false)
+    assert.deepEqual(calls[1], [GROUP, { fresh: false }])
+  } finally {
+    freshEnv.store.close()
+    fs.rmSync(freshEnv.dir, { recursive: true, force: true })
+  }
+})
+
+test('dashboard control: editor persona lewat controller dengan whitelist, audit, dan reload', async () => {
+  const baseDir = fs.mkdtempSync(path.join('/tmp/opencode', 'celia-ctrl-persona-'))
+  const personaDir = path.join(baseDir, 'persona')
+  fs.mkdirSync(personaDir, { recursive: true })
+  fs.writeFileSync(path.join(personaDir, 'persona.md'), 'Profil awal Celia\n')
+  fs.writeFileSync(path.join(personaDir, 'character.md'), 'Karakter awal Celia\n')
+  fs.writeFileSync(path.join(personaDir, 'examples.json'), '["contoh satu"]\n')
+  const configFile = path.join(baseDir, 'config', 'config.json')
+  fs.mkdirSync(path.dirname(configFile), { recursive: true })
+  fs.writeFileSync(
+    configFile,
+    JSON.stringify({
+      botName: 'Celia',
+      llm: { apiKey: 'sk-rahasia-ctrl' },
+      dashboard: { token: 'token-dashboard-ctrl' },
+      persona: { enabled: true, ownerName: 'Owner Lama', autonomy: { level: 'high' } }
+    })
+  )
+  const managerConfig = {
+    persona: {
+      enabled: true,
+      ownerName: 'Owner Lama',
+      autonomy: { level: 'high' }
+    }
+  }
+  const persona = {
+    profile: 'Profil awal Celia',
+    character: 'Karakter awal Celia',
+    examples: ['contoh satu']
+  }
+  const personaManager = createPersonaManager({
+    dir: personaDir,
+    configFile,
+    config: managerConfig,
+    persona
+  })
+  const env = makeEnv({ personaManager })
+  try {
+    const read = await env.control.handleAction('getPersona')
+    assert.equal(read.ok, true)
+    assert.equal(read.profile, 'Profil awal Celia')
+    assert.equal(read.config.ownerName, 'Owner Lama')
+    assert.doesNotMatch(JSON.stringify(read), /sk-rahasia-ctrl|token-dashboard-ctrl/)
+
+    const unknown = await env.control.handleAction('savePersona', {
+      profile: 'x',
+      admin: true
+    })
+    assert.equal(unknown.ok, false)
+    assert.match(unknown.message, /field persona tidak dikenal/)
+
+    const invalid = await env.control.handleAction('savePersona', {
+      config: { replyChance: 9 }
+    })
+    assert.equal(invalid.ok, false)
+    assert.match(invalid.message, /rentang/)
+
+    const saved = await env.control.handleAction('savePersona', {
+      profile: 'Profil rahasia baru',
+      examples: ['a', 'b'],
+      config: { ownerName: 'Owner Baru', autonomy: { maxRepliesPerHour: 7 } }
+    })
+    assert.equal(saved.ok, true)
+    assert.match(saved.message, /disimpan/)
+    assert.equal(saved.profile, 'Profil rahasia baru')
+    assert.deepEqual(saved.examples, ['a', 'b'])
+    assert.equal(saved.config.ownerName, 'Owner Baru')
+    assert.equal(saved.config.autonomy.level, 'high')
+    assert.equal(saved.config.autonomy.maxRepliesPerHour, 7)
+    assert.equal(persona.profile, 'Profil rahasia baru')
+    assert.equal(managerConfig.persona.ownerName, 'Owner Baru')
+    assert.equal(managerConfig.persona.autonomy.level, 'high')
+
+    const raw = JSON.parse(fs.readFileSync(configFile, 'utf8'))
+    assert.equal(raw.llm.apiKey, 'sk-rahasia-ctrl')
+    assert.equal(raw.dashboard.token, 'token-dashboard-ctrl')
+    assert.equal(raw.persona.ownerName, 'Owner Baru')
+    assert.equal(raw.persona.autonomy.maxRepliesPerHour, 7)
+    assert.equal(raw.persona.autonomy.level, 'high')
+
+    const auditRows = env.store.recentAudit(50)
+    const saveAudit = auditRows.filter((row) => row.action === 'dashboard-save-persona')
+    assert.equal(saveAudit.length >= 2, true)
+    const successAudit = saveAudit.find((row) => /^ok:/.test(String(row.detail)))
+    assert.match(String(successAudit?.detail), /files=profile,examples/)
+    assert.match(String(successAudit?.detail), /config=ownerName,autonomy\.maxRepliesPerHour/)
+    assert.equal(
+      auditRows.some(
+        (row) => row.action === 'dashboard-save-persona' && /^gagal:/.test(String(row.detail))
+      ),
+      true
+    )
+    assert.doesNotMatch(
+      JSON.stringify(auditRows),
+      /Profil rahasia baru|sk-rahasia-ctrl|token-dashboard-ctrl/
+    )
+
+    fs.writeFileSync(path.join(personaDir, 'persona.md'), 'Diubah manual di disk\n')
+    const reloaded = await env.control.handleAction('reloadPersona')
+    assert.equal(reloaded.ok, true)
+    assert.equal(reloaded.profile, 'Diubah manual di disk')
+    assert.equal(persona.profile, 'Diubah manual di disk')
+    assert.equal(
+      env.store.recentAudit(50).some((row) => row.action === 'dashboard-reload-persona'),
+      true
+    )
+  } finally {
+    env.store.close()
+    fs.rmSync(env.dir, { recursive: true, force: true })
+    fs.rmSync(baseDir, { recursive: true, force: true })
   }
 })

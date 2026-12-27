@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url'
 import {
   auditDetailFailed,
   clampPercent,
+  formatBooleanFlag,
   formatNumber,
   formatRatio,
+  formatUptime,
   isGroupJid,
   isValidPhone,
   jidKindLabel,
@@ -18,10 +20,14 @@ import {
   relativeSeconds
 } from '../dashboard/src/lib/format.js'
 import {
+  GROUP_INFO_FLAGS,
+  GROUP_MODES,
   MODERATION_ACTIONS,
   MODES,
   NAV_GROUPS,
   PAIRING_STATUS,
+  PARTICIPANT_ROLES,
+  SESSION_FACTS,
   VIEW_META,
   actionCategory,
   actionLabel,
@@ -29,7 +35,8 @@ import {
   getViewMeta,
   modeInfo,
   moderationActionInfo,
-  pairingInfo
+  pairingInfo,
+  participantRoleInfo
 } from '../dashboard/src/lib/navigation.js'
 import {
   buildGroupEdit,
@@ -37,7 +44,23 @@ import {
   splitList,
   validateGroupEdit
 } from '../dashboard/src/lib/group-settings.js'
+import {
+  PERSONA_FIELDS,
+  PERSONA_FIELD_GROUPS,
+  PERSONA_LIMITS,
+  buildPersonaDraft,
+  buildPersonaPayload,
+  ensurePersonaConfig,
+  formatPersonaBytes,
+  getPersonaPath,
+  parsePersonaExamples,
+  setPersonaPath,
+  validatePersonaDraft
+} from '../dashboard/src/lib/persona.js'
 import { ICONS } from '../dashboard/src/lib/icons.js'
+import { DASHBOARD_ENDPOINTS, endpointKey } from '../dashboard/src/lib/endpoints.js'
+import { DEFAULTS } from '../src/config.js'
+import { PERSONA_CONFIG_SCHEMA } from '../src/persona-store.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dashboard', 'src', 'lib')
 
@@ -208,6 +231,189 @@ test('editor pengaturan grup: bentuk draft, payload, validasi', () => {
   )
 })
 
+test('format helper dashboard: uptime dan flag boolean', () => {
+  assert.equal(formatUptime(0), '0 dtk')
+  assert.equal(formatUptime(65), '1 mnt 5 dtk')
+  assert.equal(formatUptime(3700), '1 jam 1 mnt')
+  assert.equal(formatUptime(90000), '1 hari 1 jam')
+  assert.equal(formatUptime(null), '—')
+  assert.equal(formatUptime('abc'), '—')
+  assert.equal(formatBooleanFlag(null), '—')
+  assert.equal(formatBooleanFlag(true), 'Ya')
+  assert.equal(formatBooleanFlag(false), 'Tidak')
+})
+
+test('navigation metadata sesi, persona, peran grup, dan aksi baru', () => {
+  const navIds = NAV_GROUPS.flatMap((group) => group.items.map((item) => item.id))
+  assert.equal(navIds.includes('persona'), true)
+  assert.equal(actionLabel('dashboard-session-reconnect'), 'Reconnect WhatsApp')
+  assert.equal(actionLabel('dashboard-session-disconnect'), 'Putuskan WhatsApp')
+  assert.equal(actionLabel('dashboard-session-logout'), 'Logout perangkat WhatsApp')
+  assert.equal(actionLabel('dashboard-session-reset'), 'Reset sesi WhatsApp')
+  assert.equal(actionLabel('dashboard-save-persona'), 'Simpan persona')
+  assert.equal(actionLabel('dashboard-reload-persona'), 'Muat ulang persona')
+
+  assert.equal(actionCategory('dashboard-session-reset'), 'session')
+  assert.equal(actionCategory('dashboard-save-persona'), 'persona')
+  assert.equal(actionCategory('dashboard-reload-persona'), 'persona')
+  assert.equal(actionCategory('dashboard-pause'), 'dashboard')
+  assert.equal(actionTone('dashboard-session-logout'), 'danger')
+  assert.equal(actionTone('dashboard-session-reset'), 'danger')
+  assert.equal(actionTone('dashboard-session-reconnect'), 'warning')
+  assert.equal(actionTone('dashboard-save-persona'), 'accent')
+  assert.equal(actionTone('dashboard-session-reset', 'gagal: x'), 'danger')
+
+  assert.equal(participantRoleInfo('superadmin').label, 'Superadmin')
+  assert.equal(participantRoleInfo('admin').tone, 'warning')
+  assert.equal(participantRoleInfo('member').label, 'Anggota')
+  assert.equal(participantRoleInfo('lain').tone, 'neutral')
+  assert.equal(Object.keys(PARTICIPANT_ROLES).length, 3)
+  assert.equal(GROUP_MODES.length, 3)
+  assert.equal(GROUP_INFO_FLAGS.every((row) => row.key && row.label), true)
+  assert.equal(SESSION_FACTS.some((row) => row.key === 'canLogout'), true)
+  for (const role of Object.values(PARTICIPANT_ROLES)) {
+    assert.equal(typeof ICONS[role.icon], 'string', `ikon peran hilang: ${role.icon}`)
+  }
+})
+
+test('helper persona frontend: draft, payload, validasi, dan sinkron dengan schema backend', () => {
+  assert.equal(getPersonaPath({ a: { b: 1 } }, 'a.b'), 1)
+  assert.equal(getPersonaPath({}, 'a.b'), undefined)
+  const target = { a: { keep: true } }
+  setPersonaPath(target, 'a.b.c', 7)
+  assert.deepEqual(target, { a: { keep: true, b: { c: 7 } } })
+
+  const defaults = ensurePersonaConfig({})
+  assert.equal(defaults.enabled, true)
+  assert.equal(defaults.replyChance, 0.35)
+  assert.deepEqual(defaults.replyDelayMs, [1200, 3500])
+  assert.deepEqual(defaults.autoChatGroups, [])
+  assert.equal(ensurePersonaConfig({ replyChance: 0.5, autoChatGroups: ['1@g.us'] }).replyChance, 0.5)
+  assert.deepEqual(ensurePersonaConfig({ autoChatGroups: ['1@g.us'] }).autoChatGroups, ['1@g.us'])
+
+  assert.deepEqual(parsePersonaExamples('satu\n  dua  \n\n tiga'), ['satu', 'dua', 'tiga'])
+  assert.equal(parsePersonaExamples('').length, 0)
+
+  const draft = buildPersonaDraft({
+    profile: 'Profil',
+    character: 'Karakter',
+    examples: ['a', 'b'],
+    config: { ownerName: 'Owner', replyDelayMs: [1000, 2000] }
+  })
+  assert.equal(draft.profile, 'Profil')
+  assert.equal(draft.character, 'Karakter')
+  assert.equal(draft.examplesText, 'a\nb')
+  assert.equal(draft.config.ownerName, 'Owner')
+  assert.deepEqual(draft.config.replyDelayMs, [1000, 2000])
+  assert.equal(draft.config.enabled, true)
+  assert.equal(validatePersonaDraft(draft), '')
+
+  const payload = buildPersonaPayload({
+    ...draft,
+    profile: '  Profil baru  ',
+    character: 'Karakter baru',
+    examplesText: 'contoh 1\n\ncontoh 2'
+  })
+  assert.equal(payload.profile, 'Profil baru')
+  assert.equal(payload.character, 'Karakter baru')
+  assert.deepEqual(payload.examples, ['contoh 1', 'contoh 2'])
+  assert.equal(payload.config.enabled, true)
+
+  assert.match(validatePersonaDraft(null), /tidak valid/)
+  assert.match(
+    validatePersonaDraft({ ...draft, profile: 'x'.repeat(PERSONA_LIMITS.profileMaxChars + 1) }),
+    /maksimal/
+  )
+  assert.match(
+    validatePersonaDraft({
+      ...draft,
+      examplesText: Array.from({ length: 31 }, () => 'contoh').join('\n')
+    }),
+    /maksimal 30/
+  )
+  assert.match(
+    validatePersonaDraft({ ...draft, config: { ...draft.config, replyChance: 2 } }),
+    /antara 0 dan 1/
+  )
+  assert.match(
+    validatePersonaDraft({
+      ...draft,
+      config: { ...draft.config, replyDelayMs: [5000, 1000] }
+    }),
+    /berurutan naik/
+  )
+  assert.match(
+    validatePersonaDraft({ ...draft, config: { ...draft.config, maxBubbles: 2.5 } }),
+    /bilangan bulat/
+  )
+  assert.match(
+    validatePersonaDraft({ ...draft, config: { ...draft.config, identity: 'robot' } }),
+    /tidak valid/
+  )
+  assert.match(
+    validatePersonaDraft({ ...draft, config: { ...draft.config, enabled: 'ya' } }),
+    /boolean/
+  )
+
+  // Semua field backend schema & default config harus punya padanan di frontend.
+  const walk = (object, prefix = '') => {
+    const out = []
+    for (const [key, value] of Object.entries(object)) {
+      const next = prefix ? `${prefix}.${key}` : key
+      if (value && typeof value === 'object' && !Array.isArray(value)) out.push(...walk(value, next))
+      else out.push(next)
+    }
+    return out
+  }
+  const schemaPaths = (fields, prefix = '') => {
+    const out = []
+    for (const [key, schema] of Object.entries(fields)) {
+      const next = prefix ? `${prefix}.${key}` : key
+      if (schema.type === 'object') out.push(...schemaPaths(schema.fields, next))
+      else out.push(next)
+    }
+    return out
+  }
+  const frontendPaths = PERSONA_FIELDS.map((field) => field.path)
+  assert.deepEqual(
+    walk(DEFAULTS.persona).filter((item) => !frontendPaths.includes(item)),
+    []
+  )
+  assert.deepEqual(
+    schemaPaths(PERSONA_CONFIG_SCHEMA).filter((item) => !frontendPaths.includes(item)),
+    []
+  )
+  assert.deepEqual(
+    frontendPaths.filter((item) => !walk(DEFAULTS.persona).includes(item)),
+    []
+  )
+  assert.equal(PERSONA_FIELD_GROUPS.length, 5)
+
+  assert.equal(formatPersonaBytes(0), '0 B')
+  assert.equal(formatPersonaBytes(512), '512 B')
+  assert.equal(formatPersonaBytes(2048), '2.0 KB')
+  assert.equal(formatPersonaBytes(1024 * 1024 * 2), '2.0 MB')
+})
+
+test('daftar endpoint Pengaturan punya key unik method+path', () => {
+  const keys = DASHBOARD_ENDPOINTS.map((row) => endpointKey(row))
+  assert.equal(new Set(keys).size, keys.length)
+  assert.equal(
+    new Set(DASHBOARD_ENDPOINTS.map((row) => row.path)).size <
+      DASHBOARD_ENDPOINTS.length,
+    true
+  )
+  assert.equal(DASHBOARD_ENDPOINTS.some((row) => row.method === 'GET' && row.path === '/api/persona'), true)
+  assert.equal(DASHBOARD_ENDPOINTS.some((row) => row.method === 'POST' && row.path === '/api/persona'), true)
+  assert.equal(DASHBOARD_ENDPOINTS.some((row) => row.path === '/api/group?chatJid='), true)
+  assert.equal(DASHBOARD_ENDPOINTS.some((row) => row.path === '/api/control'), true)
+  assert.equal(endpointKey({ method: 'GET', path: '/api/persona' }), 'GET /api/persona')
+  for (const row of DASHBOARD_ENDPOINTS) {
+    assert.equal(['GET', 'POST'].includes(row.method), true)
+    assert.equal(Boolean(row.label), true)
+  }
+})
+
 test('ikon dashboard tersedia untuk semua navigasi dan ikon literal Svelte', () => {
   const referenced = new Set()
   for (const group of NAV_GROUPS) {
@@ -215,6 +421,7 @@ test('ikon dashboard tersedia untuk semua navigasi dan ikon literal Svelte', () 
   }
   for (const item of MODERATION_ACTIONS) referenced.add(item.icon)
   for (const item of Object.values(PAIRING_STATUS)) referenced.add(item.icon)
+  for (const role of Object.values(PARTICIPANT_ROLES)) referenced.add(role.icon)
   for (const icon of referenced) {
     assert.equal(typeof ICONS[icon], 'string', `ikon navigasi hilang: ${icon}`)
   }

@@ -81,7 +81,10 @@ export class ReminderService {
     this.timezone = timezone
     this.discussion = discussion
     this.onSent = onSent
-    this.maxPerChatPerDay = config.persona.reminderMaxPerDay ?? 5
+  }
+
+  get maxPerChatPerDay() {
+    return this.config?.persona?.reminderMaxPerDay ?? 5
   }
 
   /**

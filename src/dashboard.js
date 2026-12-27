@@ -89,7 +89,7 @@ function tokensEqual(provided, expected) {
   }
 }
 
-function knownChats({ store = null, groupSettings = null } = {}) {
+function knownChats({ store = null, groupSettings = null, wa = null } = {}) {
   const customRows = safeCall(() => groupSettings?.list?.() || [], [])
   const customSet = new Set(customRows.map((row) => row.chatJid).filter(Boolean))
   const ids = new Set(customSet)
@@ -100,10 +100,16 @@ function knownChats({ store = null, groupSettings = null } = {}) {
     const effective = groupSettings?.get
       ? safeCall(() => groupSettings.get(chatJid), null)
       : null
+    const isGroup = String(chatJid).endsWith('@g.us')
+    const groupSummary =
+      isGroup && typeof wa?.getCachedGroupSummary === 'function'
+        ? safeCall(() => wa.getCachedGroupSummary(chatJid), null)
+        : null
     return {
       chatJid,
-      isGroup: String(chatJid).endsWith('@g.us'),
+      isGroup,
       hasCustomSettings: customSet.has(chatJid),
+      group: groupSummary,
       effective: effective
         ? {
             mode: effective.mode,
@@ -122,6 +128,45 @@ function knownChats({ store = null, groupSettings = null } = {}) {
   })
 }
 
+function safeSessionState(session = null, live = {}) {
+  const source = session && typeof session === 'object' ? session : {}
+  return {
+    connected: Boolean(source.connected ?? live.connected),
+    registered: Boolean(source.registered),
+    authenticated: Boolean(source.authenticated),
+    hasCredentials: Boolean(source.hasCredentials),
+    hasQr: Boolean(source.hasQr ?? live.hasQr),
+    hasPairingCode: Boolean(source.hasPairingCode ?? live.hasPairingCode),
+    canLogout: Boolean(source.canLogout),
+    clientGeneration: Number.isInteger(source.clientGeneration)
+      ? source.clientGeneration
+      : null
+  }
+}
+
+function personaSummary(personaConfig = {}) {
+  const p = personaConfig && typeof personaConfig === 'object' ? personaConfig : {}
+  return {
+    enabled: p.enabled !== false,
+    vision: p.vision || 'humanlike',
+    identity: p.identity || 'character',
+    ownerName: p.ownerName || '',
+    replyChance: Number(p.replyChance ?? 0.35),
+    autoChatGroupsCount: Array.isArray(p.autoChatGroups) ? p.autoChatGroups.length : 0,
+    maxContextMessages: Number(p.maxContextMessages || 0),
+    maxContextChars: Number(p.maxContextChars || 0),
+    multiBubble: Boolean(p.multiBubble),
+    maxBubbles: Number(p.maxBubbles || 1),
+    replyDelayMs: Array.isArray(p.replyDelayMs) ? p.replyDelayMs.slice(0, 2) : [],
+    memoryRecallEnabled: p.memoryRecallEnabled !== false,
+    socialEnabled: p.socialEnabled !== false,
+    learningEnabled: p.learning?.enabled !== false,
+    cognitiveEnabled: p.cognitive?.enabled !== false,
+    initiativeEnabled: p.initiative?.enabled !== false,
+    autonomyLevel: p.autonomy?.level || null
+  }
+}
+
 /**
  * Data status aman untuk ditampilkan di dashboard.
  * Tidak pernah memuat apiKey, token, session, atau isi pesan.
@@ -135,6 +180,8 @@ export function buildStatusPayload({
   moderator = null,
   statusProvider = null,
   pairingProvider = null,
+  sessionProvider = null,
+  wa = null,
   now = () => Date.now()
 } = {}) {
   const generatedAt = new Date(now()).toISOString()
@@ -169,6 +216,21 @@ export function buildStatusPayload({
         updatedAt: pairingRaw.updatedAt || null
       }
     : null
+  const sessionSource = safeCall(
+    () => sessionProvider?.() || live?.session || null,
+    null
+  )
+  const session = safeSessionState(sessionSource, {
+    ...live,
+    hasQr: pairing?.hasQr,
+    hasPairingCode: pairing?.hasPairingCode
+  })
+  const chats = knownChats({ store, groupSettings, wa })
+  const operational = safeCall(() => store?.operationalStats?.() || {}, {})
+  const moderationConfig = config?.moderation || {}
+  const personaConfig = config?.persona || {}
+  const stickerIndexSets = Array.isArray(stickerIndex?.sets) ? stickerIndex.sets : []
+  const featureFlag = (value, fallback = true) => (value === undefined ? fallback : Boolean(value))
 
   return {
     botName: config?.botName || 'Celia',
@@ -178,8 +240,13 @@ export function buildStatusPayload({
     timezone: config?.timezone || '',
     connection: {
       connected: Boolean(live.connected),
-      botJid: live.botJid || null
+      botJid: live.botJid || null,
+      registered: session.registered,
+      authenticated: session.authenticated,
+      hasQr: session.hasQr,
+      hasPairingCode: session.hasPairingCode
     },
+    session,
     pairing,
     usage: {
       day: usage.day || null,
@@ -192,24 +259,83 @@ export function buildStatusPayload({
     },
     moderation: {
       enabled: config?.moderation?.enabled !== false,
-      pendingApprovals: safeCall(() => store?.listPending?.().length || 0, 0)
+      pendingApprovals: safeCall(() => store?.listPending?.().length || 0, 0),
+      mode: config?.mode || 'dry-run',
+      groupAdminTools: moderationConfig.groupAdminTools || 'owner+admin',
+      warnAt: Number(moderationConfig.warnAt ?? 2),
+      kickAt: Number(moderationConfig.kickAt ?? 5),
+      strikeExpiryDays: Number(moderationConfig.strikeExpiryDays ?? 7),
+      maxActionsPerHour: Number(moderationConfig.maxActionsPerHour ?? 5),
+      exemptAdmins: moderationConfig.exemptAdmins !== false,
+      llmJudge: moderationConfig.llmJudge || 'flagged',
+      rules: {
+        links: Number(moderationConfig.rules?.links ?? 1),
+        badWords: Number(moderationConfig.rules?.badWords ?? 1),
+        flood: Number(moderationConfig.rules?.flood ?? 2),
+        maxMessagesPerMinute: Number(moderationConfig.rules?.maxMessagesPerMinute ?? 10)
+      },
+      adminReportingEnabled: moderationConfig.adminReporting?.enabled !== false,
+      allowedLinkDomainsCount: Array.isArray(moderationConfig.allowedLinkDomains)
+        ? moderationConfig.allowedLinkDomains.length
+        : 0,
+      badWordsCount: Array.isArray(moderationConfig.badWords) ? moderationConfig.badWords.length : 0,
+      whitelistCount: Array.isArray(moderationConfig.whitelist) ? moderationConfig.whitelist.length : 0
     },
     groups: {
       customSettingsCount: groupList.length,
+      totalKnownChats: chats.length,
+      groupCount: chats.filter((row) => row.isGroup).length,
       settings: groupList.slice(0, 100).map((row) => ({
         chatJid: row.chatJid,
         updatedAt: row.updatedAt || null,
         overrides: Object.keys(row.overrides || {}).sort()
       })),
-      knownChats: knownChats({ store, groupSettings })
+      knownChats: chats
     },
     stickers: {
       enabled: Boolean(stickerLibrary?.enabled),
       total: Array.isArray(stickerIndex?.all) ? stickerIndex.all.length : 0,
-      sets: Array.isArray(stickerIndex?.sets) ? stickerIndex.sets : []
+      setCount: stickerIndexSets.length,
+      sets: stickerIndexSets,
+      maxPerSet: Number(config?.telegram?.maxPerSet || 0)
     },
     moderationService: {
       hasModerator: Boolean(moderator)
+    },
+    persona: personaSummary(personaConfig),
+    features: {
+      persona: featureFlag(personaConfig.enabled),
+      vision: personaConfig.vision || 'humanlike',
+      identity: personaConfig.identity || 'character',
+      memoryRecall: featureFlag(personaConfig.memoryRecallEnabled),
+      social: featureFlag(personaConfig.socialEnabled),
+      learning: featureFlag(personaConfig.learning?.enabled),
+      cognitive: featureFlag(personaConfig.cognitive?.enabled),
+      evaluation: Boolean(personaConfig.evaluation?.enabled),
+      initiative: featureFlag(personaConfig.initiative?.enabled),
+      selfLearn: featureFlag(personaConfig.selfLearn?.enabled),
+      summaries: featureFlag(personaConfig.summaryEnabled),
+      profiles: featureFlag(personaConfig.profilesEnabled),
+      followUps: featureFlag(personaConfig.followUpEnabled)
+    },
+    operational: {
+      memories: Number(operational.memories || 0),
+      episodes: Number(operational.episodes || 0),
+      profiles: Number(operational.profiles || 0),
+      activeGoals: Number(operational.activeGoals || 0),
+      reflections: Number(operational.reflections || 0),
+      adaptiveKnowledge: Number(operational.adaptiveKnowledge || 0),
+      groupTopics: Number(operational.groupTopics || 0),
+      pendingReminders: Number(operational.pendingReminders || 0),
+      activeStrikes: Number(operational.activeStrikes || 0),
+      auditEvents: Number(operational.auditEvents || 0),
+      auditActions24h: Number(operational.auditActions24h || 0),
+      groupSettings: Number(operational.groupSettings || 0)
+    },
+    runtime: {
+      uptimeSec: Math.floor(process.uptime()),
+      nodeVersion: process.version,
+      rssMb: Math.round(process.memoryUsage().rss / (1024 * 1024))
     }
   }
 }
@@ -293,8 +419,11 @@ export function createDashboardServer({
   discussion = null,
   wa = null,
   mood = null,
+  personaManager = null,
+  session = null,
   statusProvider = null,
   pairingProvider = null,
+  sessionProvider = null,
   connectionProvider = null,
   control = null,
   staticDir = DEFAULT_STATIC_DIR,
@@ -314,6 +443,8 @@ export function createDashboardServer({
       moderator,
       discussion,
       wa,
+      session,
+      personaManager,
       stickerLibrary,
       mood,
       now: () => Math.floor(now() / 1000)
@@ -429,10 +560,59 @@ export function createDashboardServer({
           moderator,
           statusProvider,
           pairingProvider,
+          sessionProvider,
+          wa,
           now
         }),
         { head }
       )
+      return
+    }
+
+    if (url.pathname === '/api/group' && (req.method === 'GET' || head)) {
+      try {
+        if (typeof controller.getGroupDetails !== 'function') {
+          throw new Error('detail grup belum tersedia')
+        }
+        const result = await controller.getGroupDetails({
+          chatJid: url.searchParams.get('chatJid') || '',
+          fresh: url.searchParams.get('fresh') || ''
+        })
+        json(res, 200, result, { head })
+      } catch (error) {
+        json(res, 400, { ok: false, message: safeError(error) }, { head })
+      }
+      return
+    }
+
+    if (url.pathname === '/api/persona' && (req.method === 'GET' || head)) {
+      try {
+        if (typeof controller.getPersona !== 'function') {
+          throw new Error('persona belum tersedia')
+        }
+        json(res, 200, await controller.getPersona(), { head })
+      } catch (error) {
+        json(res, 400, { ok: false, message: safeError(error) }, { head })
+      }
+      return
+    }
+
+    if (url.pathname === '/api/persona' && req.method === 'POST') {
+      if (!/^application\/json/i.test(String(req.headers['content-type'] || ''))) {
+        json(res, 415, { ok: false, message: 'content-type harus application/json' })
+        return
+      }
+      let body
+      try {
+        body = await readJsonBody(req, { limit: 128 * 1024 })
+      } catch (error) {
+        json(res, 400, { ok: false, message: safeError(error) })
+        return
+      }
+      const result = await controller.handleAction('savePersona', body, {
+        actor: 'dashboard-owner'
+      })
+      json(res, result?.ok === false ? 400 : 200, result)
       return
     }
 

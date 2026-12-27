@@ -4,6 +4,7 @@ import { ROOT_DIR, loadConfig } from './config.js'
 import { Store } from './db.js'
 import { LLM } from './llm.js'
 import { loadPersona } from './persona.js'
+import { createPersonaManager } from './persona-store.js'
 import { Moderator } from './moderator.js'
 import { Discussion } from './discuss.js'
 import { WA } from './wa.js'
@@ -121,7 +122,14 @@ llm.onUsage = (usage) => {
   })
 }
 
-const persona = loadPersona(path.join(ROOT_DIR, 'persona'))
+const personaDir = path.join(ROOT_DIR, 'persona')
+const persona = loadPersona(personaDir)
+const personaManager = createPersonaManager({
+  dir: personaDir,
+  configFile: path.join(ROOT_DIR, 'config', 'config.json'),
+  config,
+  persona
+})
 
 function isGroupAdmin(metadata, senderJid) {
   const target = normalizeJid(senderJid)
@@ -814,6 +822,51 @@ async function handleMessage(msg) {
   scheduleBatch(key, payload)
 }
 
+function clearReconnectTimer() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+}
+
+const sessionController = {
+  async reconnect() {
+    clearReconnectTimer()
+    reconnectAttempts = 0
+    if (!connection) throw new Error('koneksi WhatsApp belum siap')
+    return connection.reconnect()
+  },
+  async disconnect() {
+    clearReconnectTimer()
+    if (!connection) throw new Error('koneksi WhatsApp belum siap')
+    return connection.disconnect()
+  },
+  async logout() {
+    clearReconnectTimer()
+    if (!connection) throw new Error('koneksi WhatsApp belum siap')
+    return connection.logout()
+  },
+  async resetSession() {
+    clearReconnectTimer()
+    reconnectAttempts = 0
+    if (!connection) throw new Error('koneksi WhatsApp belum siap')
+    return connection.resetSession()
+  },
+  getSessionState() {
+    return connection?.getSessionState?.() || null
+  }
+}
+
+function bindClientRealtime(client) {
+  // Sinyal realtime zapo → konteks ambient Celia.
+  client.on('chatstate', (event) => realtime.noteChatstate(event))
+  client.on('presence', (event) => realtime.notePresence(event))
+  client.on('group', (event) => realtime.noteGroup(event))
+  client.on('call', (event) => {
+    log(`[panggilan] ${event.type} dari ${event.callerPnJid || event.callCreatorJid || '-'}`)
+  })
+}
+
 function scheduleReconnect() {
   if (stopping || reconnectTimer) return
   reconnectAttempts += 1
@@ -852,16 +905,20 @@ async function setupConnection() {
       }
       log('Celia siap menerima pesan.')
     },
-    onClose: ({ loggedOut }) => {
-      if (loggedOut) {
-        warn('Sesi logout. Hapus data/zapo.sqlite lalu jalankan ulang untuk pairing baru.')
-        return
-      }
+    onClose: ({ loggedOut, intentional }) => {
+      // Logout dan reset sesi ditangani createWhatsAppConnection dengan
+      // menyiapkan client baru; disconnect manual tidak boleh auto-reconnect.
+      if (loggedOut || intentional) return
       scheduleReconnect()
+    },
+    onClient: (nextClient) => {
+      wa?.setClient(nextClient)
+      bindClientRealtime(nextClient)
     }
   })
 
   wa = new WA(connection.client)
+  bindClientRealtime(connection.client)
   discussion = new Discussion({ config, llm, persona, wa, store, mood, episodic, budget })
   wa.onSent = (sent) => discussion.markBotSent(sent?.id)
   const reporter = new GroupReporter({ store, config, wa })
@@ -887,14 +944,6 @@ async function setupConnection() {
     discussion,
     groupSettings,
     send: (jid, content) => wa.send(jid, content)
-  })
-
-  // Sinyal realtime zapo → konteks ambient Celia.
-  connection.client.on('chatstate', (event) => realtime.noteChatstate(event))
-  connection.client.on('presence', (event) => realtime.notePresence(event))
-  connection.client.on('group', (event) => realtime.noteGroup(event))
-  connection.client.on('call', (event) => {
-    log(`[panggilan] ${event.type} dari ${event.callerPnJid || event.callCreatorJid || '-'}`)
   })
 }
 
@@ -940,7 +989,10 @@ async function main() {
         discussion,
         wa,
         mood,
+        personaManager,
+        session: sessionController,
         pairingProvider: () => connection?.getPairingState?.() || null,
+        sessionProvider: () => sessionController.getSessionState(),
         connectionProvider: () => connection,
         statusProvider: () => ({
           connected: Boolean(connection?.client?.getState?.().connected),
@@ -1012,7 +1064,7 @@ async function main() {
 process.on('unhandledRejection', (reason) => error('Unhandled rejection:', safeError(reason)))
 process.on('SIGINT', async () => {
   stopping = true
-  if (reconnectTimer) clearTimeout(reconnectTimer)
+  clearReconnectTimer()
   if (autonomousTimer) clearInterval(autonomousTimer)
   for (const batch of replyBatches.values()) clearTimeout(batch.timer)
   replyBatches.clear()

@@ -4,12 +4,20 @@
   import Toggle from '#lib/components/Toggle.svelte'
   import EmptyState from '#lib/components/EmptyState.svelte'
   import ChatSelector from '#lib/components/ChatSelector.svelte'
-  import { ADMIN_TOOL_OPTIONS, MODES } from '#lib/navigation.js'
   import {
+    ADMIN_TOOL_OPTIONS,
+    GROUP_INFO_FLAGS,
+    GROUP_MODES,
+    MODES,
+    participantRoleInfo
+  } from '#lib/navigation.js'
+  import {
+    formatDateTimeMs,
     formatDateTimeUnix,
     formatRatio,
     isGroupJid,
-    jidKindLabel
+    jidKindLabel,
+    prettyJson
   } from '#lib/format.js'
   import { splitList } from '#lib/group-settings.js'
 
@@ -21,6 +29,14 @@
   const customInfo = $derived(
     (app.status?.groups?.settings || []).find((row) => row.chatJid === selectedChat) || null
   )
+  const groupData = $derived(app.activeGroupDetails?.group || null)
+  const cachedGroup = $derived(selectedGroup?.group || null)
+  const participants = $derived.by(() => {
+    const rank = { superadmin: 0, admin: 1, member: 2 }
+    return [...(groupData?.participants || [])].sort(
+      (a, b) => (rank[a.role] ?? 9) - (rank[b.role] ?? 9)
+    )
+  })
 </script>
 
 <div class="page-stack fade-in">
@@ -85,6 +101,285 @@
       </div>
     {/if}
   </section>
+
+  {#if selectedChat && isGroup}
+    <section class="card card-pad group-info-card">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title">Info grup WhatsApp</h3>
+          <p class="card-sub">
+            Metadata lengkap dari zapo: peserta, peran admin, status bot admin, dan pengaturan grup.
+            Data diambil lewat <span class="mono">/api/group</span>.
+          </p>
+        </div>
+        <div class="cluster">
+          {#if groupData}
+            <Badge
+              tone={groupData.botIsAdmin ? 'success' : 'warning'}
+              icon={groupData.botIsAdmin ? 'shield-check' : 'alert-triangle'}
+            >
+              {groupData.botIsAdmin ? 'Bot adalah admin' : 'Bot bukan admin'}
+            </Badge>
+          {/if}
+          <button
+            class="btn btn-sm btn-secondary"
+            onclick={() => app.loadGroupDetails()}
+            disabled={app.groupDetailsBusy}
+          >
+            {#if app.groupDetailsBusy}
+              <span class="spinner"></span>
+            {:else}
+              <Icon name="refresh-cw" size={14} />
+            {/if}
+            Muat metadata
+          </button>
+          <button
+            class="btn btn-sm btn-primary"
+            onclick={() => app.reloadGroupDetails()}
+            disabled={app.groupDetailsBusy}
+          >
+            <Icon name="download" size={14} /> Ambil ulang dari WhatsApp
+          </button>
+        </div>
+      </div>
+
+      {#if app.groupDetailsError}
+        <div class="alert alert-danger">
+          <Icon name="alert-triangle" size={16} />
+          <div class="grow">
+            <strong>Gagal memuat metadata grup</strong>
+            <p class="break">{app.groupDetailsError}</p>
+          </div>
+          <button class="btn btn-sm btn-secondary" onclick={() => app.loadGroupDetails()}>
+            Coba lagi
+          </button>
+        </div>
+      {:else if !groupData}
+        {#if app.groupDetailsBusy}
+          <p class="small muted"><span class="spinner"></span> Memuat metadata grup…</p>
+        {:else if cachedGroup}
+          <div class="alert alert-info">
+            <Icon name="info" size={16} />
+            <span>
+              Ringkasan cache: <strong>{cachedGroup.subject || '—'}</strong> ·
+              {cachedGroup.participantCount} peserta · {cachedGroup.adminCount} admin · bot
+              {cachedGroup.botIsAdmin ? 'admin' : 'bukan admin'}. Klik
+              <strong>Muat metadata</strong> untuk detail lengkap.
+            </span>
+          </div>
+        {:else}
+          <p class="small muted">
+            Metadata grup belum dimuat. Klik <strong>Muat metadata</strong> untuk mengambil data dari
+            cache atau <strong>Ambil ulang dari WhatsApp</strong> untuk request baru.
+          </p>
+        {/if}
+      {:else}
+        <div class="info-grid">
+          <div class="info-fact">
+            <span class="fact-label">Subjek</span>
+            <span class="fact-value">{groupData.subject || '—'}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">JID grup</span>
+            <span class="fact-value mono break">{groupData.jid || selectedChat}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Ukuran / peserta</span>
+            <span class="fact-value">{groupData.size ?? '—'} / {groupData.participantCount}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Admin / superadmin</span>
+            <span class="fact-value">{groupData.adminCount} / {groupData.superAdminCount}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Bot admin</span>
+            <span class="fact-value">{groupData.botIsAdmin ? 'Ya' : 'Tidak'}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Pemilik (owner)</span>
+            <span class="fact-value mono break">{groupData.owner || '—'}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Nomor owner</span>
+            <span class="fact-value mono break">{groupData.ownerPhoneNumber || '—'}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Username owner</span>
+            <span class="fact-value break">{groupData.ownerUsername || '—'}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Kode negara owner</span>
+            <span class="fact-value mono">{groupData.ownerCountryCode || '—'}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Dibuat</span>
+            <span class="fact-value">
+              {groupData.creation ? formatDateTimeUnix(groupData.creation) : '—'}
+            </span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Subjek diubah</span>
+            <span class="fact-value">
+              {groupData.subjectTime ? formatDateTimeUnix(groupData.subjectTime) : '—'}
+              <span class="mono small muted block">{groupData.subjectOwner || '—'}</span>
+            </span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Deskripsi diubah</span>
+            <span class="fact-value">
+              {groupData.descTime ? formatDateTimeUnix(groupData.descTime) : '—'}
+              <span class="mono small muted block">{groupData.descOwner || '—'}</span>
+            </span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">ID deskripsi</span>
+            <span class="fact-value mono break">{groupData.descId || '—'}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Ephemeral (detik)</span>
+            <span class="fact-value">
+              {groupData.ephemeral ?? '—'} · trigger {groupData.ephemeralTrigger ?? '—'}
+            </span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Addressing mode</span>
+            <span class="fact-value mono">{groupData.addressingMode || '—'}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Evolution version</span>
+            <span class="fact-value mono">{groupData.evolutionVersion ?? '—'}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Growth locked expiration</span>
+            <span class="fact-value mono">{groupData.growthLockedExpiration ?? '—'}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Appeal</span>
+            <span class="fact-value break">
+              {groupData.appealStatus || '—'}
+              {#if groupData.appealUpdateTime}
+                · {formatDateTimeUnix(groupData.appealUpdateTime)}
+              {/if}
+            </span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Linked parent JID</span>
+            <span class="fact-value mono break">{groupData.linkedParentJid || '—'}</span>
+          </div>
+          <div class="info-fact">
+            <span class="fact-label">Diambil</span>
+            <span class="fact-value">
+              {groupData.fetchedAt ? formatDateTimeMs(groupData.fetchedAt) : '—'}
+            </span>
+          </div>
+        </div>
+
+        {#if groupData.desc}
+          <div class="group-desc">
+            <span class="fact-label">Deskripsi</span>
+            <p class="desc-text">{groupData.desc}</p>
+          </div>
+        {/if}
+
+        <div class="info-columns">
+          <div>
+            <h4 class="section-title">Mode anggota</h4>
+            <dl class="plain-list">
+              {#each GROUP_MODES as row (row.key)}
+                <div>
+                  <dt>{row.label}</dt>
+                  <dd class="mono">{groupData[row.key] || '—'}</dd>
+                </div>
+              {/each}
+            </dl>
+          </div>
+          <div>
+            <h4 class="section-title">Status &amp; flag grup</h4>
+            <div class="flag-grid">
+              {#each GROUP_INFO_FLAGS as flag (flag.key)}
+                {const value = $derived(groupData?.[flag.key])}
+                <div class="flag-item">
+                  <span class="small muted">{flag.label}</span>
+                  <Badge
+                    tone={value === true ? 'warning' : value === false ? 'neutral' : 'neutral'}
+                    icon={value === true ? 'check' : value === false ? 'x' : 'circle'}
+                  >
+                    {value === true ? flag.trueLabel : value === false ? flag.falseLabel : '—'}
+                  </Badge>
+                </div>
+              {/each}
+            </div>
+          </div>
+        </div>
+
+        <div class="participants-head">
+          <div>
+            <h4 class="section-title">Peserta ({participants.length})</h4>
+            <p class="small muted">
+              Peran berasal dari flag metadata admin/superadmin zapo, bukan dari nama tampilan.
+            </p>
+          </div>
+          <div class="cluster">
+            <Badge tone="danger" icon="crown">{groupData.superAdminCount} superadmin</Badge>
+            <Badge tone="warning" icon="shield">{groupData.adminCount} admin</Badge>
+          </div>
+        </div>
+
+        {#if participants.length === 0}
+          <p class="small muted">Metadata tidak memuat daftar peserta.</p>
+        {:else}
+          <div class="table-wrap participants-table">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Nama / username</th>
+                  <th>Peran</th>
+                  <th>JID</th>
+                  <th>LID</th>
+                  <th>Nomor telepon</th>
+                  <th>Kedaluwarsa</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each participants as participant, index (`${participant.jid || participant.lid || participant.phoneNumber || 'p'}-${index}`)}
+                  {const role = $derived(participantRoleInfo(participant.role))}
+                  <tr>
+                    <td class="break">
+                      <div class="cluster">
+                        <strong>{participant.displayName || participant.username || '—'}</strong>
+                        {#if participant.isBot}
+                          <Badge tone="accent" icon="bot">Bot</Badge>
+                        {/if}
+                      </div>
+                      {#if participant.displayName && participant.username}
+                        <div class="small muted">@{participant.username}</div>
+                      {/if}
+                    </td>
+                    <td>
+                      <Badge tone={role.tone} icon={role.icon} title={role.description}>
+                        {role.label}
+                      </Badge>
+                    </td>
+                    <td class="mono small break">{participant.jid || '—'}</td>
+                    <td class="mono small break">{participant.lid || '—'}</td>
+                    <td class="mono small break">{participant.phoneNumber || '—'}</td>
+                    <td class="nowrap small">
+                      {participant.expirationSeconds ?? '—'}
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
+
+        <details class="raw-details">
+          <summary>JSON metadata lengkap</summary>
+          <pre class="code-block">{prettyJson(groupData)}</pre>
+        </details>
+      {/if}
+    </section>
+  {/if}
 
   {#if !selectedChat}
     <section class="card card-pad">
@@ -457,6 +752,145 @@
     margin-top: 14px;
   }
 
+  .info-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 11px;
+  }
+
+  .info-fact {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+    min-width: 0;
+  }
+
+  .fact-label {
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  .fact-value {
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.45;
+    word-break: break-word;
+  }
+
+  .block {
+    display: block;
+  }
+
+  .group-desc {
+    margin-top: 12px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+  }
+
+  .desc-text {
+    margin-top: 5px;
+    white-space: pre-wrap;
+    color: var(--text-soft);
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+
+  .info-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 18px;
+    margin-top: 6px;
+  }
+
+  .plain-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    margin: 0;
+  }
+
+  .plain-list > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+  }
+
+  .plain-list dt {
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+
+  .plain-list dd {
+    margin: 0;
+    color: var(--text);
+    font-size: 12px;
+  }
+
+  .flag-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .flag-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+  }
+
+  .participants-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 6px;
+  }
+
+  .participants-table {
+    margin-top: 4px;
+    max-height: 460px;
+    overflow: auto;
+  }
+
+  .raw-details {
+    margin-top: 16px;
+  }
+
+  .raw-details summary {
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-soft);
+    padding: 6px 0;
+  }
+
+  .raw-details summary:hover {
+    color: var(--text);
+  }
+
+  .raw-details .code-block {
+    margin-top: 8px;
+  }
+
   .form-pair {
     gap: 14px;
   }
@@ -512,8 +946,15 @@
   }
 
   @media (max-width: 1280px) {
-    .rule-grid {
+    .rule-grid,
+    .info-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 900px) {
+    .info-columns {
+      grid-template-columns: 1fr;
     }
   }
 
@@ -527,7 +968,9 @@
     }
 
     .rule-grid,
-    .list-pair {
+    .list-pair,
+    .info-grid,
+    .flag-grid {
       grid-template-columns: 1fr;
     }
   }

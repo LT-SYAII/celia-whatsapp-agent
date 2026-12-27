@@ -52,9 +52,12 @@ export class GoalTracker {
     this.store = store
     this.config = config
     this.now = now
-    this.ttls = {
+  }
+
+  get ttls() {
+    return {
       ...DEFAULT_GOAL_TTL_SEC,
-      ...(config?.persona?.cognitive?.goalTtlSec || {})
+      ...(this.config?.persona?.cognitive?.goalTtlSec || {})
     }
   }
 

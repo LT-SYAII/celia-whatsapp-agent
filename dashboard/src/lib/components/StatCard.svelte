@@ -51,7 +51,7 @@
     background: linear-gradient(
       90deg,
       transparent,
-      rgba(148, 163, 184, 0.35),
+      rgba(161, 161, 170, 0.35),
       transparent
     );
     opacity: 0.6;

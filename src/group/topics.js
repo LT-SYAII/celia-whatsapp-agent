@@ -157,9 +157,16 @@ export class GroupTopicManager {
     this.store = store
     this.config = config
     this.now = now
-    const settings = config?.persona?.groupTopics || {}
-    this.coolingAfterSec = Math.max(60, Number(settings.coolingAfterSec) || 300)
-    this.supersedeAfterSec = Math.max(0, Number(settings.supersedeAfterSec) || 0)
+  }
+
+  get coolingAfterSec() {
+    const settings = this.config?.persona?.groupTopics || {}
+    return Math.max(60, Number(settings.coolingAfterSec) || 300)
+  }
+
+  get supersedeAfterSec() {
+    const settings = this.config?.persona?.groupTopics || {}
+    return Math.max(0, Number(settings.supersedeAfterSec) || 0)
   }
 
   #decorate(row, { includeSources = false, includeParticipants = true } = {}) {

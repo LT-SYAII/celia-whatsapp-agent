@@ -86,6 +86,37 @@ export class Store {
       .all(limit)
   }
 
+  /** Ringkasan operasional aman (hanya angka agregat, tanpa isi pesan). */
+  operationalStats({ now = nowSec(), since = now - 86400 } = {}) {
+    const count = (sql, ...params) => {
+      try {
+        const row = this.db.prepare(sql).get(...params)
+        return Number(row?.n || 0)
+      } catch {
+        return 0
+      }
+    }
+    return {
+      memories: count('SELECT COUNT(*) AS n FROM chat_memory'),
+      episodes: count('SELECT COUNT(*) AS n FROM episodic_memory'),
+      profiles: count('SELECT COUNT(*) AS n FROM member_profile'),
+      activeGoals: count("SELECT COUNT(*) AS n FROM goals WHERE status = 'active'"),
+      reflections: count('SELECT COUNT(*) AS n FROM reflections'),
+      adaptiveKnowledge: count(
+        "SELECT COUNT(*) AS n FROM adaptive_knowledge WHERE status = 'active'"
+      ),
+      groupTopics: count('SELECT COUNT(*) AS n FROM group_topics'),
+      pendingReminders: count("SELECT COUNT(*) AS n FROM reminders WHERE status = 'pending'"),
+      activeStrikes: count('SELECT COUNT(*) AS n FROM strikes WHERE expires_at > ?', now),
+      auditEvents: count('SELECT COUNT(*) AS n FROM audit_log'),
+      auditActions24h: count(
+        'SELECT COUNT(*) AS n FROM audit_log WHERE created_at >= ?',
+        since
+      ),
+      groupSettings: count('SELECT COUNT(*) AS n FROM group_settings')
+    }
+  }
+
   // ---------- pending actions ----------
 
   createPending({ groupJid, memberJid, action, reason, at = nowSec() }) {

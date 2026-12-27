@@ -356,9 +356,12 @@ export class SocialExtractor {
     this.scheduler = scheduler
     this.budget = budget
     this.now = now
-    this.settings = {
+  }
+
+  get settings() {
+    return {
       ...DEFAULT_SETTINGS,
-      ...(config?.persona?.learning?.socialExtraction || {})
+      ...(this.config?.persona?.learning?.socialExtraction || {})
     }
   }
 

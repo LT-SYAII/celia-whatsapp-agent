@@ -56,9 +56,12 @@ export class GroupReporter {
     this.config = config
     this.wa = wa
     this.now = now
-    this.settings = {
+  }
+
+  get settings() {
+    return {
       ...DEFAULT_SETTINGS,
-      ...(config?.moderation?.adminReporting || {})
+      ...(this.config?.moderation?.adminReporting || {})
     }
   }
 

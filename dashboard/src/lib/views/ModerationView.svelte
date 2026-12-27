@@ -17,6 +17,7 @@
 
   const selectedChat = $derived(app.selectedChat)
   const isGroup = $derived(isGroupJid(selectedChat))
+  const groupInfo = $derived(app.groupInfoFor(selectedChat))
   const action = $derived(moderationActionInfo(app.modAction))
   const targetPreview = $derived(resolveMemberJidPreview(app.modTarget))
   const needsConfirm = $derived(app.modAction === 'kick')
@@ -49,6 +50,17 @@
             >
               {isGroup ? 'Grup valid' : 'Bukan grup'}
             </Badge>
+            {#if isGroup && groupInfo}
+              <Badge tone="neutral" icon="users">
+                {groupInfo.subject || 'Grup'} · {groupInfo.participantCount} peserta
+              </Badge>
+              <Badge
+                tone={groupInfo.botIsAdmin ? 'success' : 'warning'}
+                icon={groupInfo.botIsAdmin ? 'shield-check' : 'alert-triangle'}
+              >
+                {groupInfo.botIsAdmin ? 'Bot admin' : 'Bot bukan admin'}
+              </Badge>
+            {/if}
             <button class="btn btn-sm btn-ghost" onclick={() => app.setView('groups')}>
               <Icon name="sliders" size={14} /> Pengaturan grup
             </button>
@@ -276,7 +288,7 @@
     padding: 12px;
     border: 1px solid var(--border);
     border-radius: 14px;
-    background: rgba(148, 163, 184, 0.035);
+    background: rgba(161, 161, 170, 0.035);
     color: var(--text-soft);
     text-align: left;
     transition:
@@ -292,17 +304,17 @@
   }
 
   .action-option.selected {
-    border-color: rgba(94, 234, 212, 0.34);
+    border-color: rgba(168, 85, 247, 0.34);
     background: linear-gradient(
       150deg,
-      rgba(94, 234, 212, 0.1),
-      rgba(129, 140, 248, 0.08)
+      rgba(168, 85, 247, 0.1),
+      rgba(139, 92, 246, 0.08)
     );
   }
 
   .action-option.tone-danger.selected {
-    border-color: rgba(251, 113, 133, 0.4);
-    background: linear-gradient(150deg, rgba(251, 113, 133, 0.12), rgba(251, 113, 133, 0.03));
+    border-color: rgba(248, 113, 113, 0.4);
+    background: linear-gradient(150deg, rgba(248, 113, 113, 0.12), rgba(248, 113, 113, 0.03));
   }
 
   .action-copy {
@@ -340,7 +352,7 @@
     margin-left: 4px;
     padding: 1px 6px;
     border-radius: 999px;
-    background: rgba(251, 113, 133, 0.12);
+    background: rgba(248, 113, 113, 0.12);
     color: var(--danger);
     font-size: 10px;
     font-weight: 650;
@@ -353,7 +365,7 @@
     padding: 12px;
     border: 1px solid var(--border);
     border-radius: 13px;
-    background: rgba(148, 163, 184, 0.035);
+    background: rgba(161, 161, 170, 0.035);
   }
 
   .submit-title {
@@ -364,7 +376,7 @@
   }
 
   .input-invalid {
-    border-color: rgba(251, 113, 133, 0.5);
+    border-color: rgba(248, 113, 113, 0.5);
   }
 
   .confirm-ok {
@@ -395,12 +407,12 @@
     padding: 9px 10px;
     border: 1px solid var(--border);
     border-radius: 12px;
-    background: rgba(148, 163, 184, 0.035);
+    background: rgba(161, 161, 170, 0.035);
   }
 
   .mode-row.active {
-    border-color: rgba(94, 234, 212, 0.32);
-    background: rgba(94, 234, 212, 0.07);
+    border-color: rgba(168, 85, 247, 0.32);
+    background: rgba(168, 85, 247, 0.07);
   }
 
   .mode-dot {

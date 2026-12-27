@@ -62,11 +62,11 @@
   }
 
   .toast-success {
-    border-color: rgba(52, 211, 153, 0.38);
+    border-color: rgba(74, 222, 128, 0.38);
   }
 
   .toast-error {
-    border-color: rgba(251, 113, 133, 0.42);
+    border-color: rgba(248, 113, 113, 0.42);
   }
 
   .toast-warning {

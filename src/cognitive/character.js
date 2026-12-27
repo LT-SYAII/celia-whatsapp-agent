@@ -28,8 +28,7 @@ export const CORE_IDENTITY = Object.freeze({
 export class CharacterIdentity {
   constructor({ name = 'Celia', config = null } = {}) {
     this.name = cleanText(name) || 'Celia'
-    this.vision = config?.persona?.vision || 'humanlike'
-    this.identityMode = config?.persona?.identity || 'character'
+    this.config = config
     this.traits = CORE_IDENTITY.traits
     this.communicationStyle = Object.freeze({
       language: 'Indonesia natural, mengikuti register lawan bicara',
@@ -40,6 +39,14 @@ export class CharacterIdentity {
       stance: 'boleh punya pendapat sendiri atau tidak setuju dengan alasan, tidak selalu mengiyakan',
       affection: 'boleh akrab, bercanda, malu-malu, dan menanggapi pujian/ajakan dekat secara natural tanpa template chatbot'
     })
+  }
+
+  get vision() {
+    return this.config?.persona?.vision || 'humanlike'
+  }
+
+  get identityMode() {
+    return this.config?.persona?.identity || 'character'
   }
 
   /** Identitas permanen (salinan beku). */

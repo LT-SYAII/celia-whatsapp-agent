@@ -9,6 +9,11 @@ import {
   buildGroupSettingsPayload,
   validateGroupEdit
 } from './group-settings.js'
+import {
+  buildPersonaDraft,
+  buildPersonaPayload,
+  validatePersonaDraft
+} from './persona.js'
 import { VIEW_META } from './navigation.js'
 
 const TOKEN_KEY = 'celia-dashboard-token'
@@ -48,10 +53,20 @@ export class DashboardState {
   audit = $state([])
   auditLimit = $state(50)
   diagnostics = $state(null)
+  groupDetails = $state(null)
+  groupDetailsBusy = $state(false)
+  groupDetailsError = $state('')
+  persona = $state(null)
+  personaDraft = $state(null)
+  personaBaseline = $state('')
+  personaLoading = $state(false)
+  personaBusy = $state(false)
+  personaError = $state('')
 
   selectedChat = $state('')
   groupEdit = $state(null)
   diagChat = $state('')
+  sessionConfirm = $state('')
 
   busy = $state(false)
   loading = $state(false)
@@ -103,6 +118,31 @@ export class DashboardState {
     return this.knownChats.find((row) => row.chatJid === this.selectedChat) || null
   }
 
+  get session() {
+    return this.status?.session || null
+  }
+
+  get operational() {
+    return this.status?.operational || null
+  }
+
+  get activeGroupDetails() {
+    return this.groupDetails?.chatJid === this.selectedChat ? this.groupDetails : null
+  }
+
+  get personaDirty() {
+    if (!this.personaDraft || !this.personaBaseline) return false
+    return JSON.stringify(this.personaDraft) !== this.personaBaseline
+  }
+
+  groupInfoFor(chatJid) {
+    if (!chatJid) return null
+    if (this.groupDetails?.chatJid === chatJid && this.groupDetails?.group) {
+      return this.groupDetails.group
+    }
+    return this.knownChats.find((row) => row.chatJid === chatJid)?.group || null
+  }
+
   get loadError() {
     return Object.values(this.loadErrors)[0] || ''
   }
@@ -149,6 +189,15 @@ export class DashboardState {
 
     if (!this.selectedChat && this.knownChats.length) {
       this.selectChat(this.knownChats[0].chatJid)
+    }
+    if (this.view === 'persona') void this.loadPersona()
+    if (
+      this.view === 'groups' &&
+      this.selectedChat &&
+      isGroupJid(this.selectedChat) &&
+      this.groupDetails?.chatJid !== this.selectedChat
+    ) {
+      void this.loadGroupDetails()
     }
 
     this._statusTimer = setInterval(() => {
@@ -225,6 +274,16 @@ export class DashboardState {
     if (id === 'approvals') void this.loadPending()
     else if (id === 'audit') void this.loadAudit()
     else if (id === 'pairing') void this.loadPairing()
+    else if (id === 'persona') {
+      if (!this.personaDirty && !this.personaLoading) void this.loadPersona()
+    } else if (
+      id === 'groups' &&
+      this.selectedChat &&
+      isGroupJid(this.selectedChat) &&
+      this.groupDetails?.chatJid !== this.selectedChat
+    ) {
+      void this.loadGroupDetails()
+    }
   }
 
   // ---------------------------------------------------------------- toast/dialog
@@ -314,6 +373,16 @@ export class DashboardState {
 
   async refresh() {
     const ok = await this.refreshAll()
+    if (
+      this.view === 'groups' &&
+      this.selectedChat &&
+      isGroupJid(this.selectedChat)
+    ) {
+      await this.loadGroupDetails()
+    }
+    if (this.view === 'persona' && !this.personaDirty) {
+      await this.loadPersona()
+    }
     if (ok) this.notify('success', 'Data dashboard diperbarui.')
     return ok
   }
@@ -490,9 +559,12 @@ export class DashboardState {
 
   selectChat(chatJid) {
     const next = String(chatJid || '')
-    if (next !== this.selectedChat) {
+    const changed = next !== this.selectedChat
+    if (changed) {
       this.diagnostics = null
       this.forgetConfirm = ''
+      this.groupDetails = null
+      this.groupDetailsError = ''
     }
     this.selectedChat = next
     this.modConfirm = ''
@@ -502,6 +574,9 @@ export class DashboardState {
     }
     this.diagChat = this.selectedChat
     this.loadGroupEditor(this.selectedChat)
+    if (changed && this.view === 'groups' && isGroupJid(this.selectedChat)) {
+      void this.loadGroupDetails()
+    }
   }
 
   loadGroupEditor(chatJid) {
@@ -536,6 +611,7 @@ export class DashboardState {
     const result = await this.control('setGroupSettings', { chatJid, settings })
     if (result && this.selectedChat === chatJid) {
       this.loadGroupEditor(chatJid)
+      void this.loadGroupDetails()
     }
     return result
   }
@@ -560,8 +636,182 @@ export class DashboardState {
     const result = await this.control('resetGroupSettings', { chatJid })
     if (result && this.selectedChat === chatJid) {
       this.loadGroupEditor(chatJid)
+      void this.loadGroupDetails()
     }
     return result
+  }
+
+  // ---------------------------------------------------------------- group info
+
+  async loadGroupDetails({ fresh = false } = {}) {
+    const chatJid = this.selectedChat
+    if (!chatJid || !isGroupJid(chatJid)) {
+      this.groupDetails = null
+      this.groupDetailsError = ''
+      return null
+    }
+    if (this.groupDetailsBusy) return null
+    this.groupDetailsBusy = true
+    this.groupDetailsError = ''
+    try {
+      const data = await this.api.getGroup(chatJid, { fresh })
+      if (this.selectedChat !== chatJid) return null
+      this.groupDetails = data
+      return data
+    } catch (error) {
+      if (this.selectedChat === chatJid) {
+        this.groupDetailsError = error?.message || 'Gagal memuat metadata grup.'
+      }
+      return null
+    } finally {
+      this.groupDetailsBusy = false
+    }
+  }
+
+  async reloadGroupDetails() {
+    if (!this.selectedChat || !isGroupJid(this.selectedChat)) {
+      this.notify('warning', 'Pilih grup WhatsApp terlebih dahulu untuk memuat metadata.')
+      return null
+    }
+    const data = await this.loadGroupDetails({ fresh: true })
+    if (data) {
+      this.notify('success', 'Metadata grup diperbarui dari WhatsApp.')
+    } else if (this.groupDetailsError) {
+      this.notify('error', this.groupDetailsError)
+    }
+    return data
+  }
+
+  // ------------------------------------------------------------- session actions
+
+  async sessionReconnect() {
+    return this.control('sessionReconnect', {})
+  }
+
+  async sessionDisconnect() {
+    const ok = await this.confirm({
+      title: 'Putuskan koneksi WhatsApp?',
+      message:
+        'Koneksi WhatsApp akan ditutup tanpa menghapus kredensial. Gunakan Reconnect untuk menyambung lagi tanpa pairing ulang.',
+      confirmLabel: 'Putuskan koneksi',
+      tone: 'danger'
+    })
+    if (!ok) return null
+    return this.control('sessionDisconnect', {})
+  }
+
+  async sessionLogout() {
+    if (this.sessionConfirm.trim() !== 'YA') {
+      this.notify('error', 'Konfirmasi logout wajib: ketik YA.')
+      return null
+    }
+    const ok = await this.confirm({
+      title: 'Logout perangkat WhatsApp?',
+      message:
+        'Perangkat akan diputus dari akun WhatsApp dan sesi baru disiapkan. Kamu harus scan QR atau meminta pairing code lagi.',
+      confirmLabel: 'Logout sekarang',
+      tone: 'danger'
+    })
+    if (!ok) return null
+    const result = await this.control('sessionLogout', { confirm: 'YA' })
+    if (result) this.sessionConfirm = ''
+    return result
+  }
+
+  async sessionReset() {
+    if (this.sessionConfirm.trim() !== 'YA') {
+      this.notify('error', 'Konfirmasi reset sesi wajib: ketik YA.')
+      return null
+    }
+    const ok = await this.confirm({
+      title: 'Reset sesi WhatsApp lokal?',
+      message:
+        'State sesi lokal (kredensial, signal, app-state) dihapus dari database zapo dan client baru disiapkan. Semua data pairing hilang dan perlu pairing ulang.',
+      confirmLabel: 'Reset sesi',
+      tone: 'danger'
+    })
+    if (!ok) return null
+    const result = await this.control('sessionReset', { confirm: 'YA' })
+    if (result) this.sessionConfirm = ''
+    return result
+  }
+
+  // ------------------------------------------------------------------- persona
+
+  applyPersona(data) {
+    this.persona = data || null
+    this.personaError = ''
+    this.personaDraft = buildPersonaDraft(data || {})
+    this.personaBaseline = JSON.stringify(this.personaDraft)
+    this.clearLoadError('persona')
+  }
+
+  async loadPersona({ notify = false } = {}) {
+    if (this.personaLoading) return null
+    this.personaLoading = true
+    this.personaError = ''
+    try {
+      const data = await this.api.getPersona()
+      this.applyPersona(data)
+      if (notify) this.notify('info', 'Data persona dimuat dari server.')
+      return data
+    } catch (error) {
+      this.personaError = error?.message || 'Gagal memuat persona.'
+      this.setLoadError('persona', error)
+      if (notify) this.notify('error', this.personaError)
+      return null
+    } finally {
+      this.personaLoading = false
+    }
+  }
+
+  resetPersonaDraft() {
+    if (!this.persona) return
+    this.personaDraft = buildPersonaDraft(this.persona)
+    this.notify('info', 'Perubahan draft persona dibuang.')
+  }
+
+  async savePersonaDraft() {
+    if (!this.personaDraft) {
+      this.notify('error', 'Data persona belum dimuat.')
+      return null
+    }
+    const validationError = validatePersonaDraft(this.personaDraft)
+    if (validationError) {
+      this.notify('error', validationError)
+      return null
+    }
+    if (!this.personaDirty) {
+      this.notify('info', 'Tidak ada perubahan persona untuk disimpan.')
+      return null
+    }
+    if (this.personaBusy) return null
+    this.personaBusy = true
+    try {
+      const payload = buildPersonaPayload(this.personaDraft)
+      const data = await this.api.savePersona(payload)
+      this.applyPersona(data)
+      this.notify('success', data?.message || 'Persona disimpan dan dimuat ulang ke runtime.')
+      await this.refreshAll()
+      return data
+    } catch (error) {
+      this.notify('error', error?.message || 'Gagal menyimpan persona.')
+      return null
+    } finally {
+      this.personaBusy = false
+    }
+  }
+
+  async reloadPersonaFromDisk() {
+    if (this.personaBusy) return null
+    this.personaBusy = true
+    try {
+      const result = await this.control('reloadPersona', {})
+      if (result) await this.loadPersona()
+      return result
+    } finally {
+      this.personaBusy = false
+    }
   }
 
   // ----------------------------------------------------------------- approvals

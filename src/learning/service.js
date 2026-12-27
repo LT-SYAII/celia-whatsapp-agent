@@ -34,25 +34,12 @@ export class LearningService {
     this.llm = llm
     this.config = config
     this.now = now
-    const settings = config?.persona?.learning || {}
-    const selfLearn = config?.persona?.selfLearn || {}
-    this.batchSize = Math.max(1, Math.min(100, Number(settings.batchSize) || 30))
-    this.profileEvery = Math.max(1, Number(config?.persona?.profileEvery) || 40)
-    this.summarizeEvery = Math.max(1, Number(config?.persona?.summarizeEvery) || 40)
-    this.retryBackoffSec = Math.max(
-      0,
-      Number(settings.retryBackoffSec ?? selfLearn.retryBackoffSec ?? 30)
-    )
-    this.timeoutMs = Math.max(1000, Number(settings.timeoutMs) || 20000)
-    this.leaseSec = Math.max(5, Number(settings.leaseSec) || 120)
     this.scheduler =
       scheduler ||
       new LearningScheduler({
         store,
-        now,
-        defaultLeaseSec: this.leaseSec,
-        defaultTimeoutMs: this.timeoutMs,
-        retryBackoffSec: this.retryBackoffSec
+        config,
+        now
       })
     this.extractor =
       extractor ||
@@ -76,6 +63,38 @@ export class LearningService {
         config,
         now
       })
+  }
+
+  get batchSize() {
+    const settings = this.config?.persona?.learning || {}
+    return Math.max(1, Math.min(100, Number(settings.batchSize) || 30))
+  }
+
+  get profileEvery() {
+    return Math.max(1, Number(this.config?.persona?.profileEvery) || 40)
+  }
+
+  get summarizeEvery() {
+    return Math.max(1, Number(this.config?.persona?.summarizeEvery) || 40)
+  }
+
+  get timeoutMs() {
+    const settings = this.config?.persona?.learning || {}
+    return Math.max(1000, Number(settings.timeoutMs) || 20000)
+  }
+
+  get leaseSec() {
+    const settings = this.config?.persona?.learning || {}
+    return Math.max(5, Number(settings.leaseSec) || 120)
+  }
+
+  get retryBackoffSec() {
+    const settings = this.config?.persona?.learning || {}
+    const selfLearn = this.config?.persona?.selfLearn || {}
+    return Math.max(
+      0,
+      Number(settings.retryBackoffSec ?? selfLearn.retryBackoffSec ?? 30)
+    )
   }
 
   /** Apakah batch pesan anggota ini sudah mencapai ambang profil. */

@@ -19,12 +19,19 @@ export class KnowledgeConsolidator {
     this.preferences = preferences
     this.config = config
     this.now = now
-    const settings = config?.persona?.learning || {}
-    this.minConfidence = Math.max(
+  }
+
+  get minConfidence() {
+    const settings = this.config?.persona?.learning || {}
+    return Math.max(
       0,
       Math.min(1, Number(settings.minConfidence) || PREFERENCE_MIN_CONFIDENCE)
     )
-    this.maxProfileFacts = Math.max(1, Math.min(20, Number(settings.maxProfileFacts) || 5))
+  }
+
+  get maxProfileFacts() {
+    const settings = this.config?.persona?.learning || {}
+    return Math.max(1, Math.min(20, Number(settings.maxProfileFacts) || 5))
   }
 
   /**

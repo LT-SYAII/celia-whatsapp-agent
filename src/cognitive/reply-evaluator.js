@@ -91,9 +91,12 @@ export class ReplyEvaluator {
     this.store = store
     this.budget = budget
     this.now = now
-    this.settings = {
+  }
+
+  get settings() {
+    return {
       ...DEFAULT_SETTINGS,
-      ...(config?.persona?.evaluation || {})
+      ...(this.config?.persona?.evaluation || {})
     }
   }
 

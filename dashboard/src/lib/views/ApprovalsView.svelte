@@ -91,9 +91,15 @@
           <tbody>
             {#each pending as item (item.id)}
               {const action = $derived(moderationActionInfo(item.action))}
+              {const groupInfo = $derived(app.groupInfoFor(item.groupJid))}
               <tr>
                 <td class="mono nowrap">#{item.id}</td>
-                <td class="mono break jid-cell">{item.groupJid}</td>
+                <td class="break jid-cell">
+                  <div class="mono">{item.groupJid}</div>
+                  {#if groupInfo?.subject}
+                    <div class="small muted">{groupInfo.subject}</div>
+                  {/if}
+                </td>
                 <td class="mono break jid-cell">{item.memberJid}</td>
                 <td>
                   <Badge tone={action.tone} icon={action.icon} title={action.description}>

@@ -64,6 +64,7 @@ function messageChars(entries) {
 export class WorkingMemory {
   constructor({
     store = null,
+    config = null,
     maxMessages = DEFAULT_MAX_MESSAGES,
     maxChars = DEFAULT_MAX_CHARS,
     botName = 'Celia',
@@ -71,13 +72,26 @@ export class WorkingMemory {
     now = () => Date.now()
   } = {}) {
     this.store = store
-    this.maxMessages = Math.max(1, Number(maxMessages) || DEFAULT_MAX_MESSAGES)
-    this.maxChars = Math.max(1, Number(maxChars) || DEFAULT_MAX_CHARS)
+    this.config = config
+    this.defaultMaxMessages = Math.max(1, Number(maxMessages) || DEFAULT_MAX_MESSAGES)
+    this.defaultMaxChars = Math.max(1, Number(maxChars) || DEFAULT_MAX_CHARS)
     this.botName = botName
     this.keep = Math.max(1, Number(keep) || DEFAULT_KEEP)
     this.now = now
     this.contexts = new Map()
     this.loaded = new Set()
+  }
+
+  get maxMessages() {
+    const live = Number(this.config?.persona?.maxContextMessages)
+    if (Number.isFinite(live) && live >= 1) return Math.floor(live)
+    return this.defaultMaxMessages
+  }
+
+  get maxChars() {
+    const live = Number(this.config?.persona?.maxContextChars)
+    if (Number.isFinite(live) && live >= 1) return Math.floor(live)
+    return this.defaultMaxChars
   }
 
   #trim(chatJid) {

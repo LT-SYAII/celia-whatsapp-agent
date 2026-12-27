@@ -130,9 +130,9 @@
     width: 38px;
     height: 38px;
     border-radius: 12px;
-    background: linear-gradient(135deg, #34d399, #22d3ee 55%, #818cf8);
-    color: #04131a;
-    box-shadow: 0 12px 28px -14px rgba(45, 212, 191, 0.85);
+    background: linear-gradient(135deg, #a855f7, #7c3aed);
+    color: #faf5ff;
+    box-shadow: 0 12px 28px -14px rgba(168, 85, 247, 0.85);
     flex: 0 0 auto;
   }
 
@@ -169,12 +169,8 @@
     gap: 9px;
     padding: 12px;
     border: 1px solid var(--border);
-    border-radius: 15px;
-    background: linear-gradient(
-      145deg,
-      rgba(94, 234, 212, 0.08),
-      rgba(129, 140, 248, 0.07)
-    );
+    border-radius: var(--radius-lg);
+    background: var(--surface-2);
   }
 
   .bot-card-head {
@@ -238,14 +234,14 @@
     align-items: center;
     gap: 10px;
     width: 100%;
-    min-height: 38px;
+    min-height: 36px;
     padding: 8px 10px;
     border: 1px solid transparent;
-    border-radius: 11px;
+    border-radius: var(--radius-md);
     background: transparent;
     color: var(--text-soft);
     font-size: 13px;
-    font-weight: 560;
+    font-weight: 500;
     text-align: left;
     transition:
       background 0.15s ease,
@@ -259,14 +255,10 @@
   }
 
   .nav-item.active {
-    background: linear-gradient(
-      135deg,
-      rgba(45, 212, 191, 0.16),
-      rgba(129, 140, 248, 0.12)
-    );
-    border-color: rgba(94, 234, 212, 0.24);
+    background: var(--surface-3);
+    border-color: var(--border);
     color: var(--text);
-    font-weight: 650;
+    font-weight: 600;
   }
 
   .nav-item.active::before {
@@ -293,7 +285,7 @@
     height: 20px;
     padding: 0 6px;
     border-radius: 999px;
-    background: rgba(94, 234, 212, 0.14);
+    background: rgba(168, 85, 247, 0.14);
     color: var(--accent);
     font-size: 10.5px;
     font-weight: 700;

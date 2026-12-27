@@ -4,7 +4,9 @@
   import EmptyState from '#lib/components/EmptyState.svelte'
   import {
     formatDateTimeUnix,
+    formatNumber,
     formatRatio,
+    formatUptime,
     isGroupJid,
     prettyJson,
     relativeSeconds
@@ -25,6 +27,13 @@
   const initiatives = $derived(diagnostics?.initiatives || [])
   const pending = $derived(diagnostics?.pending || [])
   const audit = $derived(diagnostics?.audit || [])
+  const sessionFacts = [
+    { key: 'connected', label: 'Terhubung' },
+    { key: 'registered', label: 'Terdaftar' },
+    { key: 'authenticated', label: 'Terautentikasi' },
+    { key: 'hasCredentials', label: 'Kredensial' },
+    { key: 'canLogout', label: 'Bisa logout' }
+  ]
 
   function useSelectedChat() {
     if (selectedChat) app.diagChat = selectedChat
@@ -90,6 +99,74 @@
         </button>
       </div>
     </form>
+  </section>
+
+  <section class="card card-pad">
+    <div class="card-head">
+      <div>
+        <h3 class="card-title">Ringkasan sesi &amp; operasional</h3>
+        <p class="card-sub">
+          Status sesi WhatsApp, statistik database lokal, dan runtime bot saat ini.
+        </p>
+      </div>
+      <div class="cluster">
+        <Badge
+          tone={app.status?.connection?.connected ? 'success' : 'warning'}
+          icon={app.status?.connection?.connected ? 'wifi' : 'wifi-off'}
+        >
+          {app.status?.connection?.connected ? 'WA terhubung' : 'WA belum terhubung'}
+        </Badge>
+        <Badge tone="neutral" icon="clock">
+          Uptime {formatUptime(app.status?.runtime?.uptimeSec)}
+        </Badge>
+        <Badge tone="neutral" icon="server">
+          Node {app.status?.runtime?.nodeVersion || '—'} · {app.status?.runtime?.rssMb ?? '—'} MB
+        </Badge>
+      </div>
+    </div>
+
+    <div class="session-row">
+      {#each sessionFacts as fact (fact.key)}
+        {const active = $derived(Boolean(app.session?.[fact.key]))}
+        <Badge tone={active ? 'success' : 'neutral'} icon={active ? 'check-circle' : 'circle'}>
+          {fact.label}: {active ? 'Ya' : 'Tidak'}
+        </Badge>
+      {/each}
+      <Badge tone="neutral" icon="bot">
+        Generasi client: {app.status?.session?.clientGeneration ?? '—'}
+      </Badge>
+    </div>
+
+    <dl class="diag-facts diag-facts-wide">
+      <div><dt>Memori chat</dt><dd>{formatNumber(app.operational?.memories ?? 0)}</dd></div>
+      <div><dt>Episode</dt><dd>{formatNumber(app.operational?.episodes ?? 0)}</dd></div>
+      <div><dt>Profil anggota</dt><dd>{formatNumber(app.operational?.profiles ?? 0)}</dd></div>
+      <div><dt>Goals aktif</dt><dd>{formatNumber(app.operational?.activeGoals ?? 0)}</dd></div>
+      <div><dt>Refleksi</dt><dd>{formatNumber(app.operational?.reflections ?? 0)}</dd></div>
+      <div><dt>Pengetahuan adaptif</dt><dd>{formatNumber(app.operational?.adaptiveKnowledge ?? 0)}</dd></div>
+      <div><dt>Topik grup</dt><dd>{formatNumber(app.operational?.groupTopics ?? 0)}</dd></div>
+      <div><dt>Pengingat pending</dt><dd>{formatNumber(app.operational?.pendingReminders ?? 0)}</dd></div>
+      <div><dt>Strike aktif</dt><dd>{formatNumber(app.operational?.activeStrikes ?? 0)}</dd></div>
+      <div><dt>Audit 24 jam</dt><dd>{formatNumber(app.operational?.auditActions24h ?? 0)}</dd></div>
+    </dl>
+
+    {#if diagJid && diagIsGroup}
+      <div class="between group-hint">
+        <span class="small muted">
+          Info grup lengkap (peserta, peran, bot admin) untuk
+          <span class="mono">{diagJid}</span> tersedia di halaman Grup &amp; Chat.
+        </span>
+        <button
+          class="btn btn-sm btn-secondary"
+          onclick={() => {
+            app.selectChat(diagJid)
+            app.setView('groups')
+          }}
+        >
+          <Icon name="users" size={14} /> Buka info grup
+        </button>
+      </div>
+    {/if}
   </section>
 
   {#if selectedChat}
@@ -364,7 +441,7 @@
                 </tr>
               </thead>
               <tbody>
-                {#each strategies as strategy, index (strategy.strategy_key || index)}
+                {#each strategies as strategy, index (`${strategy.strategy_key || 'strategy'}-${index}`)}
                   <tr>
                     <td class="mono break">{strategy.strategy_key || '—'}</td>
                     <td><Badge tone="neutral">{strategy.status || '—'}</Badge></td>
@@ -511,12 +588,12 @@
     padding: 14px;
     border: 1px solid var(--border);
     border-radius: 14px;
-    background: rgba(148, 163, 184, 0.035);
+    background: rgba(161, 161, 170, 0.035);
   }
 
   .danger-panel-strong {
-    border-color: rgba(251, 113, 133, 0.28);
-    background: rgba(251, 113, 133, 0.055);
+    border-color: rgba(248, 113, 113, 0.28);
+    background: rgba(248, 113, 113, 0.055);
   }
 
   .panel-title {
@@ -538,11 +615,18 @@
   }
 
   .input-invalid {
-    border-color: rgba(251, 113, 133, 0.5);
+    border-color: rgba(248, 113, 113, 0.5);
   }
 
   .confirm-ok {
     color: var(--success);
+  }
+
+  .session-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-bottom: 12px;
   }
 
   .diag-facts {
@@ -552,11 +636,23 @@
     margin: 0;
   }
 
+  .diag-facts-wide {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .group-hint {
+    margin-top: 14px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+  }
+
   .diag-facts > div {
     padding: 11px 12px;
     border: 1px solid var(--border);
     border-radius: 12px;
-    background: rgba(148, 163, 184, 0.035);
+    background: rgba(161, 161, 170, 0.035);
   }
 
   .diag-facts dt {
@@ -590,7 +686,7 @@
     padding: 8px 10px;
     border: 1px solid var(--border);
     border-radius: 10px;
-    background: rgba(148, 163, 184, 0.03);
+    background: rgba(161, 161, 170, 0.03);
   }
 
   @media (max-width: 1024px) {

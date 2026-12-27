@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { WA } from '../src/wa.js'
+import { WA, normalizeGroupMetadata } from '../src/wa.js'
 
 function fakeClient() {
   const calls = []
@@ -119,4 +119,179 @@ test('WA.react, poll, dan readReceipt meneruskan ke zapo', async () => {
   await wa.readReceipt({ key })
   assert.equal(client.calls[2][0], 'message.sendReceipt')
   assert.deepEqual(client.calls[2][2], { type: 'read' })
+})
+
+test('normalizeGroupMetadata mempertahankan field lengkap, peran peserta, dan status admin bot', () => {
+  const raw = {
+    jid: '1203@g.us',
+    subject: 'Grup Uji',
+    subjectOwner: '628111:2@s.whatsapp.net',
+    subjectTime: 1700000001,
+    owner: '628111@s.whatsapp.net',
+    ownerPhoneNumber: '628111@s.whatsapp.net',
+    ownerUsername: 'owner_u',
+    ownerCountryCode: '62',
+    creation: 1700000000,
+    desc: 'Deskripsi grup',
+    descId: 'desc-1',
+    descOwner: '628222@s.whatsapp.net',
+    descTime: 1700000002,
+    restrict: true,
+    announce: false,
+    ephemeral: 86400,
+    ephemeralTrigger: 1,
+    size: 3,
+    addressingMode: 'lid',
+    isParentGroup: false,
+    isClosedCommunity: false,
+    isDefaultSubgroup: false,
+    allowNonAdminSubGroupCreation: true,
+    membershipApprovalEnabled: false,
+    noFrequentlyForwarded: true,
+    support: false,
+    suspended: false,
+    incognito: false,
+    allowAdminReports: true,
+    autoAddDisabled: false,
+    groupHistory: true,
+    capi: false,
+    groupSafetyCheck: true,
+    participantLabelEnabled: false,
+    limitSharingEnabled: true,
+    evolutionVersion: 2,
+    memberAddMode: 'admin_add',
+    memberLinkMode: 'admin_link',
+    memberShareGroupHistoryMode: 'on',
+    growthLockedExpiration: 0,
+    appealStatus: 'none',
+    appealUpdateTime: 0,
+    linkedParentJid: null,
+    participants: [
+      {
+        jid: '628111@s.whatsapp.net',
+        lid: '999@lid',
+        phoneNumber: '628111@s.whatsapp.net',
+        isAdmin: true,
+        isSuperAdmin: true,
+        displayName: 'Owner',
+        username: 'owner_u',
+        expirationSeconds: 0
+      },
+      {
+        jid: '628222@s.whatsapp.net',
+        lid: '888@lid',
+        isAdmin: true,
+        isSuperAdmin: false,
+        displayName: 'Admin',
+        username: null
+      },
+      {
+        jid: '628333@s.whatsapp.net',
+        isAdmin: false,
+        isSuperAdmin: false,
+        displayName: 'Anggota'
+      }
+    ]
+  }
+  const group = normalizeGroupMetadata(raw, {
+    selfJids: ['999:4@lid', '628111:3@s.whatsapp.net'],
+    fetchedAt: 1234
+  })
+  assert.equal(group.jid, '1203@g.us')
+  assert.equal(group.subject, 'Grup Uji')
+  assert.equal(group.owner, '628111@s.whatsapp.net')
+  assert.equal(group.desc, 'Deskripsi grup')
+  assert.equal(group.restrict, true)
+  assert.equal(group.announce, false)
+  assert.equal(group.ephemeral, 86400)
+  assert.equal(group.addressingMode, 'lid')
+  assert.equal(group.memberAddMode, 'admin_add')
+  assert.equal(group.autoAddDisabled, false)
+  assert.equal(group.participantCount, 3)
+  assert.equal(group.size, 3)
+  assert.equal(group.adminCount, 2)
+  assert.equal(group.superAdminCount, 1)
+  assert.equal(group.botIsAdmin, true)
+  assert.equal(group.fetchedAt, 1234)
+  assert.equal(group.participants[0].role, 'superadmin')
+  assert.equal(group.participants[0].isBot, true)
+  assert.equal(group.participants[1].role, 'admin')
+  assert.equal(group.participants[1].isBot, false)
+  assert.equal(group.participants[2].role, 'member')
+  assert.equal(group.participants[2].lid, null)
+  assert.equal(group.participants[0].expirationSeconds, 0)
+})
+
+test('normalizeGroupMetadata aman untuk input kosong/aneh dan memotong teks', () => {
+  const group = normalizeGroupMetadata(
+    {
+      subject: `judul-${'x'.repeat(500)}`,
+      desc: `desk-${'y'.repeat(5000)}`,
+      participants: [{ jid: '628111@s.whatsapp.net', displayName: 'z'.repeat(400) }, null]
+    },
+    { selfJids: undefined, fetchedAt: 99 }
+  )
+  assert.equal(group.subject.length, 300)
+  assert.equal(group.desc.length, 4000)
+  assert.equal(group.participants.length, 2)
+  assert.equal(group.participants[0].displayName.length, 120)
+  assert.equal(group.participants[1].jid, null)
+  assert.equal(group.participants[1].role, 'member')
+  assert.equal(group.botIsAdmin, false)
+  assert.equal(group.fetchedAt, 99)
+  const empty = normalizeGroupMetadata()
+  assert.equal(empty.participantCount, 0)
+  assert.equal(empty.size, 0)
+  assert.equal(empty.botIsAdmin, false)
+})
+
+test('WA.groupDetails, cache summary, fresh fetch, dan isBotAdmin', async () => {
+  let fetches = 0
+  let selfJid = '999@lid'
+  let selfLid = '999@lid'
+  const sent = []
+  const client = {
+    auth: {
+      getCurrentCredentials: () => ({ meJid: `${selfJid}`, meLid: selfLid })
+    },
+    group: {
+      queryGroupMetadata: async (jid) => {
+        fetches += 1
+        sent.push(jid)
+        return {
+          jid,
+          subject: `Grup ${fetches}`,
+          participants: [
+            { jid: '628111@s.whatsapp.net', lid: '999@lid', isAdmin: true },
+            { jid: '628222@s.whatsapp.net', isAdmin: false }
+          ]
+        }
+      }
+    }
+  }
+  const wa = new WA(client)
+  assert.equal(await wa.isBotAdmin('1203@g.us'), true)
+  const first = await wa.groupDetails('1203@g.us')
+  assert.equal(first.subject, 'Grup 1')
+  assert.equal(first.botIsAdmin, true)
+  assert.equal(first.participants[0].isBot, true)
+  assert.equal(fetches, 1)
+  const cached = await wa.groupDetails('1203@g.us')
+  assert.equal(cached.subject, 'Grup 1')
+  assert.equal(fetches, 1)
+  const summary = wa.getCachedGroupSummary('1203@g.us')
+  assert.equal(summary.subject, 'Grup 1')
+  assert.equal(summary.adminCount, 1)
+  assert.equal(summary.botIsAdmin, true)
+  assert.equal(summary.participantCount, 2)
+  const fresh = await wa.groupDetails('1203@g.us', { fresh: true })
+  assert.equal(fresh.subject, 'Grup 2')
+  assert.equal(fetches, 2)
+
+  // client baru (mis. setelah logout/reset) mengosongkan cache.
+  wa.setClient(client)
+  assert.equal(wa.getCachedGroupSummary('1203@g.us'), null)
+  selfJid = '628000@s.whatsapp.net'
+  selfLid = '888@lid'
+  assert.equal(await wa.isBotAdmin('1203@g.us'), false)
 })

@@ -17,7 +17,7 @@
       <option value="">— pilih grup/chat —</option>
       {#each app.knownChats as row (row.chatJid)}
         <option value={row.chatJid}>
-          {row.chatJid} {row.isGroup ? '(grup)' : '(chat)'}{row.hasCustomSettings ? ' • custom' : ''}
+          {row.group?.subject ? `${row.group.subject} — ` : ''}{row.chatJid} {row.isGroup ? '(grup)' : '(chat)'}{row.group?.participantCount !== undefined && row.group?.participantCount !== null ? ` • ${row.group.participantCount} anggota` : ''}{row.hasCustomSettings ? ' • custom' : ''}
         </option>
       {/each}
     </select>

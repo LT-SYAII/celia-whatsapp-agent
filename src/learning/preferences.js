@@ -96,13 +96,24 @@ export class AdaptivePreferences {
     this.store = store
     this.config = config
     this.now = now
-    const settings = config?.persona?.learning || {}
-    this.minConfidence = clampConfidence(
+  }
+
+  get minConfidence() {
+    const settings = this.config?.persona?.learning || {}
+    return clampConfidence(
       settings.minConfidence ?? PREFERENCE_MIN_CONFIDENCE,
       PREFERENCE_MIN_CONFIDENCE
     )
-    this.defaultTtlSec = Number(settings.preferenceTtlSec) || DEFAULT_PREFERENCE_TTL_SEC
-    this.maxItems = Math.max(1, Math.min(20, Number(settings.maxItems) || 5))
+  }
+
+  get defaultTtlSec() {
+    const settings = this.config?.persona?.learning || {}
+    return Number(settings.preferenceTtlSec) || DEFAULT_PREFERENCE_TTL_SEC
+  }
+
+  get maxItems() {
+    const settings = this.config?.persona?.learning || {}
+    return Math.max(1, Math.min(20, Number(settings.maxItems) || 5))
   }
 
   #validate(input) {

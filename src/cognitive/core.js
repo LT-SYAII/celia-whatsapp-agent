@@ -65,8 +65,6 @@ export class CognitiveEngine {
     this.llm = llm
     this.config = config
     this.store = store
-    this.settings = config?.persona?.cognitive || {}
-    this.enabled = this.settings.enabled !== false
     this.character =
       character || new CharacterIdentity({ name: config?.botName || 'Celia', config })
     this.reasoning = reasoning || new ReasoningEngine()
@@ -86,15 +84,41 @@ export class CognitiveEngine {
     this.security = security || new SecurityAssessor({ config })
     this.governance = governance
     this.now = now
-    this.maxIterations = clampInt(
+  }
+
+  get settings() {
+    return this.config?.persona?.cognitive || {}
+  }
+
+  get enabled() {
+    return this.settings.enabled !== false
+  }
+
+  get maxIterations() {
+    return clampInt(
       this.settings.maxReasoningIterations,
       DEFAULT_MAX_ITERATIONS,
       1,
       5
     )
-    this.timeoutMs = clampInt(this.settings.timeoutMs, DEFAULT_TIMEOUT_MS, 1000, 120000)
-    this.maxTokens = clampInt(this.settings.maxTokens, DEFAULT_MAX_TOKENS, 64, 2000)
-    this.maxPlanSteps = clampInt(this.settings.maxPlanSteps, DEFAULT_PLAN_STEPS, 1, 10)
+  }
+
+  get timeoutMs() {
+    if (this._timeoutMsOverride !== undefined) return this._timeoutMsOverride
+    return clampInt(this.settings.timeoutMs, DEFAULT_TIMEOUT_MS, 1000, 120000)
+  }
+
+  set timeoutMs(value) {
+    const num = Number(value)
+    this._timeoutMsOverride = Number.isFinite(num) ? num : undefined
+  }
+
+  get maxTokens() {
+    return clampInt(this.settings.maxTokens, DEFAULT_MAX_TOKENS, 64, 2000)
+  }
+
+  get maxPlanSteps() {
+    return clampInt(this.settings.maxPlanSteps, DEFAULT_PLAN_STEPS, 1, 10)
   }
 
   #buildReasoningMessages({

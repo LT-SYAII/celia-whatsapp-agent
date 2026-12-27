@@ -1,7 +1,13 @@
 <script>
   import Icon from '#lib/components/Icon.svelte'
   import Badge from '#lib/components/Badge.svelte'
-  import { formatDateTimeMs, relativeMs } from '#lib/format.js'
+  import {
+    formatDateTimeMs,
+    formatNumber,
+    formatUptime,
+    relativeMs
+  } from '#lib/format.js'
+  import { DASHBOARD_ENDPOINTS, endpointKey } from '#lib/endpoints.js'
 
   let { app } = $props()
 
@@ -250,8 +256,9 @@
           <div>
             <strong>Konfirmasi eksplisit untuk aksi sensitif</strong>
             <p class="small muted">
-              Kick dan lupakan chat wajib mengetik <span class="mono">YA</span>; reset token dan
-              reset pengaturan grup memakai dialog konfirmasi. Backend tetap memvalidasi ulang.
+              Kick, lupakan chat, logout perangkat, dan reset sesi wajib mengetik
+              <span class="mono">YA</span>; reset token dan reset pengaturan grup memakai dialog
+              konfirmasi. Backend tetap memvalidasi ulang.
             </p>
           </div>
         </li>
@@ -261,8 +268,19 @@
             <strong>Moderasi lewat Moderator + audit log</strong>
             <p class="small muted">
               Aksi moderasi mengikuti mode global/grup, target guard, dan otorisasi
-              <span class="mono">Moderator</span>; semua aksi dashboard tercatat di audit log tanpa
-              membocorkan rahasia.
+              <span class="mono">Moderator</span>; semua aksi dashboard (termasuk sesi WhatsApp dan
+              simpan persona) tercatat di audit log tanpa membocorkan rahasia.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="icon-box tone-info"><Icon name="user-cog" size={17} /></span>
+          <div>
+            <strong>Persona hanya bisa diedit lewat whitelist</strong>
+            <p class="small muted">
+              <span class="mono">POST /api/persona</span> hanya menerima field persona yang
+              diizinkan, memvalidasi tipe/rentang, menulis file secara bertahap, dan tidak pernah
+              mengembalikan API key/token dari <span class="mono">config.json</span>.
             </p>
           </div>
         </li>
@@ -306,6 +324,17 @@
           </div>
         </div>
         <div class="runtime-row">
+          <span class="icon-box tone-info"><Icon name="plug" size={16} /></span>
+          <div>
+            <strong>Kontrol sesi WhatsApp</strong>
+            <p class="small muted">
+              Reconnect, putuskan koneksi, logout, dan reset sesi lokal dijalankan lewat
+              <span class="mono">/api/control</span> tanpa restart bot; QR dan pairing code tetap
+              hanya tampil di UI.
+            </p>
+          </div>
+        </div>
+        <div class="runtime-row">
           <span class="icon-box tone-success"><Icon name="bot" size={16} /></span>
           <div>
             <strong>Celia adalah AI</strong>
@@ -323,6 +352,71 @@
           Build frontend statis di <span class="mono">dashboard/build/</span> disajikan langsung
           oleh server dashboard; perubahan UI cukup dibangun ulang lalu muat ulang halaman.
         </span>
+      </div>
+    </section>
+  </div>
+
+  <div class="panel-grid">
+    <section class="card card-pad span-6">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title">Ringkasan runtime &amp; sesi</h3>
+          <p class="card-sub">Data live dari <span class="mono">/api/status</span> tanpa rahasia.</p>
+        </div>
+        <Badge tone="neutral" icon="activity">Live</Badge>
+      </div>
+      <dl class="settings-facts">
+        <div><dt>Bot</dt><dd>{app.status?.botName || 'Celia'} · {app.status?.mode || '—'}</dd></div>
+        <div>
+          <dt>WhatsApp</dt>
+          <dd>{app.status?.connection?.connected ? 'Terhubung' : 'Belum terhubung'}</dd>
+        </div>
+        <div><dt>Sesi terautentikasi</dt><dd>{app.session?.authenticated ? 'Ya' : 'Tidak'}</dd></div>
+        <div><dt>Bisa logout</dt><dd>{app.session?.canLogout ? 'Ya' : 'Tidak'}</dd></div>
+        <div><dt>Generasi client</dt><dd class="mono">{app.session?.clientGeneration ?? '—'}</dd></div>
+        <div><dt>Uptime</dt><dd>{formatUptime(app.status?.runtime?.uptimeSec)}</dd></div>
+        <div>
+          <dt>Node / RSS</dt>
+          <dd>
+            {app.status?.runtime?.nodeVersion || '—'} · {app.status?.runtime?.rssMb ?? '—'} MB
+          </dd>
+        </div>
+        <div>
+          <dt>Persona</dt>
+          <dd>
+            {app.status?.persona?.identity || '—'} · owner {app.status?.persona?.ownerName || '—'}
+          </dd>
+        </div>
+        <div>
+          <dt>Memori / episode</dt>
+          <dd>
+            {formatNumber(app.operational?.memories ?? 0)} /
+            {formatNumber(app.operational?.episodes ?? 0)}
+          </dd>
+        </div>
+        <div>
+          <dt>Audit 24 jam</dt>
+          <dd>{formatNumber(app.operational?.auditActions24h ?? 0)}</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="card card-pad span-6">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title">Endpoint &amp; aksi dashboard</h3>
+          <p class="card-sub">Ringkasan route API lokal yang dipakai UI.</p>
+        </div>
+        <Badge tone="accent" icon="server">API lokal</Badge>
+      </div>
+      <div class="endpoint-list">
+        {#each DASHBOARD_ENDPOINTS as row (endpointKey(row))}
+          <div class="endpoint-row">
+            <span class="mono endpoint-method">{row.method}</span>
+            <span class="mono break endpoint-path">{row.path}</span>
+            <span class="small muted endpoint-label">{row.label}</span>
+          </div>
+        {/each}
       </div>
     </section>
   </div>
@@ -378,7 +472,7 @@
     padding: 12px;
     border: 1px solid var(--border);
     border-radius: 14px;
-    background: rgba(148, 163, 184, 0.035);
+    background: rgba(161, 161, 170, 0.035);
     color: var(--text-soft);
     text-align: left;
     transition:
@@ -391,8 +485,8 @@
   }
 
   .theme-option.selected {
-    border-color: rgba(94, 234, 212, 0.36);
-    background: linear-gradient(150deg, rgba(94, 234, 212, 0.1), rgba(129, 140, 248, 0.06));
+    border-color: rgba(168, 85, 247, 0.36);
+    background: linear-gradient(150deg, rgba(168, 85, 247, 0.1), rgba(139, 92, 246, 0.06));
   }
 
   .theme-swatch {
@@ -407,11 +501,11 @@
   }
 
   .theme-dark {
-    background: linear-gradient(145deg, #0b1220, #111c2f);
+    background: linear-gradient(145deg, #09090b, #18181b);
   }
 
   .theme-light {
-    background: linear-gradient(145deg, #ffffff, #eaf1fb);
+    background: linear-gradient(145deg, #ffffff, #f4f4f5);
   }
 
   .theme-swatch span {
@@ -432,19 +526,19 @@
   }
 
   .theme-dark span {
-    background: rgba(94, 234, 212, 0.36);
+    background: rgba(168, 85, 247, 0.36);
   }
 
   .theme-dark span:nth-child(2) {
-    background: rgba(129, 140, 248, 0.42);
+    background: rgba(139, 92, 246, 0.42);
   }
 
   .theme-light span {
-    background: rgba(13, 148, 136, 0.38);
+    background: rgba(109, 40, 217, 0.38);
   }
 
   .theme-light span:nth-child(2) {
-    background: rgba(79, 70, 229, 0.32);
+    background: rgba(124, 58, 237, 0.32);
   }
 
   .theme-copy {
@@ -490,7 +584,7 @@
     padding: 10px 12px;
     border: 1px solid var(--border);
     border-radius: 13px;
-    background: rgba(148, 163, 184, 0.03);
+    background: rgba(161, 161, 170, 0.03);
   }
 
   .check-list .icon-box {
@@ -541,8 +635,85 @@
     margin-top: 16px;
   }
 
+  .settings-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0;
+  }
+
+  .settings-facts > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    min-width: 0;
+  }
+
+  .settings-facts dt {
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .settings-facts dd {
+    margin: 0;
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.4;
+    word-break: break-word;
+  }
+
+  .endpoint-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .endpoint-row {
+    display: grid;
+    grid-template-columns: 46px minmax(140px, 0.9fr) minmax(0, 1.4fr);
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+  }
+
+  .endpoint-method {
+    color: var(--accent);
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+
+  .endpoint-path {
+    color: var(--text);
+    font-size: 11.5px;
+  }
+
+  .endpoint-label {
+    line-height: 1.35;
+  }
+
+  @media (max-width: 720px) {
+    .endpoint-row {
+      grid-template-columns: 46px minmax(0, 1fr);
+    }
+
+    .endpoint-label {
+      grid-column: 1 / -1;
+    }
+  }
+
   @media (max-width: 560px) {
-    .theme-grid {
+    .theme-grid,
+    .settings-facts {
       grid-template-columns: 1fr;
     }
   }

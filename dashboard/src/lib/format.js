@@ -30,6 +30,25 @@ export function formatNumber(value) {
   return num === null ? '—' : numberFormatter.format(num)
 }
 
+export function formatUptime(value) {
+  const raw = validNumber(value)
+  if (raw === null) return '—'
+  const total = Math.max(0, Math.floor(raw))
+  const days = Math.floor(total / 86400)
+  const hours = Math.floor((total % 86400) / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const seconds = total % 60
+  if (days > 0) return `${days} hari ${hours} jam`
+  if (hours > 0) return `${hours} jam ${minutes} mnt`
+  if (minutes > 0) return `${minutes} mnt ${seconds} dtk`
+  return `${seconds} dtk`
+}
+
+export function formatBooleanFlag(value) {
+  if (value === null || value === undefined) return '—'
+  return value ? 'Ya' : 'Tidak'
+}
+
 export function formatCompact(value) {
   const num = validNumber(value)
   return num === null ? '—' : compactFormatter.format(num)

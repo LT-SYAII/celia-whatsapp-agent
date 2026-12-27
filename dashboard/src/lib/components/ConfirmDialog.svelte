@@ -70,7 +70,7 @@
     align-items: center;
     justify-content: center;
     padding: 20px;
-    background: rgba(2, 6, 12, 0.68);
+    background: rgba(9, 9, 11, 0.75);
     backdrop-filter: blur(5px);
     animation: backdrop-in 0.18s ease both;
   }

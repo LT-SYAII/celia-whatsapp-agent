@@ -89,6 +89,13 @@ export function createDashboardApi({ getToken = () => '', timeoutMs = 18000 } = 
       request('/api/control', { method: 'POST', body: { action, ...payload } }),
     getDiagnostics: (chatJid) =>
       request(`/api/diagnostics?chatJid=${encodeURIComponent(chatJid)}`),
+    getGroup: (chatJid, { fresh = false } = {}) =>
+      request(
+        `/api/group?chatJid=${encodeURIComponent(chatJid)}${fresh ? '&fresh=1' : ''}`
+      ),
+    getPersona: () => request('/api/persona'),
+    savePersona: (payload = {}) =>
+      request('/api/persona', { method: 'POST', body: payload }),
     getAudit: (limit = 100) => request(`/api/audit?limit=${encodeURIComponent(limit)}`),
     health: () => request('/health')
   }

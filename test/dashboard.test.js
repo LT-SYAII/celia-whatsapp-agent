@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Store } from '../src/db.js'
+import { GroupSettings } from '../src/group-settings.js'
+import { createPersonaManager } from '../src/persona-store.js'
 import { buildStatusPayload, startDashboard } from '../src/dashboard.js'
 
 function tempStore() {
@@ -292,5 +294,439 @@ test('dashboard HTTP: pairing QR/code dan endpoint kontrol dengan token + JSON',
     if (dashboard) await dashboard.close()
     store.close()
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('buildStatusPayload memuat sesi, persona, fitur, dan statistik operasional tanpa rahasia', () => {
+  const { store, dir } = tempStore()
+  try {
+    store.appendMemory({
+      chatJid: 'g@g.us',
+      role: 'user',
+      name: 'Andi',
+      content: 'pesan pribadi status',
+      senderJid: '628111@s.whatsapp.net',
+      at: 100
+    })
+    const recentSec = Math.floor(Date.now() / 1000) - 60
+    store.addStrike({
+      groupJid: 'g@g.us',
+      memberJid: '628111@s.whatsapp.net',
+      points: 2,
+      reason: 'spam',
+      expiryDays: 7,
+      at: recentSec
+    })
+    store.audit({ action: 'uji', actor: 'sistem', at: recentSec })
+    store.createPending({
+      groupJid: 'g@g.us',
+      memberJid: '628111@s.whatsapp.net',
+      action: 'kick',
+      reason: 'spam',
+      at: 301
+    })
+
+    const config = {
+      botName: 'Celia',
+      mode: 'auto',
+      timezone: 'Asia/Jakarta',
+      llm: {
+        apiKey: 'sk-rahasia-status',
+        dailyTokenBudget: 5000,
+        groupDailyTokenBudget: 1000
+      },
+      dashboard: { token: 'token-rahasia-status' },
+      moderation: {
+        enabled: true,
+        groupAdminTools: 'owner',
+        warnAt: 3,
+        kickAt: 6,
+        strikeExpiryDays: 10,
+        maxActionsPerHour: 4,
+        exemptAdmins: false,
+        llmJudge: 'flagged',
+        rules: { links: 2, badWords: 3, flood: 4, maxMessagesPerMinute: 15 },
+        adminReporting: { enabled: false },
+        allowedLinkDomains: ['a.com'],
+        badWords: ['x'],
+        whitelist: ['628']
+      },
+      telegram: { token: 'telegram-rahasia-status', maxPerSet: 20 },
+      persona: {
+        enabled: true,
+        vision: 'default',
+        identity: 'assistant',
+        ownerName: 'Owner',
+        replyChance: 0.4,
+        autoChatGroups: ['g@g.us'],
+        maxContextMessages: 30,
+        maxContextChars: 8000,
+        multiBubble: true,
+        maxBubbles: 3,
+        replyDelayMs: [1000, 2000],
+        memoryRecallEnabled: false,
+        socialEnabled: false,
+        learning: { enabled: false },
+        cognitive: { enabled: false },
+        initiative: { enabled: false },
+        evaluation: { enabled: true },
+        autonomy: { level: 'medium' },
+        summaryEnabled: false,
+        profilesEnabled: false,
+        followUpEnabled: false,
+        selfLearn: { enabled: false }
+      }
+    }
+    const payload = buildStatusPayload({
+      store,
+      config,
+      budget: {
+        usageToday: () => ({
+          day: '2026-12-25',
+          prompt: 10,
+          completion: 5,
+          calls: 1,
+          total: 15
+        })
+      },
+      groupSettings: { list: () => [], get: () => null },
+      stickerLibrary: {
+        enabled: true,
+        refresh: () => ({ all: [{ file: 'a.webp' }], sets: ['A', 'B'] })
+      },
+      moderator: {},
+      wa: {
+        getCachedGroupSummary: (jid) => ({
+          jid,
+          subject: 'Grup Cache',
+          size: 4,
+          participantCount: 4,
+          adminCount: 2,
+          superAdminCount: 1,
+          botIsAdmin: true,
+          announce: false,
+          restrict: false,
+          fetchedAt: 123
+        })
+      },
+      statusProvider: () => ({ connected: true, botJid: '628999@s.whatsapp.net' }),
+      pairingProvider: () => ({
+        status: 'waiting_scan',
+        qr: '2@qr-rahasia-status',
+        pairingCode: 'ABCD-1234',
+        pairingPhone: '628999',
+        lastError: null,
+        updatedAt: 10
+      }),
+      sessionProvider: () => ({
+        connected: true,
+        registered: true,
+        authenticated: true,
+        hasCredentials: true,
+        hasQr: true,
+        hasPairingCode: true,
+        canLogout: true,
+        clientGeneration: 4,
+        meJid: '628999@s.whatsapp.net'
+      }),
+      now: () => Date.UTC(2026, 11, 25, 4, 0, 0)
+    })
+
+    assert.equal(payload.connection.connected, true)
+    assert.equal(payload.connection.registered, true)
+    assert.equal(payload.connection.authenticated, true)
+    assert.equal(payload.connection.hasQr, true)
+    assert.equal(payload.connection.hasPairingCode, true)
+    assert.equal(payload.session.connected, true)
+    assert.equal(payload.session.hasCredentials, true)
+    assert.equal(payload.session.canLogout, true)
+    assert.equal(payload.session.clientGeneration, 4)
+    assert.equal('meJid' in payload.session, false)
+    assert.equal(payload.pairing.status, 'waiting_scan')
+    assert.equal(payload.pairing.hasQr, true)
+    assert.equal(payload.pairing.hasPairingCode, true)
+
+    assert.equal(payload.moderation.groupAdminTools, 'owner')
+    assert.equal(payload.moderation.warnAt, 3)
+    assert.equal(payload.moderation.kickAt, 6)
+    assert.equal(payload.moderation.rules.maxMessagesPerMinute, 15)
+    assert.equal(payload.moderation.adminReportingEnabled, false)
+    assert.equal(payload.moderation.allowedLinkDomainsCount, 1)
+    assert.equal(payload.moderation.badWordsCount, 1)
+    assert.equal(payload.moderation.whitelistCount, 1)
+
+    assert.equal(payload.stickers.setCount, 2)
+    assert.equal(payload.stickers.maxPerSet, 20)
+    assert.equal(payload.persona.ownerName, 'Owner')
+    assert.equal(payload.persona.identity, 'assistant')
+    assert.equal(payload.persona.autonomyLevel, 'medium')
+    assert.deepEqual(payload.persona.replyDelayMs, [1000, 2000])
+    assert.equal(payload.features.persona, true)
+    assert.equal(payload.features.memoryRecall, false)
+    assert.equal(payload.features.evaluation, true)
+    assert.equal(payload.features.summaries, false)
+
+    assert.equal(payload.operational.memories, 1)
+    assert.equal(payload.operational.activeStrikes, 1)
+    assert.equal(payload.operational.auditEvents, 1)
+    assert.equal(payload.operational.auditActions24h, 1)
+    assert.equal(typeof payload.operational.episodes, 'number')
+    assert.equal(typeof payload.runtime.uptimeSec, 'number')
+    assert.equal(payload.runtime.nodeVersion, process.version)
+
+    assert.equal(payload.groups.totalKnownChats, 1)
+    assert.equal(payload.groups.groupCount, 1)
+    assert.equal(payload.groups.knownChats[0].group.subject, 'Grup Cache')
+    assert.equal(payload.groups.knownChats[0].group.botIsAdmin, true)
+
+    const json = JSON.stringify(payload)
+    assert.doesNotMatch(
+      json,
+      /sk-rahasia-status|token-rahasia-status|telegram-rahasia-status|qr-rahasia-status|ABCD-1234|pesan pribadi status/
+    )
+  } finally {
+    store.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('dashboard HTTP: /api/group, /api/persona, dan aksi sesi via /api/control', async () => {
+  const { store, dir } = tempStore()
+  const baseDir = fs.mkdtempSync(path.join('/tmp/opencode', 'celia-dash-persona-http-'))
+  const personaDir = path.join(baseDir, 'persona')
+  fs.mkdirSync(personaDir, { recursive: true })
+  fs.writeFileSync(path.join(personaDir, 'persona.md'), 'Profil awal HTTP\n')
+  fs.writeFileSync(path.join(personaDir, 'character.md'), 'Karakter awal HTTP\n')
+  fs.writeFileSync(path.join(personaDir, 'examples.json'), '["contoh http"]\n')
+  const configFile = path.join(baseDir, 'config', 'config.json')
+  fs.mkdirSync(path.dirname(configFile), { recursive: true })
+  fs.writeFileSync(
+    configFile,
+    JSON.stringify({
+      botName: 'Celia',
+      llm: { apiKey: 'sk-rahasia-http' },
+      dashboard: { token: 'token-rahasia-http' },
+      persona: { enabled: true, ownerName: 'Owner Lama', autonomy: { level: 'high' } }
+    })
+  )
+
+  let dashboard = null
+  try {
+    const config = {
+      botName: 'Celia',
+      mode: 'auto',
+      timezone: 'Asia/Jakarta',
+      dashboard: { enabled: true, host: '127.0.0.1', port: 0, token: 'token-http' },
+      llm: { dailyTokenBudget: 1000, groupDailyTokenBudget: 500 },
+      moderation: { enabled: true },
+      persona: { enabled: true, ownerName: 'Owner Lama', autonomy: { level: 'high' } }
+    }
+    const groupSettings = new GroupSettings({ store, config })
+    const personaManager = createPersonaManager({
+      dir: personaDir,
+      configFile,
+      config,
+      persona: {
+        profile: 'Profil awal HTTP',
+        character: 'Karakter awal HTTP',
+        examples: ['contoh http']
+      }
+    })
+    const sessionCalls = []
+    const session = {
+      reconnect: async () => sessionCalls.push('reconnect'),
+      disconnect: async () => sessionCalls.push('disconnect'),
+      logout: async () => sessionCalls.push('logout'),
+      resetSession: async () => sessionCalls.push('resetSession')
+    }
+    const groupCalls = []
+    const wa = {
+      botJid: '999999999999@lid',
+      selfJids: ['999999999999@lid'],
+      groupDetails: async (chatJid, options) => {
+        groupCalls.push([chatJid, options])
+        return {
+          jid: chatJid,
+          subject: 'Grup HTTP',
+          size: 2,
+          participantCount: 2,
+          adminCount: 1,
+          superAdminCount: 1,
+          botIsAdmin: true,
+          participants: [
+            { jid: '999999999999@lid', role: 'superadmin', isBot: true },
+            { jid: '6282222222222@s.whatsapp.net', role: 'member', isBot: false }
+          ],
+          fetchedAt: 4321
+        }
+      }
+    }
+    dashboard = await startDashboard({
+      store,
+      config,
+      groupSettings,
+      personaManager,
+      session,
+      wa
+    })
+
+    const headers = { 'x-dashboard-token': 'token-http' }
+    const jsonHeaders = { ...headers, 'content-type': 'application/json' }
+    const groupJid = '120363000000000001@g.us'
+
+    // /api/group: butuh token; GET boleh query token; chatJid wajib grup.
+    assert.equal((await fetch(`${dashboard.url}/api/group?chatJid=${encodeURIComponent(groupJid)}`)).status, 401)
+    const groupRes = await fetch(
+      `${dashboard.url}/api/group?chatJid=${encodeURIComponent(groupJid)}&token=token-http`
+    )
+    assert.equal(groupRes.status, 200)
+    const groupData = await groupRes.json()
+    assert.equal(groupData.ok, true)
+    assert.equal(groupData.group.subject, 'Grup HTTP')
+    assert.equal(groupData.group.botIsAdmin, true)
+    assert.equal(groupData.group.participants[0].role, 'superadmin')
+    assert.deepEqual(groupCalls[0], [groupJid, { fresh: false }])
+
+    const freshRes = await fetch(
+      `${dashboard.url}/api/group?chatJid=${encodeURIComponent(groupJid)}&fresh=1`,
+      { headers }
+    )
+    assert.equal(freshRes.status, 200)
+    assert.equal((await freshRes.json()).fresh, true)
+    assert.deepEqual(groupCalls[1], [groupJid, { fresh: true }])
+
+    const nonGroupRes = await fetch(
+      `${dashboard.url}/api/group?chatJid=${encodeURIComponent('6281111111111@s.whatsapp.net')}`,
+      { headers }
+    )
+    assert.equal(nonGroupRes.status, 400)
+    assert.match((await nonGroupRes.json()).message, /grup/)
+    assert.equal((await fetch(`${dashboard.url}/api/group`, { headers })).status, 400)
+
+    // /api/persona GET: whitelist config, tanpa rahasia.
+    assert.equal((await fetch(`${dashboard.url}/api/persona`)).status, 401)
+    const personaRes = await fetch(`${dashboard.url}/api/persona?token=token-http`)
+    assert.equal(personaRes.status, 200)
+    const personaData = await personaRes.json()
+    assert.equal(personaData.ok, true)
+    assert.equal(personaData.profile, 'Profil awal HTTP')
+    assert.deepEqual(personaData.examples, ['contoh http'])
+    assert.equal(personaData.config.ownerName, 'Owner Lama')
+    assert.equal(personaData.config.autonomy.level, 'high')
+    assert.doesNotMatch(
+      JSON.stringify(personaData),
+      /sk-rahasia-http|token-rahasia-http/
+    )
+
+    // /api/persona POST: hanya JSON + token header.
+    assert.equal(
+      (
+        await fetch(`${dashboard.url}/api/persona`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ profile: 'x' })
+        })
+      ).status,
+      415
+    )
+    assert.equal(
+      (
+        await fetch(`${dashboard.url}/api/persona?token=token-http`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ profile: 'x' })
+        })
+      ).status,
+      401
+    )
+    assert.equal(
+      (
+        await fetch(`${dashboard.url}/api/persona`, {
+          method: 'POST',
+          headers: jsonHeaders,
+          body: '{rusak'
+        })
+      ).status,
+      400
+    )
+    const personaDenied = await fetch(`${dashboard.url}/api/persona`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ profile: 'tidak boleh', admin: true })
+    })
+    assert.equal(personaDenied.status, 400)
+    const personaDeniedData = await personaDenied.json()
+    assert.equal(personaDeniedData.ok, false)
+    assert.match(personaDeniedData.message, /field persona tidak dikenal/)
+    assert.equal(fs.readFileSync(path.join(personaDir, 'persona.md'), 'utf8'), 'Profil awal HTTP\n')
+
+    const personaSaved = await fetch(`${dashboard.url}/api/persona`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        profile: 'Profil HTTP baru',
+        character: 'Karakter HTTP baru',
+        examples: ['contoh baru'],
+        config: { ownerName: 'Owner HTTP', replyChance: 0.5 }
+      })
+    })
+    assert.equal(personaSaved.status, 200)
+    const savedData = await personaSaved.json()
+    assert.equal(savedData.ok, true)
+    assert.equal(savedData.profile, 'Profil HTTP baru')
+    assert.equal(savedData.config.ownerName, 'Owner HTTP')
+    assert.doesNotMatch(JSON.stringify(savedData), /sk-rahasia-http|token-rahasia-http/)
+    assert.equal(fs.readFileSync(path.join(personaDir, 'persona.md'), 'utf8'), 'Profil HTTP baru\n')
+    const rawConfig = JSON.parse(fs.readFileSync(configFile, 'utf8'))
+    assert.equal(rawConfig.llm.apiKey, 'sk-rahasia-http')
+    assert.equal(rawConfig.dashboard.token, 'token-rahasia-http')
+    assert.equal(rawConfig.persona.ownerName, 'Owner HTTP')
+    assert.equal(rawConfig.persona.autonomy.level, 'high')
+    assert.equal(
+      store.recentAudit(20).some((row) => row.action === 'dashboard-save-persona'),
+      true
+    )
+
+    // Status memakai config persona yang sudah diperbarui runtime-nya.
+    const statusRes = await fetch(`${dashboard.url}/api/status`, { headers })
+    assert.equal(statusRes.status, 200)
+    const statusData = await statusRes.json()
+    assert.equal(statusData.persona.ownerName, 'Owner HTTP')
+    assert.equal(statusData.persona.replyChance, 0.5)
+
+    // Aksi sesi lewat /api/control tetap butuh konfirmasi YA untuk logout/reset.
+    const withoutConfirm = await fetch(`${dashboard.url}/api/control`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ action: 'sessionLogout' })
+    })
+    assert.equal(withoutConfirm.status, 400)
+    assert.equal((await withoutConfirm.json()).ok, false)
+    assert.deepEqual(sessionCalls, [])
+
+    const logoutRes = await fetch(`${dashboard.url}/api/control`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ action: 'sessionLogout', confirm: 'YA' })
+    })
+    assert.equal(logoutRes.status, 200)
+    assert.equal((await logoutRes.json()).ok, true)
+    const resetRes = await fetch(`${dashboard.url}/api/control`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ action: 'sessionReset', confirm: 'YA' })
+    })
+    assert.equal(resetRes.status, 200)
+    assert.equal((await resetRes.json()).ok, true)
+    assert.deepEqual(sessionCalls, ['logout', 'resetSession'])
+    assert.equal(
+      store.recentAudit(20).some((row) => row.action === 'dashboard-session-reset'),
+      true
+    )
+  } finally {
+    if (dashboard) await dashboard.close()
+    store.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(baseDir, { recursive: true, force: true })
   }
 })

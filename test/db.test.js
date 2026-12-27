@@ -179,3 +179,55 @@ test('strike aktif, kedaluwarsa, dan dihapus', () => {  const store = tempDb()
     store.close()
   }
 })
+
+test('operationalStats menghitung ringkasan agregat dengan benar', () => {
+  const store = tempDb()
+  try {
+    const now = Math.floor(Date.now() / 1000)
+    store.appendMemory({
+      chatJid: 'g@g.us',
+      role: 'user',
+      name: 'A',
+      content: 'halo',
+      at: now - 10
+    })
+    store.addStrike({
+      groupJid: 'g@g.us',
+      memberJid: '628111@s.whatsapp.net',
+      points: 1,
+      reason: 'x',
+      expiryDays: 7,
+      at: now
+    })
+    store.addStrike({
+      groupJid: 'g@g.us',
+      memberJid: '628111@s.whatsapp.net',
+      points: 1,
+      reason: 'x',
+      expiryDays: 1,
+      at: now - 2 * 86400
+    })
+    store.audit({ action: 'baru', actor: 'a', at: now - 5 })
+    store.audit({ action: 'lama', actor: 'a', at: now - 3 * 86400 })
+
+    const stats = store.operationalStats({ now, since: now - 86400 })
+    assert.equal(stats.memories, 1)
+    assert.equal(stats.activeStrikes, 1)
+    assert.equal(stats.auditEvents, 2)
+    assert.equal(stats.auditActions24h, 1)
+    for (const key of [
+      'episodes',
+      'profiles',
+      'activeGoals',
+      'reflections',
+      'adaptiveKnowledge',
+      'groupTopics',
+      'pendingReminders',
+      'groupSettings'
+    ]) {
+      assert.equal(typeof stats[key], 'number', key)
+    }
+  } finally {
+    store.close()
+  }
+})

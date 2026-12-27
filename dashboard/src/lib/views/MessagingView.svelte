@@ -9,6 +9,7 @@
 
   const selectedChat = $derived(app.selectedChat)
   const isGroup = $derived(isGroupJid(selectedChat))
+  const groupInfo = $derived(app.groupInfoFor(selectedChat))
   const textLength = $derived(app.sendText.length)
   const textReady = $derived(Boolean(app.sendText.trim()) && textLength <= 4000)
   const emotionLabel = $derived(app.stickerEmotion.trim() || 'acak')
@@ -35,6 +36,11 @@
             >
               {jidKindLabel(selectedChat)}
             </Badge>
+            {#if isGroup && groupInfo}
+              <Badge tone="neutral" icon="users">
+                {groupInfo.subject || 'Grup'} · {groupInfo.participantCount} peserta
+              </Badge>
+            {/if}
             <Badge
               tone={app.status?.connection?.connected ? 'success' : 'warning'}
               icon={app.status?.connection?.connected ? 'wifi' : 'wifi-off'}
@@ -260,7 +266,7 @@
     padding: 5px 10px;
     border: 1px solid var(--border);
     border-radius: 999px;
-    background: rgba(148, 163, 184, 0.04);
+    background: rgba(161, 161, 170, 0.04);
     color: var(--text-soft);
     font-size: 12px;
     font-weight: 600;
@@ -276,8 +282,8 @@
   }
 
   .emotion-pill.selected {
-    border-color: rgba(94, 234, 212, 0.36);
-    background: rgba(94, 234, 212, 0.11);
+    border-color: rgba(168, 85, 247, 0.36);
+    background: rgba(168, 85, 247, 0.11);
     color: var(--accent);
   }
 

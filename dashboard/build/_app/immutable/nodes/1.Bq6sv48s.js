@@ -1,1 +1,0 @@
-import{$ as e,E as l,K as n,L as r,O as i,R as a,et as o,w as s,z as c}from"../chunks/2ROml57-.js";import{t}from"../chunks/DbA_Quis.js";var u=i(`<h1> </h1> <p> </p>`,1);function d(i,d){o(d,!0);var f=u(),p=r(f),m=a(p,!0),h=c(p,2),g=a(h,!0);n(()=>{s(m,t.status),s(g,t.error?.message)}),l(i,f),e()}export{d as component};

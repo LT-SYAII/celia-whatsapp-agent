@@ -59,6 +59,18 @@ export const NAV_GROUPS = [
     ]
   },
   {
+    label: 'Persona',
+    items: [
+      {
+        id: 'persona',
+        label: 'Persona Celia',
+        icon: 'sparkles',
+        description:
+          'Edit profil, karakter, contoh percakapan, dan konfigurasi persona tanpa terminal.'
+      }
+    ]
+  },
+  {
     label: 'Sistem',
     items: [
       {
@@ -226,6 +238,75 @@ export function pairingInfo(status) {
   )
 }
 
+export const PARTICIPANT_ROLES = {
+  superadmin: {
+    label: 'Superadmin',
+    tone: 'danger',
+    icon: 'shield-check',
+    description: 'Pemilik grup; bisa mengatur admin dan pengaturan grup.'
+  },
+  admin: {
+    label: 'Admin',
+    tone: 'warning',
+    icon: 'shield',
+    description: 'Admin grup; bisa membantu moderasi.'
+  },
+  member: {
+    label: 'Anggota',
+    tone: 'neutral',
+    icon: 'user',
+    description: 'Anggota biasa grup.'
+  }
+}
+
+export function participantRoleInfo(role) {
+  return (
+    PARTICIPANT_ROLES[role] || {
+      label: role || 'Anggota',
+      tone: 'neutral',
+      icon: 'user',
+      description: 'Peran peserta grup.'
+    }
+  )
+}
+
+export const GROUP_INFO_FLAGS = [
+  { key: 'announce', label: 'Hanya admin bisa kirim', trueLabel: 'Aktif', falseLabel: 'Nonaktif' },
+  { key: 'restrict', label: 'Hanya admin bisa ubah info', trueLabel: 'Aktif', falseLabel: 'Nonaktif' },
+  { key: 'membershipApprovalEnabled', label: 'Persetujuan anggota', trueLabel: 'Aktif', falseLabel: 'Nonaktif' },
+  { key: 'noFrequentlyForwarded', label: 'Sembunyikan pesan diteruskan', trueLabel: 'Aktif', falseLabel: 'Nonaktif' },
+  { key: 'allowAdminReports', label: 'Laporan admin', trueLabel: 'Aktif', falseLabel: 'Nonaktif' },
+  { key: 'autoAddDisabled', label: 'Auto-add dinonaktifkan', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'groupHistory', label: 'Group history', trueLabel: 'Aktif', falseLabel: 'Nonaktif' },
+  { key: 'groupSafetyCheck', label: 'Group safety check', trueLabel: 'Aktif', falseLabel: 'Nonaktif' },
+  { key: 'participantLabelEnabled', label: 'Label peserta', trueLabel: 'Aktif', falseLabel: 'Nonaktif' },
+  { key: 'limitSharingEnabled', label: 'Batas berbagi', trueLabel: 'Aktif', falseLabel: 'Nonaktif' },
+  { key: 'incognito', label: 'Incognito', trueLabel: 'Aktif', falseLabel: 'Nonaktif' },
+  { key: 'capi', label: 'CAPI', trueLabel: 'Aktif', falseLabel: 'Nonaktif' },
+  { key: 'support', label: 'Grup support', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'suspended', label: 'Ditangguhkan', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'isParentGroup', label: 'Grup induk', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'isClosedCommunity', label: 'Komunitas tertutup', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'defaultSubgroup', label: 'Subgrup default', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'generalSubgroup', label: 'Subgrup umum', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'hiddenSubgroup', label: 'Subgrup tersembunyi', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'allowNonAdminSubGroupCreation', label: 'Subgrup oleh non-admin', trueLabel: 'Boleh', falseLabel: 'Tidak' }
+]
+
+export const GROUP_MODES = [
+  { key: 'memberAddMode', label: 'Tambah anggota' },
+  { key: 'memberLinkMode', label: 'Tautkan anggota' },
+  { key: 'memberShareGroupHistoryMode', label: 'Bagikan group history' }
+]
+
+export const SESSION_FACTS = [
+  { key: 'connected', label: 'Terhubung', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'registered', label: 'Terdaftar', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'authenticated', label: 'Terautentikasi', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'hasCredentials', label: 'Kredensial tersimpan', trueLabel: 'Ya', falseLabel: 'Tidak' },
+  { key: 'canLogout', label: 'Bisa logout', trueLabel: 'Ya', falseLabel: 'Tidak' }
+]
+
 const ACTION_LABELS = {
   'dashboard-pause': 'Pause Celia',
   'dashboard-resume': 'Resume Celia',
@@ -243,6 +324,12 @@ const ACTION_LABELS = {
   'dashboard-send-message': 'Kirim pesan manual',
   'dashboard-send-sticker': 'Kirim stiker manual',
   'dashboard-forget-chat': 'Lupakan chat',
+  'dashboard-session-reconnect': 'Reconnect WhatsApp',
+  'dashboard-session-disconnect': 'Putuskan WhatsApp',
+  'dashboard-session-logout': 'Logout perangkat WhatsApp',
+  'dashboard-session-reset': 'Reset sesi WhatsApp',
+  'dashboard-save-persona': 'Simpan persona',
+  'dashboard-reload-persona': 'Muat ulang persona',
   'moderation-warn': 'Moderasi: warn',
   'moderation-kick': 'Moderasi: kick',
   'moderation-promote': 'Moderasi: promote',
@@ -259,6 +346,8 @@ export function actionLabel(action) {
 
 export function actionCategory(action) {
   const raw = String(action || '').toLowerCase()
+  if (raw.startsWith('dashboard-session-')) return 'session'
+  if (raw.includes('persona')) return 'persona'
   if (raw.startsWith('dashboard-')) return 'dashboard'
   if (raw.includes('moderation') || /^(warn|kick|promote|demote)\b/.test(raw)) {
     return 'moderation'
@@ -268,12 +357,22 @@ export function actionCategory(action) {
 
 export function actionTone(action, detail = '') {
   if (/^gagal\b/i.test(String(detail || '').trim())) return 'danger'
-  if (String(action || '').includes('kick')) return 'danger'
-  if (String(action || '').includes('promote')) return 'success'
+  const raw = String(action || '')
   if (
-    String(action || '').includes('warn') ||
-    String(action || '').includes('reject') ||
-    String(action || '').includes('reset')
+    raw.includes('kick') ||
+    raw.includes('logout') ||
+    raw.includes('session-reset') ||
+    raw.includes('reset-session')
+  ) {
+    return 'danger'
+  }
+  if (raw.includes('promote')) return 'success'
+  if (
+    raw.includes('warn') ||
+    raw.includes('reject') ||
+    raw.includes('reset') ||
+    raw.includes('disconnect') ||
+    raw.includes('reconnect')
   ) {
     return 'warning'
   }

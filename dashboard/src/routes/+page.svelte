@@ -12,6 +12,7 @@
   import ModerationView from '#lib/views/ModerationView.svelte'
   import MessagingView from '#lib/views/MessagingView.svelte'
   import DiagnosticsView from '#lib/views/DiagnosticsView.svelte'
+  import PersonaView from '#lib/views/PersonaView.svelte'
   import AuditView from '#lib/views/AuditView.svelte'
   import SettingsView from '#lib/views/SettingsView.svelte'
 
@@ -91,6 +92,8 @@
         <MessagingView {app} />
       {:else if app.view === 'diagnostics'}
         <DiagnosticsView {app} />
+      {:else if app.view === 'persona'}
+        <PersonaView {app} />
       {:else if app.view === 'audit'}
         <AuditView {app} />
       {:else if app.view === 'settings'}
@@ -129,7 +132,7 @@
     z-index: 35;
     border: 0;
     padding: 0;
-    background: rgba(2, 6, 12, 0.62);
+    background: rgba(9, 9, 11, 0.7);
     backdrop-filter: blur(2px);
     cursor: pointer;
   }

@@ -24,6 +24,8 @@
   const categories = $derived([
     { value: 'all', label: 'Semua' },
     { value: 'dashboard', label: 'Dashboard' },
+    { value: 'session', label: 'Sesi WhatsApp' },
+    { value: 'persona', label: 'Persona' },
     { value: 'moderation', label: 'Moderasi' },
     { value: 'other', label: 'Sistem lain' }
   ])
@@ -359,7 +361,7 @@
     padding: 5px 10px;
     border: 1px solid var(--border);
     border-radius: 999px;
-    background: rgba(148, 163, 184, 0.04);
+    background: rgba(161, 161, 170, 0.04);
     color: var(--text-soft);
     font-size: 12px;
     font-weight: 600;
@@ -375,14 +377,14 @@
   }
 
   .chip.selected {
-    border-color: rgba(94, 234, 212, 0.36);
-    background: rgba(94, 234, 212, 0.11);
+    border-color: rgba(168, 85, 247, 0.36);
+    background: rgba(168, 85, 247, 0.11);
     color: var(--accent);
   }
 
   .chip-danger.selected {
-    border-color: rgba(251, 113, 133, 0.42);
-    background: rgba(251, 113, 133, 0.12);
+    border-color: rgba(248, 113, 113, 0.42);
+    background: rgba(248, 113, 113, 0.12);
     color: var(--danger);
   }
 

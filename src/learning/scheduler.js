@@ -32,6 +32,7 @@ function resolveErrorRetry(error, baseBackoffSec, attempts) {
 export class LearningScheduler {
   constructor({
     store,
+    config = null,
     now = () => nowSec(),
     owner = `pid-${process.pid}-${Math.random().toString(36).slice(2, 8)}`,
     defaultLeaseSec = 120,
@@ -40,11 +41,34 @@ export class LearningScheduler {
   } = {}) {
     if (!store) throw new Error('LearningScheduler membutuhkan Store')
     this.store = store
+    this.config = config
     this.now = now
     this.owner = owner
-    this.defaultLeaseSec = Math.max(5, Number(defaultLeaseSec) || 120)
-    this.defaultTimeoutMs = Math.max(1000, Number(defaultTimeoutMs) || 20000)
-    this.retryBackoffSec = Math.max(0, Number(retryBackoffSec) || 0)
+    this.staticDefaultLeaseSec = Math.max(5, Number(defaultLeaseSec) || 120)
+    this.staticDefaultTimeoutMs = Math.max(1000, Number(defaultTimeoutMs) || 20000)
+    this.staticRetryBackoffSec = Math.max(0, Number(retryBackoffSec) || 0)
+  }
+
+  get defaultLeaseSec() {
+    const live = Number(this.config?.persona?.learning?.leaseSec)
+    if (Number.isFinite(live) && live > 0) return Math.max(5, live)
+    return this.staticDefaultLeaseSec
+  }
+
+  get defaultTimeoutMs() {
+    const live = Number(this.config?.persona?.learning?.timeoutMs)
+    if (Number.isFinite(live) && live > 0) return Math.max(1000, live)
+    return this.staticDefaultTimeoutMs
+  }
+
+  get retryBackoffSec() {
+    const patch = this.config?.persona?.learning || {}
+    const selfLearn = this.config?.persona?.selfLearn || {}
+    const live = patch.retryBackoffSec ?? selfLearn.retryBackoffSec
+    if (live !== undefined && Number.isFinite(Number(live))) {
+      return Math.max(0, Number(live))
+    }
+    return this.staticRetryBackoffSec
   }
 
   state({ job, chatJid, memberJid = '' } = {}) {

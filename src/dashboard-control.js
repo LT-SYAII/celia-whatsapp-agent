@@ -9,6 +9,7 @@
 import { normalizeJid, nowSec } from './util.js'
 import { log } from './log.js'
 import { redactSecrets, safeError } from './observability.js'
+import { normalizeGroupMetadata } from './wa.js'
 
 const MODES = ['dry-run', 'approve', 'auto']
 const ADMIN_TOOL_SETTINGS = ['owner+admin', 'owner', 'all']
@@ -173,6 +174,8 @@ export function createDashboardControl({
   moderator,
   discussion = null,
   wa = null,
+  session = null,
+  personaManager = null,
   stickerLibrary = null,
   mood = null,
   now = () => nowSec()
@@ -407,6 +410,188 @@ export function createDashboardControl({
       return { ok: true, message: 'Data chat dilupakan.', result }
     },
 
+    // ------------------------------------------------------------- sesi WhatsApp
+
+    async sessionReconnect(_, actor = 'dashboard-owner') {
+      if (!session || typeof session.reconnect !== 'function') {
+        throw new Error('kontrol sesi WhatsApp belum tersedia')
+      }
+      try {
+        await session.reconnect()
+        audit({ action: 'session-reconnect', detail: 'permintaan reconnect', actor })
+        return { ok: true, message: 'Permintaan reconnect WhatsApp dikirim.' }
+      } catch (error) {
+        audit({
+          action: 'session-reconnect',
+          detail: safeError(error),
+          actor,
+          ok: false
+        })
+        throw error
+      }
+    },
+
+    async sessionDisconnect(_, actor = 'dashboard-owner') {
+      if (!session || typeof session.disconnect !== 'function') {
+        throw new Error('kontrol sesi WhatsApp belum tersedia')
+      }
+      try {
+        await session.disconnect()
+        audit({ action: 'session-disconnect', detail: 'koneksi ditutup manual', actor })
+        return {
+          ok: true,
+          message: 'Koneksi WhatsApp diputus. Kredensial tetap disimpan dan bisa di-reconnect.'
+        }
+      } catch (error) {
+        audit({ action: 'session-disconnect', detail: safeError(error), actor, ok: false })
+        throw error
+      }
+    },
+
+    async sessionLogout({ confirm }, actor = 'dashboard-owner') {
+      if (confirm !== 'YA') {
+        throw new Error('konfirmasi logout wajib: kirim confirm "YA"')
+      }
+      if (!session || typeof session.logout !== 'function') {
+        throw new Error('kontrol sesi WhatsApp belum tersedia')
+      }
+      try {
+        await session.logout()
+        audit({
+          action: 'session-logout',
+          detail: 'perangkat di-logout dan sesi baru disiapkan',
+          actor
+        })
+        return {
+          ok: true,
+          message:
+            'Perangkat WhatsApp di-logout. Sesi baru disiapkan; scan QR atau minta pairing code untuk menautkan ulang.'
+        }
+      } catch (error) {
+        audit({ action: 'session-logout', detail: safeError(error), actor, ok: false })
+        throw error
+      }
+    },
+
+    async sessionReset({ confirm }, actor = 'dashboard-owner') {
+      if (confirm !== 'YA') {
+        throw new Error('konfirmasi reset sesi wajib: kirim confirm "YA"')
+      }
+      if (!session || typeof session.resetSession !== 'function') {
+        throw new Error('kontrol sesi WhatsApp belum tersedia')
+      }
+      try {
+        await session.resetSession()
+        audit({
+          action: 'session-reset',
+          detail: 'state sesi lokal dihapus dan client baru disiapkan',
+          actor
+        })
+        return {
+          ok: true,
+          message:
+            'Sesi WhatsApp direset. State lokal dihapus dan sesi baru siap untuk pairing ulang.'
+        }
+      } catch (error) {
+        audit({ action: 'session-reset', detail: safeError(error), actor, ok: false })
+        throw error
+      }
+    },
+
+    // ----------------------------------------------------------- detail grup
+
+    async getGroupDetails({ chatJid, fresh = false }) {
+      const chat = requireChatJid(chatJid, { groupOnly: true })
+      if (!wa) throw new Error('koneksi WhatsApp belum siap')
+      const freshFlag = fresh === true || fresh === '1' || fresh === 'true'
+      let group = null
+      if (typeof wa.groupDetails === 'function') {
+        group = await wa.groupDetails(chat, { fresh: freshFlag })
+      } else if (typeof wa.metadata === 'function') {
+        const raw = await wa.metadata(chat, { fresh: freshFlag })
+        group = normalizeGroupMetadata(raw, {
+          selfJids: wa.selfJids || [],
+          fetchedAt: Date.now()
+        })
+      } else {
+        throw new Error('metadata grup tidak tersedia dari koneksi WhatsApp')
+      }
+      return {
+        ok: true,
+        chatJid: chat,
+        fresh: freshFlag,
+        group,
+        settings: groupSettings?.get?.(chat) || null
+      }
+    },
+
+    // --------------------------------------------------------------- persona
+
+    getPersona() {
+      if (!personaManager) throw new Error('penyimpan persona belum dikonfigurasi')
+      return { ok: true, ...personaManager.read() }
+    },
+
+    savePersona(payload = {}, actor = 'dashboard-owner') {
+      if (!personaManager) throw new Error('penyimpan persona belum dikonfigurasi')
+      const allowed = new Set(['profile', 'character', 'examples', 'config'])
+      const input = {}
+      for (const key of Object.keys(payload || {})) {
+        if (!allowed.has(key)) throw new Error(`field persona tidak dikenal: ${key}`)
+        input[key] = payload[key]
+      }
+      try {
+        const result = personaManager.save(input)
+        const updated = result?.updated || { files: [], config: [] }
+        const detailParts = []
+        if (updated.files?.length) detailParts.push(`files=${updated.files.join(',')}`)
+        if (updated.config?.length) {
+          detailParts.push(`config=${updated.config.slice(0, 20).join(',')}`)
+        }
+        audit({
+          action: 'save-persona',
+          detail: detailParts.join('; ') || '-',
+          actor
+        })
+        return {
+          ok: true,
+          message: 'Persona disimpan dan dimuat ulang ke runtime.',
+          ...result
+        }
+      } catch (error) {
+        audit({
+          action: 'save-persona',
+          detail: safeError(error),
+          actor,
+          ok: false
+        })
+        throw error
+      }
+    },
+
+    reloadPersona(_, actor = 'dashboard-owner') {
+      if (!personaManager) throw new Error('penyimpan persona belum dikonfigurasi')
+      try {
+        const result =
+          typeof personaManager.reload === 'function'
+            ? personaManager.reload()
+            : personaManager.read()
+        audit({
+          action: 'reload-persona',
+          detail: 'muat ulang file persona + config.persona',
+          actor
+        })
+        return {
+          ok: true,
+          message: 'Persona dan config.persona dimuat ulang dari file.',
+          ...result
+        }
+      } catch (error) {
+        audit({ action: 'reload-persona', detail: safeError(error), actor, ok: false })
+        throw error
+      }
+    },
+
     getDiagnostics({ chatJid }) {
       const chat = requireChatJid(chatJid)
       return {
@@ -477,6 +662,14 @@ export function createDashboardControl({
         sendMessage: () => methods.sendMessage(payload, actor),
         sendSticker: () => methods.sendSticker(payload, actor),
         forgetChat: () => methods.forgetChat(payload, actor),
+        sessionReconnect: () => methods.sessionReconnect(payload, actor),
+        sessionDisconnect: () => methods.sessionDisconnect(payload, actor),
+        sessionLogout: () => methods.sessionLogout(payload, actor),
+        sessionReset: () => methods.sessionReset(payload, actor),
+        getGroupDetails: () => methods.getGroupDetails(payload),
+        getPersona: () => methods.getPersona(),
+        savePersona: () => methods.savePersona(payload, actor),
+        reloadPersona: () => methods.reloadPersona(payload, actor),
         getDiagnostics: () => methods.getDiagnostics(payload),
         getAudit: () => methods.getAudit(payload)
       }

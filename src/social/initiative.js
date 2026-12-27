@@ -61,11 +61,17 @@ export class SocialInitiativeEngine {
     this.topics = topics
     this.selfState = selfState
     this.now = now
-    this.settings = {
+  }
+
+  get settings() {
+    return {
       ...DEFAULT_INITIATIVE_SETTINGS,
-      ...(config?.persona?.initiative || {})
+      ...(this.config?.persona?.initiative || {})
     }
-    this.timezone = config?.timezone || 'UTC'
+  }
+
+  get timezone() {
+    return this.config?.timezone || 'UTC'
   }
 
   #resolveTarget({ chatJid, isGroup, memberJid, memberName, rows }) {

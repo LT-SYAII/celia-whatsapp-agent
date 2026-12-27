@@ -222,11 +222,18 @@ export class SelfGovernance {
     this.goals = goals
     this.preferences = preferences
     this.now = now
-    const settings = config?.persona?.governance || {}
-    this.reviewEvery = Math.max(1, Number(settings.reviewEvery) || 3)
-    this.strategyTtlSec = Math.max(3600, Number(settings.strategyTtlSec) || 7 * 86400)
     this.scheduler =
       scheduler || new LearningScheduler({ store, now, retryBackoffSec: 30 })
+  }
+
+  get reviewEvery() {
+    const settings = this.config?.persona?.governance || {}
+    return Math.max(1, Number(settings.reviewEvery) || 3)
+  }
+
+  get strategyTtlSec() {
+    const settings = this.config?.persona?.governance || {}
+    return Math.max(3600, Number(settings.strategyTtlSec) || 7 * 86400)
   }
 
   #isActive(row, at = this.now()) {

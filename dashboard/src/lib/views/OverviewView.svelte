@@ -3,13 +3,21 @@
   import Badge from '#lib/components/Badge.svelte'
   import StatCard from '#lib/components/StatCard.svelte'
   import EmptyState from '#lib/components/EmptyState.svelte'
-  import { MODES, modeInfo, pairingInfo, actionLabel, actionTone } from '#lib/navigation.js'
+  import {
+    MODES,
+    SESSION_FACTS,
+    modeInfo,
+    pairingInfo,
+    actionLabel,
+    actionTone
+  } from '#lib/navigation.js'
   import {
     clampPercent,
     formatCompact,
     formatDateTimeUnix,
     formatNumber,
     formatRatio,
+    formatUptime,
     jidKindLabel,
     relativeMs,
     relativeSeconds
@@ -65,6 +73,45 @@
     Number.isFinite(generatedMs) ? relativeMs(generatedMs) : '—'
   )
 
+  const operationalCards = [
+    { key: 'memories', label: 'Memori chat', icon: 'message-square', tone: 'accent' },
+    { key: 'episodes', label: 'Episode memori', icon: 'activity', tone: 'info' },
+    { key: 'profiles', label: 'Profil anggota', icon: 'users', tone: 'info' },
+    { key: 'activeGoals', label: 'Goals aktif', icon: 'check-circle', tone: 'success' },
+    { key: 'reflections', label: 'Refleksi', icon: 'rotate-ccw', tone: 'accent' },
+    { key: 'adaptiveKnowledge', label: 'Pengetahuan adaptif', icon: 'sparkles', tone: 'accent' },
+    { key: 'groupTopics', label: 'Topik grup', icon: 'message-square', tone: 'info' },
+    { key: 'pendingReminders', label: 'Pengingat pending', icon: 'clock', tone: 'warning' },
+    { key: 'activeStrikes', label: 'Strike aktif', icon: 'shield', tone: 'warning' },
+    { key: 'auditEvents', label: 'Total audit', icon: 'file-text', tone: 'neutral' },
+    { key: 'auditActions24h', label: 'Audit 24 jam', icon: 'file-text', tone: 'accent' },
+    { key: 'groupSettings', label: 'Pengaturan grup', icon: 'sliders', tone: 'neutral' }
+  ]
+
+  const featureItems = [
+    { key: 'persona', label: 'Persona', icon: 'sparkles' },
+    { key: 'memoryRecall', label: 'Recall memori', icon: 'activity' },
+    { key: 'social', label: 'Memori sosial', icon: 'users' },
+    { key: 'learning', label: 'Pembelajaran', icon: 'bar-chart' },
+    { key: 'cognitive', label: 'Kognitif', icon: 'bot' },
+    { key: 'evaluation', label: 'Evaluator', icon: 'check-circle' },
+    { key: 'initiative', label: 'Inisiatif', icon: 'zap' },
+    { key: 'selfLearn', label: 'Self-learn', icon: 'refresh-cw' },
+    { key: 'summaries', label: 'Ringkasan', icon: 'file-text' },
+    { key: 'profiles', label: 'Profil member', icon: 'user' },
+    { key: 'followUps', label: 'Tindak lanjut', icon: 'message-square' }
+  ]
+
+  const sessionFacts = $derived(
+    SESSION_FACTS.map((fact) => ({
+      ...fact,
+      value:
+        fact.key === 'connected'
+          ? Boolean(app.session?.connected || status?.connection?.connected)
+          : Boolean(app.session?.[fact.key])
+    }))
+  )
+
   function openChat(chatJid) {
     app.selectChat(chatJid)
     app.setView('groups')
@@ -72,6 +119,8 @@
 
   function auditIcon(row) {
     const action = String(row.action || '')
+    if (action.includes('session')) return 'plug'
+    if (action.includes('persona')) return 'sparkles'
     if (action.includes('moderation') || action.includes('pending')) return 'shield'
     if (action.includes('message') || action.includes('sticker')) return 'send'
     if (action.includes('usage')) return 'zap'
@@ -234,7 +283,7 @@
         : 'Memuat…'}
     >
       <div class="cluster sets-preview">
-        {#each (status?.stickers?.sets || []).slice(0, 3) as set (set)}
+        {#each (status?.stickers?.sets || []).slice(0, 3) as set, index (`${set}-${index}`)}
           <Badge tone="neutral">{set}</Badge>
         {:else}
           <span class="small muted">Belum ada set stiker.</span>
@@ -243,7 +292,119 @@
     </StatCard>
   </section>
 
+  <section class="card card-pad operational-card">
+    <div class="card-head">
+      <div>
+        <h3 class="card-title">Statistik operasional &amp; runtime</h3>
+        <p class="card-sub">
+          Angka agregat dari database lokal dan proses bot; tidak memuat isi pesan.
+        </p>
+      </div>
+      <div class="cluster">
+        <Badge tone="neutral" icon="clock">Uptime {formatUptime(status?.runtime?.uptimeSec)}</Badge>
+        <Badge tone="neutral" icon="server">Node {status?.runtime?.nodeVersion || '—'}</Badge>
+        <Badge tone="neutral" icon="activity">RSS {status?.runtime?.rssMb ?? '—'} MB</Badge>
+      </div>
+    </div>
+    <div class="op-grid">
+      {#each operationalCards as item (item.key)}
+        <div class="op-item">
+          <span class="icon-box tone-{item.tone}"><Icon name={item.icon} size={17} /></span>
+          <div class="op-copy">
+            <span class="op-value">{formatNumber(status?.operational?.[item.key] ?? 0)}</span>
+            <span class="op-label">{item.label}</span>
+          </div>
+        </div>
+      {/each}
+    </div>
+  </section>
+
   <div class="panel-grid">
+    <section class="card card-pad span-4">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title">Sesi WhatsApp</h3>
+          <p class="card-sub">Status sesi zapo aktif dan kontrol cepat.</p>
+        </div>
+        <Badge
+          tone={status?.session?.canLogout ? 'success' : status?.connection?.connected ? 'info' : 'warning'}
+          icon={status?.connection?.connected ? 'wifi' : 'wifi-off'}
+        >
+          {status?.session?.canLogout
+            ? 'Aktif & terautentikasi'
+            : status?.connection?.connected
+              ? 'Terhubung'
+              : 'Belum terhubung'}
+        </Badge>
+      </div>
+      <dl class="mini-facts">
+        {#each sessionFacts as fact (fact.key)}
+          <div>
+            <dt>{fact.label}</dt>
+            <dd>{fact.value ? fact.trueLabel : fact.falseLabel}</dd>
+          </div>
+        {/each}
+        <div>
+          <dt>Generasi client</dt>
+          <dd class="mono">{status?.session?.clientGeneration ?? '—'}</dd>
+        </div>
+        <div>
+          <dt>Bot JID</dt>
+          <dd class="mono break">{status?.connection?.botJid || '—'}</dd>
+        </div>
+      </dl>
+      <button class="btn btn-sm btn-secondary btn-block" onclick={() => app.setView('pairing')}>
+        <Icon name="plug" size={14} /> Kelola sesi &amp; pairing
+      </button>
+    </section>
+
+    <section class="card card-pad span-4">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title">Persona ringkas</h3>
+          <p class="card-sub">Nilai aktif dari <span class="mono">config.persona</span>.</p>
+        </div>
+        <Badge tone={status?.persona?.enabled ? 'success' : 'neutral'} icon="sparkles">
+          {status?.persona?.enabled ? 'Aktif' : 'Nonaktif'}
+        </Badge>
+      </div>
+      <dl class="mini-facts">
+        <div><dt>Owner name</dt><dd>{status?.persona?.ownerName || '—'}</dd></div>
+        <div><dt>Identity</dt><dd class="mono">{status?.persona?.identity || '—'}</dd></div>
+        <div><dt>Vision</dt><dd class="mono">{status?.persona?.vision || '—'}</dd></div>
+        <div><dt>Reply chance</dt><dd>{formatRatio(status?.persona?.replyChance ?? 0)}</dd></div>
+        <div><dt>Otonomi</dt><dd class="mono">{status?.persona?.autonomyLevel || '—'}</dd></div>
+        <div><dt>Multi-bubble</dt><dd>{status?.persona?.multiBubble ? `Ya · maks ${status?.persona?.maxBubbles}` : 'Tidak'}</dd></div>
+        <div><dt>Jeda balasan (ms)</dt><dd class="mono">{(status?.persona?.replyDelayMs || []).join(' – ') || '—'}</dd></div>
+        <div><dt>Konteks</dt><dd>{status?.persona?.maxContextMessages || 0} pesan · {formatNumber(status?.persona?.maxContextChars)} karakter</dd></div>
+      </dl>
+      <button class="btn btn-sm btn-primary btn-block" onclick={() => app.setView('persona')}>
+        <Icon name="pen-line" size={14} /> Edit persona
+      </button>
+    </section>
+
+    <section class="card card-pad span-4">
+      <div class="card-head">
+        <div>
+          <h3 class="card-title">Fitur aktif</h3>
+          <p class="card-sub">Flag fitur yang dibaca langsung dari konfigurasi.</p>
+        </div>
+        <Badge tone="accent" icon="sliders">Features</Badge>
+      </div>
+      <div class="feature-grid">
+        {#each featureItems as item (item.key)}
+          {const active = $derived(Boolean(status?.features?.[item.key]))}
+          <div class={['feature-item', active ? 'active' : 'inactive']}>
+            <Icon name={item.icon} size={14} />
+            <span>{item.label}</span>
+            <Badge tone={active ? 'success' : 'neutral'} icon={active ? 'check' : 'x'}>
+              {active ? 'On' : 'Off'}
+            </Badge>
+          </div>
+        {/each}
+      </div>
+    </section>
+
     <section class="card card-pad span-7">
       <div class="card-head">
         <div>
@@ -417,6 +578,7 @@
               <tr>
                 <th>Chat</th>
                 <th>Tipe</th>
+                <th>Grup</th>
                 <th>Mode efektif</th>
                 <th>Otonomi</th>
                 <th>Custom</th>
@@ -433,6 +595,26 @@
                     <Badge tone={row.isGroup ? 'accent' : 'neutral'} icon={row.isGroup ? 'users' : 'message-square'}>
                       {row.isGroup ? 'Grup' : jidKindLabel(row.chatJid)}
                     </Badge>
+                  </td>
+                  <td class="group-cell">
+                    {#if row.isGroup}
+                      {#if row.group}
+                        <div class="small break"><strong>{row.group.subject || 'Tanpa subjek'}</strong></div>
+                        <div class="small muted">
+                          {row.group.participantCount} peserta · {row.group.adminCount} admin
+                        </div>
+                        <Badge
+                          tone={row.group.botIsAdmin ? 'success' : 'warning'}
+                          icon={row.group.botIsAdmin ? 'shield-check' : 'alert-triangle'}
+                        >
+                          {row.group.botIsAdmin ? 'Bot admin' : 'Bot bukan admin'}
+                        </Badge>
+                      {:else}
+                        <span class="small muted">Belum dimuat</span>
+                      {/if}
+                    {:else}
+                      <span class="small muted">—</span>
+                    {/if}
                   </td>
                   <td>
                     <Badge tone={rowMode.tone} icon="sliders">{rowMode.label}</Badge>
@@ -521,9 +703,9 @@
     padding: clamp(20px, 3vw, 32px);
     overflow: hidden;
     background:
-      radial-gradient(600px 280px at 88% 0%, rgba(94, 234, 212, 0.16), transparent 65%),
-      radial-gradient(520px 260px at 12% 100%, rgba(129, 140, 248, 0.14), transparent 65%),
-      linear-gradient(150deg, var(--surface-1), var(--surface-2));
+      radial-gradient(600px 280px at 88% 0%, rgba(168, 85, 247, 0.18), transparent 65%),
+      radial-gradient(520px 260px at 12% 100%, rgba(124, 58, 237, 0.14), transparent 65%),
+      var(--surface-1);
   }
 
   .hero-copy {
@@ -586,15 +768,15 @@
   .hero-orb-a {
     width: 190px;
     height: 190px;
-    background: radial-gradient(circle at 35% 30%, rgba(94, 234, 212, 0.36), transparent 62%);
-    border: 1px solid rgba(94, 234, 212, 0.22);
+    background: radial-gradient(circle at 35% 30%, rgba(168, 85, 247, 0.36), transparent 62%);
+    border: 1px solid rgba(168, 85, 247, 0.22);
   }
 
   .hero-orb-b {
     width: 130px;
     height: 130px;
-    background: radial-gradient(circle at 65% 65%, rgba(129, 140, 248, 0.38), transparent 64%);
-    border: 1px solid rgba(129, 140, 248, 0.25);
+    background: radial-gradient(circle at 65% 65%, rgba(139, 92, 246, 0.38), transparent 64%);
+    border: 1px solid rgba(139, 92, 246, 0.25);
     transform: translate(34px, 26px);
   }
 
@@ -606,16 +788,16 @@
     align-items: center;
     gap: 5px;
     padding: 18px 20px;
-    border-radius: 22px;
+    border-radius: 16px;
     border: 1px solid var(--border-strong);
-    background: rgba(8, 14, 25, 0.55);
+    background: rgba(9, 9, 11, 0.72);
     backdrop-filter: blur(10px);
     text-align: center;
     box-shadow: var(--shadow-card);
   }
 
   :global(html[data-theme='light']) .hero-badge {
-    background: rgba(255, 255, 255, 0.72);
+    background: rgba(255, 255, 255, 0.85);
   }
 
   .hero-badge-icon {
@@ -625,7 +807,7 @@
     height: 54px;
     margin-bottom: 2px;
     border-radius: 17px;
-    background: linear-gradient(135deg, rgba(52, 211, 153, 0.22), rgba(129, 140, 248, 0.22));
+    background: linear-gradient(135deg, rgba(168, 85, 247, 0.3), rgba(124, 58, 237, 0.22));
     color: var(--accent);
   }
 
@@ -665,7 +847,7 @@
     padding: 12px;
     border: 1px solid var(--border);
     border-radius: 13px;
-    background: rgba(148, 163, 184, 0.04);
+    background: rgba(161, 161, 170, 0.04);
   }
 
   .quick-title {
@@ -714,7 +896,7 @@
     height: 7px;
     border-radius: 999px;
     overflow: hidden;
-    background: rgba(148, 163, 184, 0.14);
+    background: rgba(161, 161, 170, 0.14);
     gap: 2px;
   }
 
@@ -730,7 +912,7 @@
   }
 
   .split-completion {
-    background: linear-gradient(90deg, var(--accent-2), #a5b4fc);
+    background: linear-gradient(90deg, var(--accent-2), #d8b4fe);
   }
 
   .split-legend {
@@ -771,7 +953,7 @@
     padding: 12px;
     border: 1px solid var(--border);
     border-radius: 13px;
-    background: rgba(148, 163, 184, 0.035);
+    background: rgba(161, 161, 170, 0.035);
   }
 
   .budget-facts dt {
@@ -843,12 +1025,142 @@
     line-height: 1.45;
   }
 
+  .op-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .op-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+    min-width: 0;
+  }
+
+  .op-item .icon-box {
+    width: 34px;
+    height: 34px;
+    border-radius: var(--radius-md);
+  }
+
+  .op-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+
+  .op-value {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text);
+    line-height: 1.15;
+  }
+
+  .op-label {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.3;
+  }
+
+  .mini-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0 0 14px;
+  }
+
+  .mini-facts > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    min-width: 0;
+  }
+
+  .mini-facts dt {
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .mini-facts dd {
+    margin: 0;
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .feature-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .feature-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 9px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    font-size: 11.5px;
+    color: var(--text-soft);
+  }
+
+  .feature-item span {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .feature-item.active {
+    border-color: rgba(168, 85, 247, 0.32);
+  }
+
+  .feature-item.inactive {
+    opacity: 0.78;
+  }
+
+  .group-cell {
+    min-width: 160px;
+    max-width: 240px;
+  }
+
+  @media (max-width: 1280px) {
+    .op-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
   @media (max-width: 1100px) {
     .hero-art {
       display: none;
     }
 
     .budget-facts {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .op-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .mini-facts,
+    .feature-grid {
       grid-template-columns: 1fr;
     }
   }
