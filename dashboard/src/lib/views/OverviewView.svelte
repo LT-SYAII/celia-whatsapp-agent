@@ -340,7 +340,13 @@
         <select
           class="select"
           value={status?.mode || 'dry-run'}
-          onchange={(event) => app.setGlobalMode(event.currentTarget.value)}
+          onchange={(event) => {
+            const select = event.currentTarget
+            const previous = status?.mode || 'dry-run'
+            void app.setGlobalMode(select.value).then((result) => {
+              if (!result) select.value = previous
+            })
+          }}
           disabled={app.busy || !status}
         >
           {#each MODES as item (item.value)}

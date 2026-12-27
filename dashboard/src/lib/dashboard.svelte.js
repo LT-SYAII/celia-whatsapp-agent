@@ -15,7 +15,7 @@ import {
   buildPersonaPayload,
   validatePersonaDraft
 } from './persona.js'
-import { VIEW_META, isChatRowVisible } from './navigation.js'
+import { VIEW_META, isChatRowVisible, modeInfo } from './navigation.js'
 
 const TOKEN_KEY = 'celia-dashboard-token'
 const THEME_KEY = 'celia-dashboard-theme'
@@ -101,14 +101,15 @@ export class DashboardState {
   _refreshPending = 0
   _phonePrefilled = false
 
-  _onHashChange = () => {
+  _onLocationChange = () => {
     if (typeof window === 'undefined') return
-    const id = window.location.hash.replace(/^#\/?/, '')
-    if (VIEW_META[id]) {
-      this.view = id
-      this.sidebarOpen = false
-      window.scrollTo({ top: 0 })
-    }
+    const raw = window.location.hash.replace(/^#\/?/, '')
+    const id = VIEW_META[raw] ? raw : 'overview'
+    this.sidebarOpen = false
+    if (id === this.view) return
+    this.view = id
+    window.scrollTo({ top: 0 })
+    this.enterView(id)
   }
 
   get knownChats() {
@@ -199,8 +200,18 @@ export class DashboardState {
 
     const hashView = window.location.hash.replace(/^#\/?/, '')
     if (VIEW_META[hashView]) this.view = hashView
+    try {
+      window.history.replaceState(
+        { view: this.view },
+        '',
+        `${window.location.pathname}${window.location.search}#${this.view}`
+      )
+    } catch {
+      // abaikan; routing hash tetap berjalan tanpa normalisasi URL
+    }
 
-    window.addEventListener('hashchange', this._onHashChange)
+    window.addEventListener('hashchange', this._onLocationChange)
+    window.addEventListener('popstate', this._onLocationChange)
 
     await this.refreshAll()
     if (this._destroyed) return
@@ -243,7 +254,8 @@ export class DashboardState {
     for (const timer of this._toastTimers.values()) clearTimeout(timer)
     this._toastTimers.clear()
     if (typeof window !== 'undefined') {
-      window.removeEventListener('hashchange', this._onHashChange)
+      window.removeEventListener('hashchange', this._onLocationChange)
+      window.removeEventListener('popstate', this._onLocationChange)
     }
     this.closeDialog(false)
   }
@@ -284,8 +296,8 @@ export class DashboardState {
     if (changed) {
       this.view = id
       if (typeof window !== 'undefined' && window.location.hash !== `#${id}`) {
-        window.history.replaceState(
-          null,
+        window.history.pushState(
+          { view: id },
           '',
           `${window.location.pathname}${window.location.search}#${id}`
         )
@@ -293,6 +305,10 @@ export class DashboardState {
       if (typeof window !== 'undefined') window.scrollTo({ top: 0 })
     }
     this.sidebarOpen = false
+    this.enterView(id)
+  }
+
+  enterView(id) {
     if (id === 'approvals') void this.loadPending()
     else if (id === 'audit') void this.loadAudit()
     else if (id === 'pairing') void this.loadPairing()
@@ -532,7 +548,16 @@ export class DashboardState {
 
   async setGlobalMode(mode) {
     if (!['dry-run', 'approve', 'auto'].includes(mode)) return null
-    if (mode === this.status?.mode) return null
+    const current = this.status?.mode || 'dry-run'
+    if (mode === current) return null
+    const info = modeInfo(mode)
+    const ok = await this.confirm({
+      title: `Ubah mode global ke ${info.label}?`,
+      message: `${info.description} Mode global berlaku untuk semua chat yang tidak punya mode khusus.`,
+      confirmLabel: mode === 'auto' ? 'Ya, aktifkan Autonomi' : `Ubah ke ${info.label}`,
+      tone: mode === 'auto' ? 'danger' : 'primary'
+    })
+    if (!ok) return null
     return this.control('setMode', { mode })
   }
 
@@ -607,9 +632,13 @@ export class DashboardState {
       this.forgetConfirm = ''
       this.groupDetails = null
       this.groupDetailsError = ''
+      this.sendText = ''
+      this.modTarget = ''
+      this.modReason = ''
+      this.modConfirm = ''
+      this.stickerEmotion = ''
     }
     this.selectedChat = next
-    this.modConfirm = ''
     if (!this.selectedChat) {
       this.groupEdit = null
       return
@@ -649,6 +678,22 @@ export class DashboardState {
       return null
     }
     const chatJid = this.selectedChat
+    const previousMode =
+      this.selectedGroup?.effective?.mode || this.status?.mode || 'dry-run'
+    const nextMode = this.groupEdit.mode
+    if (nextMode !== previousMode) {
+      const info = modeInfo(nextMode)
+      const ok = await this.confirm({
+        title: `Ubah mode grup ke ${info.label}?`,
+        message: `${info.description} Mode khusus grup ini akan langsung berlaku setelah disimpan.`,
+        confirmLabel: nextMode === 'auto' ? 'Ya, simpan Autonomi' : `Simpan mode ${info.label}`,
+        tone: nextMode === 'auto' ? 'danger' : 'primary'
+      })
+      if (!ok) {
+        this.groupEdit.mode = previousMode
+        return null
+      }
+    }
     const settings = buildGroupSettingsPayload(this.groupEdit)
     const result = await this.control('setGroupSettings', { chatJid, settings })
     if (result && this.selectedChat === chatJid) {
@@ -881,6 +926,16 @@ export class DashboardState {
   }
 
   async rejectPending(id) {
+    const row = this.pending.find((item) => item.id === id)
+    const ok = await this.confirm({
+      title: 'Tolak permintaan ini?',
+      message: row
+        ? `Permintaan "${row.action}" untuk ${row.memberJid} di ${row.groupJid} akan dibatalkan dan tidak dijalankan.`
+        : `Permintaan #${id} akan dibatalkan dan tidak dijalankan.`,
+      confirmLabel: 'Tolak permintaan',
+      tone: 'danger'
+    })
+    if (!ok) return null
     return this.control('rejectPending', { id })
   }
 
